@@ -1,0 +1,50 @@
+# Engineering Guardrails & Architecture — BlueSky RTS
+
+> **Start of Session:** Always read `documentation/architecture.md` before designing or implementing new subsystems so every change aligns with BlueSky's core architecture, invariants, and phased roadmap.
+
+## Project Structure & Module Boundaries
+- **Multi-Module Layout:** `core`, `engine`, `ai`, `renderer`, `app`.
+- **Strict Purity in `core`:** `modules/core` must remain **100% pure Scala 3** with **zero** `cats-effect` / `IO`, graphics, networking, wall-clock time, or `scala.util.Random` dependencies.
+- **Deterministic Math & Ordering:**
+  - Use `Fixed` (`opaque type Fixed = Long`, 48.16 fixed-point) for all simulation coordinates, velocities, ranges, and physics—never `Float` or `Double` in `core`.
+  - Use `scala.collection.immutable.IntMap` for entity component tables to guarantee deterministic ascending `EntityId` iteration order (never rely on `HashMap` iteration order in simulation logic).
+  - All randomness in `core` must flow through `DeterministicRng` stored in `GameState`.
+- **Referentially Transparent Local Mutation:** All `GameState` fields and public APIs must be immutable. Local mutable `Array`s are permitted *only* inside self-contained hot pure functions (e.g., spatial grid construction, flow-field BFS, Fog of War updates) and must never escape—always freeze to `IArray` or an immutable value before returning.
+- **No "1 Fiber per Unit":** Use Cats Effect 3 fibers only for coarse-grained subsystems (Simulation Loop, Renderer, AI Bot Thinkers, Audio/VFX, Network/Replay I/O). The world simulation itself is a single pure deterministic fold per tick.
+- **Hybrid ECS & Phase/Delta Reducer:** Model universal entity fields in `entities: IntMap[EntityBase]` and optional capabilities in separate `IntMap`s. Phases read the frozen start-of-phase `GameState` and emit `WorldDelta` / `GameEvent` values; only the pure `Reducer` applies state transitions.
+
+## Tech Stack & Scala 3 Standards
+- **Language:** Scala 3. Always use modern Scala 3 syntax (`given`/`using`, `opaque type`, `enum`, clean indentation syntax).
+- **Effect System:** Pure functional programming via **Cats Effect 3** and **fs2** in `engine`, `ai`, `renderer`, and `app`. Wrap side effects in `F[_]` (tagless final style where appropriate). Never use raw `try/catch` or `scala.concurrent.Future` for effect orchestration.
+- **Prefer Eta-Expansion (Point-Free Style):** Avoid wrapping function or method calls in redundant lambda parameters (e.g., `n => f(n)`) when passing them to higher-order functions (`map`, `flatMap`, `traverseVoid`, `filter`). Pass the function/method reference directly (e.g., prefer `traverseVoid(temporal.sleep)` over `traverseVoid(d => temporal.sleep(d))`).
+- **Avoid Braces (Scala 3 Indentation):** Use Scala 3 indentation syntax and avoid braces `{}` whenever possible (using `:` instead). Only use fewer-braces/colon (`:`) syntax for multi-line statement blocks or multi-line lambda arguments; for a single-identifier reference or simple single-line expression, use standard parentheses on the same line (e.g., `whenA(cond)(logTickLag)`).
+- **Scala 3 Block Endings:** Always append the standard Scala 3 `end` marker to all block definitions, including classes, objects, traits, enums, and functions/methods (`def`s):
+  ```scala
+  private def myFunction(x: Int): F[Unit] =
+    // ...
+  end myFunction
+  ```
+- **Implicit & Context Bound Constraints:** Do not pass implicit parameters (like `Clock[F]` or `Applicative[F]`) using explicit `using` clauses in constructors/methods when a named context bound works. Prefer named type constraints on `F[_]`:
+  ```scala
+  private final class SimulationEngine[F[_]: { Temporal as temporal, Console as console }]
+  ```
+- **No Magic Constants:** Never hardcode literal values (e.g., `65536`, `20`, `128`, `50`) directly inside logical expressions or physics formulas. Define them as well-named, descriptive private constants at the top of the enclosing object or class (e.g., `private val TicksPerSecond: Int = 20`).
+- **Explicit Type Ascriptions:** Always use explicit type ascriptions for all class, trait, and object members (both public and private constants, variables, and helper definitions), for example: `private val FractionalBits: Int = 16`.
+- **Prefer `val` Over `def` for Reusable Effect Values (`F[A]`):** Because Cats Effect `F[A]` values are referentially transparent descriptions of effects, define parameterless, reusable effect actions as `val` rather than `def` (e.g., `private val sleepOneTick: F[Unit] = temporal.sleep(TickDuration)`).
+
+## Testing Guidelines
+- **Testing Stack:** Use `munit`, `munit-cats-effect` (`CatsEffectSuite`), `cats-effect-testkit` (`TestControl` for virtual-time loop tests), and `munit-scalacheck` (property-based tests for `Fixed` math, RNG, and replay determinism).
+- **Determinism Invariants:** Any new simulation phase or mechanic should include tests verifying that identical initial state + command sequences produce bit-identical final `GameState` and `GameEvent` streams.
+
+## Workflow Rules
+- **No Premature Commits:** Never run `git commit` or `git push` without asking for explicit user approval first.
+- **Branch Naming:** Use descriptive prefixed branches from `main` (e.g., `feat/...`, `fix/...`, `refactor/...`, `docs/...`, `chore/...`, `perf/...`, `test/...`).
+- **Single-Commit PRs & GitHub Merging:**
+  - **GitHub Merging:** Always use **"Squash and Merge"** on GitHub when merging a Pull Request to keep `main` clean and linear.
+  - **Local Squashing (Soft Reset Method):** Keep Pull Requests clean and reviewable as a single commit *before* merging:
+    1. Reset branch history back to `origin/main` while preserving staged changes:
+       `git reset --soft origin/main`
+    2. Commit everything as a single clean commit:
+       `git commit -m "feat: ..."`
+    3. Force-push safely to remote:
+       `git push --force-with-lease origin <branch-name>`
