@@ -1,0 +1,168 @@
+package bluesky.ai
+
+import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.model.*
+import bluesky.core.sim.{ CommandPayload, PlayerCommand, Simulation }
+import bluesky.core.world.StaticMap
+import bluesky.engine.{ LocalCommandQueue, RecordingCommandSource, ReplayVerifier, SimulationEngine }
+import cats.effect.IO
+import cats.effect.testkit.TestControl
+import cats.syntax.foldable.*
+import munit.CatsEffectSuite
+import scala.concurrent.duration.DurationLong
+
+final class SkirmishBotSuite extends CatsEffectSuite:
+
+  private inline val Seed = 909L
+  private inline val MapSize = 24
+  private inline val AiMatchTicks = 80L
+
+  private val player1: PlayerId = PlayerId(1)
+  private val player2: PlayerId = PlayerId(2)
+  private val workerKind: UnitKindId = UnitKindId(1)
+  private val marineKind: UnitKindId = UnitKindId(2)
+  private val baseKind: UnitKindId = UnitKindId(10)
+  private val barracksKind: UnitKindId = UnitKindId(11)
+
+  private val rules: GameRules = GameRules.fromSpecs(
+    specs = Seq(
+      UnitSpec(
+        kind = workerKind,
+        name = "Worker",
+        maxHp = Fixed.fromInt(45),
+        moveSpeed = Fixed.fromInt(4),
+        radius = Fixed.fromRatio(1L, 3L),
+        supplyCost = 1,
+        layer = MovementLayer.Ground,
+        mineralCost = 50,
+        buildTicks = 10,
+        isWorker = true,
+        sightRange = Fixed.fromInt(6),
+      ),
+      UnitSpec(
+        kind = marineKind,
+        name = "Marine",
+        maxHp = Fixed.fromInt(45),
+        moveSpeed = Fixed.fromInt(4),
+        radius = Fixed.fromRatio(3L, 8L),
+        supplyCost = 1,
+        layer = MovementLayer.Ground,
+        mineralCost = 50,
+        buildTicks = 10,
+        weapon = Some(WeaponSpec(damage = Fixed.fromInt(8), range = Fixed.fromInt(5), cooldownTicks = 10)),
+        sightRange = Fixed.fromInt(7),
+      ),
+      UnitSpec(
+        kind = baseKind,
+        name = "Base",
+        maxHp = Fixed.fromInt(500),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.fromInt(2),
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        supplyProvided = 20,
+        footprintTiles = 4,
+        isDropoff = true,
+        trainableKinds = Vector(workerKind),
+        sightRange = Fixed.fromInt(8),
+      ),
+      UnitSpec(
+        kind = barracksKind,
+        name = "Barracks",
+        maxHp = Fixed.fromInt(350),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.fromRatio(3L, 2L),
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        footprintTiles = 3,
+        trainableKinds = Vector(marineKind),
+        sightRange = Fixed.fromInt(8),
+      ),
+    ),
+    map = StaticMap.open(MapSize, MapSize),
+  )
+
+  private def freshMatch: GameState =
+    GameState.initial(
+      seed = Seed,
+      players = Vector(
+        PlayerState(player1, 200, 0, 0, 0),
+        PlayerState(player2, 200, 0, 0, 0),
+      ),
+    )
+  end freshMatch
+
+  test("FogView hides unseen enemy units while preserving friendly units and resources"):
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 2), 1000)),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(3, 3))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(20, 20))),
+    )
+    val (state, _) = Simulation.step(freshMatch, spawns, rules)
+    val p1View: GameState = FogView.forPlayer(state, player1)
+
+    assertEquals(state.entityCount, 3)
+    assertEquals(p1View.entityCount, 2) // Mineral + P1 Marine; distant P2 Marine hidden!
+
+  test("SkirmishBot.decide orders idle workers to mine, trains Marines, and launches AttackMove waves"):
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6), 1000)),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(11, 6))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 6))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(10, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(11, 10))),
+    )
+    val (state, _) = Simulation.step(freshMatch, spawns, rules)
+    val cfg: BotConfig = BotConfig(player2, Vec2.fromInts(20, 20), targetWorkers = 1, attackWaveSize = 2)
+    val decisions: Vector[PlayerCommand] = SkirmishBot.decide(FogView.forPlayer(state, player2), cfg, rules)
+
+    assert(decisions.exists(_.payload match
+      case CommandPayload.IssueOrder(_, UnitOrder.Gather(_), _) => true
+      case _                                                    => false
+    ))
+    assert(decisions.exists(_.payload match
+      case CommandPayload.TrainUnit(_, kind) => kind == marineKind
+      case _                                 => false
+    ))
+    assert(decisions.exists(_.payload match
+      case CommandPayload.IssueOrder(ids, UnitOrder.AttackMove(_), _) => ids.size == 2
+      case _                                                          => false
+    ))
+
+  test("concurrent AI vs AI fibers with ParallelStepper and RecordingCommandSource replay bit-identically"):
+    val initialSpawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6), 1500)),
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(21, 16), 1500)),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(6, 11))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 6))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(9, 9))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(9, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(18, 16))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(18, 11))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(20, 16))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(15, 13))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(15, 14))),
+    )
+
+    val program: IO[(GameState, bluesky.engine.ReplayLog)] =
+      for
+        queue <- LocalCommandQueue.create[IO]
+        _ <- initialSpawns.traverse_(queue.submit)
+        recorder <- RecordingCommandSource.wrap[IO](Seed, queue)
+        engine <- SimulationEngine.createParallel[IO](freshMatch, rules, recorder, shardSize = 4)
+        bot1 = SkirmishBot[IO](BotConfig(player1, Vec2.fromInts(18, 16), attackWaveSize = 2, thinkInterval = 250.millis), rules, engine, queue)
+        bot2 = SkirmishBot[IO](BotConfig(player2, Vec2.fromInts(6, 6), attackWaveSize = 2, thinkInterval = 250.millis), rules, engine, queue)
+        f1 <- bot1.runUntilMatchEnds.start
+        f2 <- bot2.runUntilMatchEnds.start
+        finalState <- engine.runTicks(AiMatchTicks).guarantee(f1.cancel >> f2.cancel)
+        log <- recorder.snapshotLog
+      yield (finalState, log)
+
+    TestControl.executeEmbed(program).map: (finalState, log) =>
+      assertEquals(finalState.tick, Tick(AiMatchTicks))
+      assert(log.commandCount > initialSpawns.size, s"Expected AI bots to submit commands, got ${log.commandCount}")
+      assert(ReplayVerifier.verify(freshMatch, rules, log, finalState))
+
+end SkirmishBotSuite
