@@ -1,0 +1,266 @@
+package bluesky.core.sim
+
+import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.model.*
+import bluesky.core.world.{ FlowField, StaticMap }
+import scala.collection.immutable.{ BitSet, IntMap }
+
+final case class MovementShardResult(
+  transforms: Vector[(Int, Transform)],
+  velocities: Vector[(Int, Vec2)],
+  orders: Vector[(Int, OrderQueue)],
+) derives CanEqual
+
+/** Pure, shardable movement, flow-field steering, and local boids separation phase.
+  *
+  * Exposes `collectGoals`, `runShard`, and `mergeShards` so `engine` can execute flow-field
+  * generation and entity steering across all CPU cores via Cats Effect `Parallel` (`parTraverse`)
+  * while producing bit-identical results to sequential execution.
+  */
+object MovementPhase:
+  private inline val TicksPerSecond = 20
+  private inline val ArrivalThresholdNum = 1L
+  private inline val ArrivalThresholdDen = 4L
+  private inline val SeparationWeightNum = 3L
+  private inline val SeparationWeightDen = 2L
+  private inline val IdleSeparationScaleNum = 1L
+  private inline val IdleSeparationScaleDen = 2L
+  private inline val SeparationMarginNum = 1L
+  private inline val SeparationMarginDen = 8L
+  private inline val ParityBitX = 1
+  private inline val ParityBitY = 2
+  private inline val ZeroInt = 0
+
+  private val TicksPerSecondFixed: Fixed = Fixed.fromInt(TicksPerSecond)
+  private val ArrivalThreshold: Fixed = Fixed.fromRatio(ArrivalThresholdNum, ArrivalThresholdDen)
+  private val ArrivalThresholdSq: Fixed = ArrivalThreshold.squared
+  private val SeparationWeight: Fixed = Fixed.fromRatio(SeparationWeightNum, SeparationWeightDen)
+  private val IdleSeparationScale: Fixed = Fixed.fromRatio(IdleSeparationScaleNum, IdleSeparationScaleDen)
+  private val SeparationMargin: Fixed = Fixed.fromRatio(SeparationMarginNum, SeparationMarginDen)
+
+  /** Collects distinct destination tiles required by moving ground units in deterministic `(y, x)` order. */
+  def collectGoals(state: GameState, rules: GameRules): Vector[TileCoord] =
+    val seen = scala.collection.mutable.HashSet.empty[TileCoord]
+    val builder = Vector.newBuilder[TileCoord]
+
+    state.orders.foreach: (rawId, queue) =>
+      queue.current match
+        case Some(UnitOrder.MoveTo(target)) =>
+          state.entities.get(rawId).foreach: base =>
+            val isGround: Boolean = rules.specOf(base.kind).exists(_.layer == MovementLayer.Ground)
+            if isGround then
+              val goalTile: TileCoord = rules.map.worldToTile(target)
+              if seen.add(goalTile) then builder += goalTile
+        case _ => ()
+
+    builder.result().sortBy(c => (c.y, c.x))
+  end collectGoals
+
+  /** Computes all required flow fields sequentially (used by pure `Simulation.step`). */
+  def computeFlowFieldsSequential(
+    goals: Vector[TileCoord],
+    state: GameState,
+    rules: GameRules,
+  ): Map[TileCoord, FlowField] =
+    goals.iterator.map(goal => goal -> FlowField.compute(rules.map, state.dynamicBlocked, goal)).toMap
+  end computeFlowFieldsSequential
+
+  /** Runs movement and local separation for a deterministic slice of entity IDs. */
+  def runShard(
+    entityIds: Vector[Int],
+    state: GameState,
+    rules: GameRules,
+    flowFields: Map[TileCoord, FlowField],
+  ): MovementShardResult =
+    val transformUpdates = Vector.newBuilder[(Int, Transform)]
+    val velocityUpdates = Vector.newBuilder[(Int, Vec2)]
+    val orderUpdates = Vector.newBuilder[(Int, OrderQueue)]
+
+    entityIds.foreach: rawId =>
+      for
+        base <- state.entities.get(rawId)
+        spec <- rules.specOf(base.kind)
+        if spec.moveSpeed.isPositive
+      do
+        val maxStep: Fixed = spec.moveSpeed / TicksPerSecondFixed
+        val queue: OrderQueue = state.orders.getOrElse(rawId, OrderQueue.Empty)
+        val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state, rules)
+
+        queue.current match
+          case Some(UnitOrder.MoveTo(target)) =>
+            val toTarget: Vec2 = target - base.transform.position
+            if toTarget.lengthSquared <= ArrivalThresholdSq then
+              orderUpdates += (rawId -> queue.pop)
+              velocityUpdates += (rawId -> Vec2.Zero)
+            else
+              val desiredDir: Vec2 = computeMoveDirection(base.transform.position, target, spec.layer, rules.map, flowFields)
+              val combined: Vec2 = desiredDir + (sepForce * SeparationWeight)
+              val stepVec: Vec2 =
+                if combined.isZero then Vec2.Zero
+                else
+                  val dir: Vec2 = combined.normalized
+                  val distToTarget: Fixed = toTarget.length
+                  val stepLen: Fixed = Fixed.min(maxStep, distToTarget)
+                  dir * stepLen
+              val movedPos: Vec2 = resolveMove(base.transform.position, stepVec, base.transform.radius, spec.layer, rules.map, state.dynamicBlocked)
+              val actualVel: Vec2 = movedPos - base.transform.position
+              if !actualVel.isZero then
+                transformUpdates += (rawId -> base.transform.copy(position = movedPos))
+              velocityUpdates += (rawId -> actualVel)
+
+          case _ =>
+            if !sepForce.isZero then
+              val idleStep: Vec2 = (sepForce * (maxStep * IdleSeparationScale)).clampLength(maxStep)
+              val movedPos: Vec2 = resolveMove(base.transform.position, idleStep, base.transform.radius, spec.layer, rules.map, state.dynamicBlocked)
+              val actualVel: Vec2 = movedPos - base.transform.position
+              if !actualVel.isZero then
+                transformUpdates += (rawId -> base.transform.copy(position = movedPos))
+              velocityUpdates += (rawId -> actualVel)
+            else if state.velocities.get(rawId).exists(!_.isZero) then
+              velocityUpdates += (rawId -> Vec2.Zero)
+
+    MovementShardResult(
+      transforms = transformUpdates.result(),
+      velocities = velocityUpdates.result(),
+      orders = orderUpdates.result(),
+    )
+  end runShard
+
+  /** Merges ordered shard results into a single deterministic `WorldDelta.BatchUpdateMovement`. */
+  def mergeShards(shards: Vector[MovementShardResult]): Vector[WorldDelta] =
+    var transforms: IntMap[Transform] = IntMap.empty
+    var velocities: IntMap[Vec2] = IntMap.empty
+    var orders: IntMap[OrderQueue] = IntMap.empty
+
+    shards.foreach: shard =>
+      shard.transforms.foreach((id, t) => transforms = transforms.updated(id, t))
+      shard.velocities.foreach((id, v) => velocities = velocities.updated(id, v))
+      shard.orders.foreach((id, q) => orders = orders.updated(id, q))
+
+    if transforms.isEmpty && velocities.isEmpty && orders.isEmpty then Vector.empty
+    else Vector(WorldDelta.BatchUpdateMovement(transforms, velocities, orders))
+  end mergeShards
+
+  /** Sequential entry point used by pure `Simulation.step`. */
+  def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
+    val goals: Vector[TileCoord] = collectGoals(state, rules)
+    val flowFields: Map[TileCoord, FlowField] = computeFlowFieldsSequential(goals, state, rules)
+    val allIds: Vector[Int] = state.entities.keysIterator.toVector
+    val result: MovementShardResult = runShard(allIds, state, rules, flowFields)
+    (mergeShards(Vector(result)), Vector.empty)
+  end run
+
+  private def computeMoveDirection(
+    pos: Vec2,
+    target: Vec2,
+    layer: MovementLayer,
+    map: StaticMap,
+    flowFields: Map[TileCoord, FlowField],
+  ): Vec2 =
+    layer match
+      case MovementLayer.Air =>
+        (target - pos).normalized
+      case MovementLayer.Ground =>
+        val currentTile: TileCoord = map.worldToTile(pos)
+        val goalTile: TileCoord = map.worldToTile(target)
+        if currentTile == goalTile then (target - pos).normalized
+        else
+          flowFields.get(goalTile) match
+            case Some(field) =>
+              field.nextTileFrom(currentTile) match
+                case Some(nextTile) => (map.tileCenter(nextTile) - pos).normalized
+                case None           => (target - pos).normalized
+            case None =>
+              (target - pos).normalized
+  end computeMoveDirection
+
+  private def computeSeparation(
+    selfId: Int,
+    selfBase: EntityBase,
+    selfLayer: MovementLayer,
+    state: GameState,
+    rules: GameRules,
+  ): Vec2 =
+    val queryRadius: Fixed = selfBase.transform.radius + SeparationMargin
+    val neighbors: Vector[EntityId] = state.spatialGrid.queryRadius(selfBase.transform.position, queryRadius, state.entities)
+
+    var forceX: Fixed = Fixed.Zero
+    var forceY: Fixed = Fixed.Zero
+
+    neighbors.foreach: neighborId =>
+      val otherId: Int = neighborId.value
+      if otherId != selfId then
+        for
+          otherBase <- state.entities.get(otherId)
+          otherSpec <- rules.specOf(otherBase.kind)
+          if otherSpec.layer == selfLayer
+        do
+          val diff: Vec2 = selfBase.transform.position - otherBase.transform.position
+          val minDist: Fixed = selfBase.transform.radius + otherBase.transform.radius
+          val distSq: Fixed = diff.lengthSquared
+          if distSq < minDist.squared then
+            val pushDir: Vec2 =
+              if diff.isZero then deterministicOverlapNudge(selfId, otherId)
+              else diff.normalized
+            val dist: Fixed = distSq.sqrt
+            val overlapRatio: Fixed = (minDist - dist) / minDist
+            forceX = forceX + (pushDir.x * overlapRatio)
+            forceY = forceY + (pushDir.y * overlapRatio)
+
+    Vec2(forceX, forceY)
+  end computeSeparation
+
+  /** Deterministic tie-breaker when two units occupy the exact same coordinate (no RNG contention). */
+  private def deterministicOverlapNudge(selfId: Int, otherId: Int): Vec2 =
+    val sign: Fixed = if selfId < otherId then Fixed.NegOne else Fixed.One
+    val dx: Fixed = if (selfId & ParityBitX) == ZeroInt then sign else -sign
+    val dy: Fixed = if (selfId & ParityBitY) == ZeroInt then Fixed.Half else -Fixed.Half
+    Vec2(dx, dy).normalized
+  end deterministicOverlapNudge
+
+  private def resolveMove(
+    origin: Vec2,
+    delta: Vec2,
+    radius: Fixed,
+    layer: MovementLayer,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Vec2 =
+    val fullTarget: Vec2 = map.clampToBounds(origin + delta, radius)
+    layer match
+      case MovementLayer.Air =>
+        fullTarget
+      case MovementLayer.Ground =>
+        if canOccupy(fullTarget, radius, map, dynamicBlocked) then fullTarget
+        else
+          val slideX: Vec2 = map.clampToBounds(Vec2(origin.x + delta.x, origin.y), radius)
+          if !delta.x.isZero && canOccupy(slideX, radius, map, dynamicBlocked) then slideX
+          else
+            val slideY: Vec2 = map.clampToBounds(Vec2(origin.x, origin.y + delta.y), radius)
+            if !delta.y.isZero && canOccupy(slideY, radius, map, dynamicBlocked) then slideY
+            else origin
+  end resolveMove
+
+  private def canOccupy(
+    pos: Vec2,
+    radius: Fixed,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Boolean =
+    val minTx: Int = (pos.x - radius).floorInt
+    val maxTx: Int = (pos.x + radius).floorInt
+    val minTy: Int = (pos.y - radius).floorInt
+    val maxTy: Int = (pos.y + radius).floorInt
+
+    var ty: Int = minTy
+    var passable: Boolean = true
+    while ty <= maxTy && passable do
+      var tx: Int = minTx
+      while tx <= maxTx && passable do
+        passable = map.isWalkable(tx, ty) && !dynamicBlocked.contains(map.indexOf(tx, ty))
+        tx += 1
+      ty += 1
+    passable
+  end canOccupy
+
+end MovementPhase

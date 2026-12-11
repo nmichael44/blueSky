@@ -1,8 +1,9 @@
 package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
-import bluesky.core.model.{ EntityId, OrderQueue, PlayerId, Tick, UnitKindId, UnitOrder }
+import bluesky.core.model.{ EntityId, OrderQueue, PlayerId, Tick, Transform, UnitKindId, UnitOrder }
 import bluesky.core.world.SpatialGrid
+import scala.collection.immutable.IntMap
 
 enum CommandPayload derives CanEqual:
   case SpawnUnit(kind: UnitKindId, position: Vec2)
@@ -21,6 +22,11 @@ final case class PlayerCommand(
 enum WorldDelta derives CanEqual:
   case SpawnEntity(kind: UnitKindId, owner: PlayerId, position: Vec2)
   case SetOrderQueue(entityId: EntityId, queue: OrderQueue)
+  case BatchUpdateMovement(
+    transforms: IntMap[Transform],
+    velocities: IntMap[Vec2],
+    orders: IntMap[OrderQueue],
+  )
   case DealDamage(target: EntityId, amount: Fixed)
   case DestroyEntity(entityId: EntityId)
   case SetSpatialGrid(grid: SpatialGrid)
