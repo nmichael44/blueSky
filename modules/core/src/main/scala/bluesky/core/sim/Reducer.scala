@@ -44,6 +44,9 @@ object Reducer:
       case WorldDelta.DestroyEntity(entityId) =>
         destroyEntity(state, entityId, rules)
 
+      case WorldDelta.SetSpatialGrid(grid) =>
+        (state.copy(spatialGrid = grid), Vector.empty)
+
       case WorldDelta.AdvanceTick =>
         (state.copy(tick = state.tick.next), Vector.empty)
   end applyDelta

@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.{ EntityId, OrderQueue, PlayerId, Tick, UnitKindId, UnitOrder }
+import bluesky.core.world.SpatialGrid
 
 enum CommandPayload derives CanEqual:
   case SpawnUnit(kind: UnitKindId, position: Vec2)
@@ -22,6 +23,7 @@ enum WorldDelta derives CanEqual:
   case SetOrderQueue(entityId: EntityId, queue: OrderQueue)
   case DealDamage(target: EntityId, amount: Fixed)
   case DestroyEntity(entityId: EntityId)
+  case SetSpatialGrid(grid: SpatialGrid)
   case AdvanceTick
 end WorldDelta
 

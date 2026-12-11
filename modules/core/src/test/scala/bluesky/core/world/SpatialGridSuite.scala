@@ -1,0 +1,69 @@
+package bluesky.core.world
+
+import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.model.{ EntityBase, EntityId, PlayerId, Transform, UnitKindId }
+import munit.ScalaCheckSuite
+import org.scalacheck.Gen
+import org.scalacheck.Prop.*
+import scala.collection.immutable.IntMap
+
+final class SpatialGridSuite extends ScalaCheckSuite:
+
+  private inline val MapSize = 32
+  private inline val MaxEntities = 60
+  private inline val MaxQueryRadius = 10
+
+  private val defaultKind: UnitKindId = UnitKindId(1)
+  private val defaultOwner: PlayerId = PlayerId(1)
+  private val unitRadius: Fixed = Fixed.fromRatio(1L, 2L)
+
+  private val genEntities: Gen[IntMap[EntityBase]] =
+    for
+      count <- Gen.choose(0, MaxEntities)
+      coords <- Gen.listOfN(
+        count,
+        for
+          x <- Gen.choose(0, MapSize * 4 - 1)
+          y <- Gen.choose(0, MapSize * 4 - 1)
+        yield Vec2(Fixed.fromRatio(x.toLong, 4L), Fixed.fromRatio(y.toLong, 4L)),
+      )
+    yield coords.zipWithIndex.foldLeft(IntMap.empty[EntityBase]):
+      case (acc, (pos, idx)) =>
+        val id: Int = idx + 1
+        acc.updated(id, EntityBase(defaultKind, defaultOwner, Transform(pos, Fixed.Zero, unitRadius)))
+
+  private val genQuery: Gen[(Vec2, Fixed)] =
+    for
+      x <- Gen.choose(0, MapSize)
+      y <- Gen.choose(0, MapSize)
+      r <- Gen.choose(0, MaxQueryRadius)
+    yield (Vec2.fromInts(x, y), Fixed.fromInt(r))
+
+  test("empty grid returns empty results"):
+    assertEquals(SpatialGrid.Empty.queryRadius(Vec2.Zero, Fixed.fromInt(5), IntMap.empty), Vector.empty)
+
+  test("queryRadius finds entities across cell boundaries and includes entity radius"):
+    val e1: EntityBase = EntityBase(defaultKind, defaultOwner, Transform(Vec2.fromInts(3, 3), Fixed.Zero, unitRadius))
+    val e2: EntityBase = EntityBase(defaultKind, defaultOwner, Transform(Vec2.fromInts(5, 3), Fixed.Zero, unitRadius))
+    val e3: EntityBase = EntityBase(defaultKind, defaultOwner, Transform(Vec2.fromInts(20, 20), Fixed.Zero, unitRadius))
+    val entities: IntMap[EntityBase] = IntMap(1 -> e1, 2 -> e2, 3 -> e3)
+
+    val grid: SpatialGrid = SpatialGrid.build(MapSize, MapSize, entities)
+    val hits: Vector[EntityId] = grid.queryRadius(Vec2.fromInts(4, 3), Fixed.One, entities)
+    assertEquals(hits, Vector(EntityId(1), EntityId(2)))
+
+  property("SpatialGrid.queryRadius matches brute-force scan in exact ascending EntityId order"):
+    forAll(genEntities, genQuery):
+      case (entities, (center, radius)) =>
+        val grid: SpatialGrid = SpatialGrid.build(MapSize, MapSize, entities)
+        val gridHits: Vector[EntityId] = grid.queryRadius(center, radius, entities)
+        val bruteForceHits: Vector[EntityId] =
+          entities.iterator
+            .collect:
+              case (id, base)
+                  if base.transform.position.distanceSquaredTo(center) <= (radius + base.transform.radius).squared =>
+                EntityId(id)
+            .toVector
+        assertEquals(gridHits, bruteForceHits)
+
+end SpatialGridSuite
