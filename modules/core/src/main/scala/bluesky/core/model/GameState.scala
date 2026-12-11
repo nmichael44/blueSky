@@ -15,12 +15,22 @@ final case class GameState(
   vitals: IntMap[Vitals],
   velocities: IntMap[Vec2],
   orders: IntMap[OrderQueue],
+  resources: IntMap[ResourceNode],
+  harvesters: IntMap[HarvesterState],
+  producers: IntMap[ProductionQueue],
+  underConstruction: IntMap[ConstructionState],
   dynamicBlocked: BitSet,
   spatialGrid: SpatialGrid,
 ) derives CanEqual:
   def entityCount: Int = entities.size
   def playerOf(id: PlayerId): Option[PlayerState] = players.get(id.value)
   def entityOf(id: EntityId): Option[EntityBase] = entities.get(id.value)
+
+  /** Returns true if `owner` has at least one completed structure of `kind` (for Tech Tree checks). */
+  def hasCompletedBuilding(owner: PlayerId, kind: UnitKindId): Boolean =
+    entities.exists: (rawId, base) =>
+      base.owner == owner && base.kind == kind && !underConstruction.contains(rawId)
+  end hasCompletedBuilding
 end GameState
 
 object GameState:
@@ -40,6 +50,10 @@ object GameState:
       vitals = IntMap.empty,
       velocities = IntMap.empty,
       orders = IntMap.empty,
+      resources = IntMap.empty,
+      harvesters = IntMap.empty,
+      producers = IntMap.empty,
+      underConstruction = IntMap.empty,
       dynamicBlocked = BitSet.empty,
       spatialGrid = SpatialGrid.Empty,
     )

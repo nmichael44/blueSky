@@ -1,0 +1,209 @@
+package bluesky.core.sim
+
+import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.model.*
+
+/** Pure economy phase: construction progress, unit production queues, and worker harvesting FSM. */
+object EconomyPhase:
+  private inline val TickDecrement = 1
+  private inline val CompleteThreshold = 1
+  private inline val CarryCapacity = 5
+  private inline val HarvestDurationTicks = 20
+  private inline val ZeroAmount = 0
+  private inline val HarvestReachMarginNum = 3L
+  private inline val HarvestReachMarginDen = 4L
+  private inline val SpawnOffsetMarginNum = 3L
+  private inline val SpawnOffsetMarginDen = 4L
+
+  private val HarvestReachMargin: Fixed = Fixed.fromRatio(HarvestReachMarginNum, HarvestReachMarginDen)
+  private val SpawnOffsetMargin: Fixed = Fixed.fromRatio(SpawnOffsetMarginNum, SpawnOffsetMarginDen)
+
+  def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
+    val deltas = Vector.newBuilder[WorldDelta]
+    val events = Vector.newBuilder[GameEvent]
+
+    stepConstruction(state, deltas)
+    stepProduction(state, rules, deltas, events)
+    stepHarvesters(state, rules, deltas, events)
+
+    (deltas.result(), events.result())
+  end run
+
+  private def stepConstruction(
+    state: GameState,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+  ): Unit =
+    state.underConstruction.foreach: (rawId, construction) =>
+      val buildingId: EntityId = EntityId(rawId)
+      if construction.ticksRemaining <= CompleteThreshold then
+        deltas += WorldDelta.SetConstructionState(buildingId, None)
+      else
+        deltas += WorldDelta.SetConstructionState(
+          buildingId,
+          Some(construction.copy(ticksRemaining = construction.ticksRemaining - TickDecrement)),
+        )
+  end stepConstruction
+
+  private def stepProduction(
+    state: GameState,
+    rules: GameRules,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+    events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
+  ): Unit =
+    state.producers.foreach: (rawId, queue) =>
+      if !state.underConstruction.contains(rawId) && !queue.isEmpty then
+        state.entities.get(rawId).foreach: building =>
+          val buildingId: EntityId = EntityId(rawId)
+          val head: ProductionItem = queue.items.head
+          if head.ticksRemaining > CompleteThreshold then
+            val updatedHead: ProductionItem = head.copy(ticksRemaining = head.ticksRemaining - TickDecrement)
+            deltas += WorldDelta.SetProductionQueue(buildingId, queue.copy(items = updatedHead +: queue.items.tail))
+          else
+            rules.specOf(head.unitKind).foreach: unitSpec =>
+              val hasSupply: Boolean = state.playerOf(building.owner).exists(_.hasSupplyFor(unitSpec.supplyCost))
+              if hasSupply then
+                val spawnPos: Vec2 = computeSpawnPosition(building, unitSpec, queue.rallyPoint, rules)
+                deltas += WorldDelta.SpawnEntity(head.unitKind, building.owner, spawnPos)
+                deltas += WorldDelta.SetProductionQueue(buildingId, queue.copy(items = queue.items.tail))
+              else
+                events += GameEvent.SupplyBlocked(building.owner)
+  end stepProduction
+
+  private def stepHarvesters(
+    state: GameState,
+    rules: GameRules,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+    events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
+  ): Unit =
+    state.harvesters.foreach: (rawId, harvester) =>
+      state.entities.get(rawId).foreach: worker =>
+        val workerId: EntityId = EntityId(rawId)
+        val workerPos: Vec2 = worker.transform.position
+
+        harvester.stage match
+          case HarvestStage.MovingToResource =>
+            (state.entityOf(harvester.resourceId), state.resources.get(harvester.resourceId.value)) match
+              case (Some(resBase), Some(resNode)) if !resNode.isDepleted =>
+                val reach: Fixed = worker.transform.radius + resBase.transform.radius + HarvestReachMargin
+                if workerPos.distanceSquaredTo(resBase.transform.position) <= reach.squared then
+                  deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
+                  deltas += WorldDelta.SetHarvesterState(
+                    workerId,
+                    Some(harvester.copy(stage = HarvestStage.Gathering(HarvestDurationTicks))),
+                  )
+                else
+                  ensureMovingToward(workerId, resBase.transform.position, state, deltas)
+              case _ =>
+                deltas += WorldDelta.SetHarvesterState(workerId, None)
+                deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
+
+          case HarvestStage.Gathering(ticksRemaining) =>
+            state.resources.get(harvester.resourceId.value) match
+              case Some(resNode) if !resNode.isDepleted =>
+                if ticksRemaining > CompleteThreshold then
+                  deltas += WorldDelta.SetHarvesterState(
+                    workerId,
+                    Some(harvester.copy(stage = HarvestStage.Gathering(ticksRemaining - TickDecrement))),
+                  )
+                else
+                  val taken: Int = math.min(CarryCapacity, resNode.remaining)
+                  val dropoffOpt: Option[(EntityId, EntityBase)] = findNearestDropoff(worker.owner, workerPos, state, rules)
+                  deltas += WorldDelta.DepleteResource(harvester.resourceId, taken)
+                  dropoffOpt match
+                    case Some((dropoffId, dropoffBase)) =>
+                      deltas += WorldDelta.SetHarvesterState(
+                        workerId,
+                        Some(
+                          harvester.copy(
+                            dropoffId = Some(dropoffId),
+                            carryingKind = Some(resNode.kind),
+                            carryingAmount = taken,
+                            stage = HarvestStage.ReturningToDropoff,
+                          ),
+                        ),
+                      )
+                      deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue(Vector(UnitOrder.MoveTo(dropoffBase.transform.position))))
+                    case None =>
+                      deltas += WorldDelta.SetHarvesterState(workerId, None)
+              case _ =>
+                deltas += WorldDelta.SetHarvesterState(workerId, None)
+
+          case HarvestStage.ReturningToDropoff =>
+            val dropoffOpt: Option[(EntityId, EntityBase)] =
+              harvester.dropoffId
+                .flatMap(id => state.entityOf(id).filter(b => b.owner == worker.owner && !state.underConstruction.contains(id.value)).map(id -> _))
+                .orElse(findNearestDropoff(worker.owner, workerPos, state, rules))
+
+            dropoffOpt match
+              case Some((dropoffId, dropoffBase)) =>
+                val reach: Fixed = worker.transform.radius + dropoffBase.transform.radius + HarvestReachMargin
+                if workerPos.distanceSquaredTo(dropoffBase.transform.position) <= reach.squared then
+                  harvester.carryingKind.foreach: kind =>
+                    if harvester.carryingAmount > ZeroAmount then
+                      val (m, g) = kind match
+                        case ResourceKind.Minerals => (harvester.carryingAmount, ZeroAmount)
+                        case ResourceKind.Gas      => (ZeroAmount, harvester.carryingAmount)
+                      deltas += WorldDelta.AddResources(worker.owner, m, g)
+                      events += GameEvent.ResourcesDeposited(worker.owner, kind, harvester.carryingAmount)
+                  val updatedHarvester: HarvesterState = harvester.copy(
+                    dropoffId = Some(dropoffId),
+                    carryingKind = None,
+                    carryingAmount = ZeroAmount,
+                    stage = HarvestStage.MovingToResource,
+                  )
+                  deltas += WorldDelta.SetHarvesterState(workerId, Some(updatedHarvester))
+                  state.entityOf(harvester.resourceId).foreach: resBase =>
+                    deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue(Vector(UnitOrder.MoveTo(resBase.transform.position))))
+                else
+                  ensureMovingToward(workerId, dropoffBase.transform.position, state, deltas)
+              case None =>
+                deltas += WorldDelta.SetHarvesterState(workerId, None)
+  end stepHarvesters
+
+  private def ensureMovingToward(
+    workerId: EntityId,
+    target: Vec2,
+    state: GameState,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+  ): Unit =
+    val alreadyHeading: Boolean = state.orders.get(workerId.value).flatMap(_.current) match
+      case Some(UnitOrder.MoveTo(existing)) if existing == target => true
+      case _                                                      => false
+    if !alreadyHeading then
+      deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue(Vector(UnitOrder.MoveTo(target))))
+  end ensureMovingToward
+
+  private def findNearestDropoff(
+    owner: PlayerId,
+    from: Vec2,
+    state: GameState,
+    rules: GameRules,
+  ): Option[(EntityId, EntityBase)] =
+    state.entities.iterator
+      .collect:
+        case (rawId, base)
+            if base.owner == owner &&
+              !state.underConstruction.contains(rawId) &&
+              rules.specOf(base.kind).exists(_.isDropoff) =>
+          (EntityId(rawId), base, base.transform.position.distanceSquaredTo(from))
+      .minByOption(_._3)
+      .map((id, base, _) => (id, base))
+  end findNearestDropoff
+
+  private def computeSpawnPosition(
+    building: EntityBase,
+    unitSpec: UnitSpec,
+    rallyPoint: Option[Vec2],
+    rules: GameRules,
+  ): Vec2 =
+    val offsetDist: Fixed = building.transform.radius + unitSpec.radius + SpawnOffsetMargin
+    val dir: Vec2 = rallyPoint match
+      case Some(rally) =>
+        val v: Vec2 = (rally - building.transform.position).normalized
+        if v.isZero then Vec2.UnitY else v
+      case None =>
+        Vec2.UnitY
+    rules.map.clampToBounds(building.transform.position + (dir * offsetDist), unitSpec.radius)
+  end computeSpawnPosition
+
+end EconomyPhase

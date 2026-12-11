@@ -1,6 +1,6 @@
 package bluesky.core.sim
 
-import bluesky.core.model.{ EntityId, GameRules, GameState, OrderQueue, Tick, UnitOrder }
+import bluesky.core.model.*
 import bluesky.core.world.SpatialGrid
 
 object Simulation:
@@ -8,6 +8,7 @@ object Simulation:
   type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 
   private val RegisteredPhases: List[Phase] = List(
+    EconomyPhase.run,
     MovementPhase.run,
     ResolutionPhase.run,
     SpatialPhase.run,
@@ -84,14 +85,35 @@ object CommandPhase:
         case CommandPayload.SpawnUnit(kind, pos) =>
           deltas += WorldDelta.SpawnEntity(kind, cmd.playerId, pos)
 
+        case CommandPayload.SpawnResourceNode(kind, pos, amount) =>
+          deltas += WorldDelta.SpawnResource(kind, pos, amount)
+
         case CommandPayload.IssueOrder(entityIds, order, queued) =>
           entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId =>
-                val existing: OrderQueue = state.orders.getOrElse(entityId.value, OrderQueue.Empty)
-                val updated: OrderQueue = if queued then existing.enqueue(order) else existing.replace(order)
-                deltas += WorldDelta.SetOrderQueue(entityId, updated)
-                events += GameEvent.OrderIssued(entityId, order, queued)
+                order match
+                  case UnitOrder.Gather(resourceId) =>
+                    if rules.specOf(base.kind).exists(_.isWorker) && state.resources.contains(resourceId.value) then
+                      val harvester: HarvesterState = HarvesterState(
+                        resourceId = resourceId,
+                        dropoffId = None,
+                        carryingKind = None,
+                        carryingAmount = 0,
+                        stage = HarvestStage.MovingToResource,
+                      )
+                      deltas += WorldDelta.SetHarvesterState(entityId, Some(harvester))
+                      events += GameEvent.OrderIssued(entityId, order, queued = false)
+                    else
+                      events += GameEvent.CommandRejected(cmd.playerId, s"Cannot gather with entity ${entityId.value}")
+
+                  case _ =>
+                    if !queued && state.harvesters.contains(entityId.value) then
+                      deltas += WorldDelta.SetHarvesterState(entityId, None)
+                    val existing: OrderQueue = state.orders.getOrElse(entityId.value, OrderQueue.Empty)
+                    val updated: OrderQueue = if queued then existing.enqueue(order) else existing.replace(order)
+                    deltas += WorldDelta.SetOrderQueue(entityId, updated)
+                    events += GameEvent.OrderIssued(entityId, order, queued)
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot order entity ${entityId.value}")
 
@@ -99,16 +121,87 @@ object CommandPhase:
           entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId =>
+                if state.harvesters.contains(entityId.value) then
+                  deltas += WorldDelta.SetHarvesterState(entityId, None)
                 deltas += WorldDelta.SetOrderQueue(entityId, OrderQueue.Empty)
                 events += GameEvent.OrderIssued(entityId, UnitOrder.Stop, queued = false)
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot stop entity ${entityId.value}")
+
+        case CommandPayload.TrainUnit(buildingId, unitKind) =>
+          handleTrainUnit(state, cmd.playerId, buildingId, unitKind, rules, deltas, events)
+
+        case CommandPayload.PlaceBuilding(workerId, buildingKind, anchor) =>
+          handlePlaceBuilding(state, cmd.playerId, workerId, buildingKind, anchor, rules, deltas, events)
 
         case CommandPayload.DebugDealDamage(target, amount) =>
           deltas += WorldDelta.DealDamage(target, amount)
 
     (deltas.result(), events.result())
   end run
+
+  private def handleTrainUnit(
+    state: GameState,
+    playerId: PlayerId,
+    buildingId: EntityId,
+    unitKind: UnitKindId,
+    rules: GameRules,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+    events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
+  ): Unit =
+    (state.entityOf(buildingId), state.producers.get(buildingId.value), rules.specOf(unitKind), state.playerOf(playerId)) match
+      case (Some(building), Some(queue), Some(unitSpec), Some(player))
+          if building.owner == playerId && !state.underConstruction.contains(buildingId.value) =>
+        val buildingAllows: Boolean = rules.specOf(building.kind).exists(_.trainableKinds.contains(unitKind))
+        val missingPrereq: Option[UnitKindId] = unitSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
+        if !buildingAllows then
+          events += GameEvent.CommandRejected(playerId, s"Building ${buildingId.value} cannot train ${unitSpec.name}")
+        else if missingPrereq.isDefined then
+          events += GameEvent.TechPrerequisiteMissing(playerId, missingPrereq.get)
+        else if player.minerals < unitSpec.mineralCost then
+          events += GameEvent.InsufficientResources(playerId, ResourceKind.Minerals)
+        else if player.gas < unitSpec.gasCost then
+          events += GameEvent.InsufficientResources(playerId, ResourceKind.Gas)
+        else
+          val item: ProductionItem = ProductionItem(
+            unitKind = unitKind,
+            ticksRemaining = math.max(1, unitSpec.buildTicks),
+            totalTicks = math.max(1, unitSpec.buildTicks),
+          )
+          deltas += WorldDelta.SpendResources(playerId, unitSpec.mineralCost, unitSpec.gasCost)
+          deltas += WorldDelta.SetProductionQueue(buildingId, queue.enqueue(item))
+      case _ =>
+        events += GameEvent.CommandRejected(playerId, s"Cannot train unit ${unitKind.value} at building ${buildingId.value}")
+  end handleTrainUnit
+
+  private def handlePlaceBuilding(
+    state: GameState,
+    playerId: PlayerId,
+    workerId: EntityId,
+    buildingKind: UnitKindId,
+    anchor: TileCoord,
+    rules: GameRules,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+    events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
+  ): Unit =
+    (state.entityOf(workerId), rules.specOf(buildingKind), state.playerOf(playerId)) match
+      case (Some(worker), Some(buildingSpec), Some(player))
+          if worker.owner == playerId && rules.specOf(worker.kind).exists(_.isWorker) && buildingSpec.isBuilding =>
+        val missingPrereq: Option[UnitKindId] = buildingSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
+        if missingPrereq.isDefined then
+          events += GameEvent.TechPrerequisiteMissing(playerId, missingPrereq.get)
+        else if player.minerals < buildingSpec.mineralCost then
+          events += GameEvent.InsufficientResources(playerId, ResourceKind.Minerals)
+        else if player.gas < buildingSpec.gasCost then
+          events += GameEvent.InsufficientResources(playerId, ResourceKind.Gas)
+        else if !Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, buildingSpec.footprintTiles) then
+          events += GameEvent.PlacementBlocked(playerId, anchor)
+        else
+          deltas += WorldDelta.SpendResources(playerId, buildingSpec.mineralCost, buildingSpec.gasCost)
+          deltas += WorldDelta.StartBuilding(buildingKind, playerId, anchor, Some(workerId))
+      case _ =>
+        events += GameEvent.CommandRejected(playerId, s"Cannot place building ${buildingKind.value} with worker ${workerId.value}")
+  end handlePlaceBuilding
 
 end CommandPhase
 

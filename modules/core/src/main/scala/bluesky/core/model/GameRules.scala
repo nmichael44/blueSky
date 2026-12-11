@@ -12,7 +12,20 @@ final case class UnitSpec(
   radius: Fixed,
   supplyCost: Int,
   layer: MovementLayer,
-) derives CanEqual
+  mineralCost: Int = 0,
+  gasCost: Int = 0,
+  buildTicks: Int = 0,
+  supplyProvided: Int = 0,
+  footprintTiles: Int = 0,
+  isDropoff: Boolean = false,
+  isWorker: Boolean = false,
+  prerequisites: Vector[UnitKindId] = Vector.empty,
+  trainableKinds: Vector[UnitKindId] = Vector.empty,
+) derives CanEqual:
+  private inline val ZeroFootprint = 0
+
+  def isBuilding: Boolean = footprintTiles > ZeroFootprint
+end UnitSpec
 
 final case class GameRules(
   unitSpecs: IntMap[UnitSpec],
