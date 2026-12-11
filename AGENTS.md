@@ -28,8 +28,8 @@
   ```scala
   private final class SimulationEngine[F[_]: { Temporal as temporal, Console as console }]
   ```
-- **No Magic Constants:** Never hardcode literal values (e.g., `65536`, `20`, `128`, `50`) directly inside logical expressions or physics formulas. Define them as well-named, descriptive private constants at the top of the enclosing object or class (e.g., `private val TicksPerSecond: Int = 20`).
-- **Explicit Type Ascriptions:** Always use explicit type ascriptions for all class, trait, and object members (both public and private constants, variables, and helper definitions), for example: `private val FractionalBits: Int = 16`.
+- **No Magic Constants (`private inline val`):** Never hardcode literal values (e.g., `65536`, `20`, `128`, `50`) directly inside logical expressions or physics formulas. Define them as well-named, descriptive constants at the top of the enclosing object or class, using `private inline val` (without a widened type ascription, as Scala 3 requires a literal singleton type) for all compile-time primitive/String constants so the compiler inlines them directly into bytecode (e.g., `private inline val TicksPerSecond = 20`). Use `private val` with an explicit type ascription for non-constant expressions (e.g., `BigInt`, `FiniteDuration`).
+- **Explicit Type Ascriptions:** Always use explicit type ascriptions for all class, trait, and object members (both public and private constants, variables, and helper definitions), except `inline val` compile-time constants where Scala 3 requires omitting the widened type (e.g., `private inline val FractionalBits = 16`).
 - **Prefer `val` Over `def` for Reusable Effect Values (`F[A]`):** Because Cats Effect `F[A]` values are referentially transparent descriptions of effects, define parameterless, reusable effect actions as `val` rather than `def` (e.g., `private val sleepOneTick: F[Unit] = temporal.sleep(TickDuration)`).
 
 ## Testing Guidelines
