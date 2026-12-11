@@ -1,14 +1,17 @@
 package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
-import bluesky.core.model.{ EntityId, OrderQueue, PlayerId, Tick, Transform, UnitKindId, UnitOrder }
+import bluesky.core.model.*
 import bluesky.core.world.SpatialGrid
 import scala.collection.immutable.IntMap
 
 enum CommandPayload derives CanEqual:
   case SpawnUnit(kind: UnitKindId, position: Vec2)
+  case SpawnResourceNode(kind: ResourceKind, position: Vec2, amount: Int)
   case IssueOrder(entityIds: Vector[EntityId], order: UnitOrder, queued: Boolean)
   case StopUnits(entityIds: Vector[EntityId])
+  case TrainUnit(buildingId: EntityId, unitKind: UnitKindId)
+  case PlaceBuilding(workerId: EntityId, buildingKind: UnitKindId, anchor: TileCoord)
   case DebugDealDamage(target: EntityId, amount: Fixed)
 end CommandPayload
 
@@ -21,12 +24,20 @@ final case class PlayerCommand(
 /** Internal simulation state mutations produced by phases and applied only by `Reducer`. */
 enum WorldDelta derives CanEqual:
   case SpawnEntity(kind: UnitKindId, owner: PlayerId, position: Vec2)
+  case SpawnResource(kind: ResourceKind, position: Vec2, amount: Int)
   case SetOrderQueue(entityId: EntityId, queue: OrderQueue)
   case BatchUpdateMovement(
     transforms: IntMap[Transform],
     velocities: IntMap[Vec2],
     orders: IntMap[OrderQueue],
   )
+  case SpendResources(playerId: PlayerId, minerals: Int, gas: Int)
+  case AddResources(playerId: PlayerId, minerals: Int, gas: Int)
+  case StartBuilding(kind: UnitKindId, owner: PlayerId, anchor: TileCoord, builderId: Option[EntityId])
+  case SetConstructionState(buildingId: EntityId, state: Option[ConstructionState])
+  case SetProductionQueue(buildingId: EntityId, queue: ProductionQueue)
+  case SetHarvesterState(workerId: EntityId, state: Option[HarvesterState])
+  case DepleteResource(resourceId: EntityId, amount: Int)
   case DealDamage(target: EntityId, amount: Fixed)
   case DestroyEntity(entityId: EntityId)
   case SetSpatialGrid(grid: SpatialGrid)
@@ -38,5 +49,12 @@ enum GameEvent derives CanEqual:
   case EntitySpawned(entityId: EntityId, kind: UnitKindId, owner: PlayerId, position: Vec2)
   case OrderIssued(entityId: EntityId, order: UnitOrder, queued: Boolean)
   case EntityDestroyed(entityId: EntityId, owner: PlayerId, position: Vec2)
+  case BuildingStarted(entityId: EntityId, kind: UnitKindId, owner: PlayerId, anchor: TileCoord)
+  case BuildingCompleted(entityId: EntityId, kind: UnitKindId, owner: PlayerId)
+  case ResourcesDeposited(playerId: PlayerId, kind: ResourceKind, amount: Int)
+  case InsufficientResources(playerId: PlayerId, kind: ResourceKind)
+  case SupplyBlocked(playerId: PlayerId)
+  case TechPrerequisiteMissing(playerId: PlayerId, requiredKind: UnitKindId)
+  case PlacementBlocked(playerId: PlayerId, anchor: TileCoord)
   case CommandRejected(playerId: PlayerId, reason: String)
 end GameEvent

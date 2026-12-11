@@ -49,22 +49,24 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
     rules: GameRules,
   ): F[(GameState, Vector[GameEvent])] =
     for
-      cmdResult <- sync.delay:
+      preMoveResult <- sync.delay:
         val (cmdDeltas, cmdEvents) = CommandPhase.run(state, commands, rules)
-        val (afterCmd, reduceEvents) = Reducer.applyDeltas(state, cmdDeltas, rules)
-        (afterCmd, cmdEvents ++ reduceEvents)
-      (afterCommands, events1) = cmdResult
+        val (afterCmd, cmdReduceEvents) = Reducer.applyDeltas(state, cmdDeltas, rules)
+        val (econDeltas, econEvents) = EconomyPhase.run(afterCmd, rules)
+        val (afterEcon, econReduceEvents) = Reducer.applyDeltas(afterCmd, econDeltas, rules)
+        (afterEcon, cmdEvents ++ cmdReduceEvents ++ econEvents ++ econReduceEvents)
+      (afterEconomy, events1) = preMoveResult
 
-      goals: Vector[TileCoord] = MovementPhase.collectGoals(afterCommands, rules)
-      flowFields <- computeFlowFieldsParallel(goals, afterCommands, rules)
+      goals: Vector[TileCoord] = MovementPhase.collectGoals(afterEconomy, rules)
+      flowFields <- computeFlowFieldsParallel(goals, afterEconomy, rules)
 
-      entityIds: Vector[Int] = afterCommands.entities.keysIterator.toVector
+      entityIds: Vector[Int] = afterEconomy.entities.keysIterator.toVector
       shards: Vector[Vector[Int]] = entityIds.grouped(shardSize).toVector
-      shardResults <- runMovementShardsParallel(shards, afterCommands, rules, flowFields)
+      shardResults <- runMovementShardsParallel(shards, afterEconomy, rules, flowFields)
 
       finalResult <- sync.delay:
         val moveDeltas: Vector[WorldDelta] = MovementPhase.mergeShards(shardResults)
-        val (afterMove, moveEvents) = Reducer.applyDeltas(afterCommands, moveDeltas, rules)
+        val (afterMove, moveEvents) = Reducer.applyDeltas(afterEconomy, moveDeltas, rules)
 
         val (resDeltas, resEvents) = ResolutionPhase.run(afterMove, rules)
         val (afterRes, resReduceEvents) = Reducer.applyDeltas(afterMove, resDeltas, rules)

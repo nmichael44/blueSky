@@ -35,6 +35,8 @@ end Vitals
 enum UnitOrder derives CanEqual:
   case Stop
   case MoveTo(target: Vec2)
+  case Gather(resourceId: EntityId)
+  case Build(buildingKind: UnitKindId, anchor: TileCoord)
 end UnitOrder
 
 final case class OrderQueue(orders: Vector[UnitOrder]) derives CanEqual:
@@ -51,6 +53,64 @@ object OrderQueue:
   val Empty: OrderQueue = OrderQueue(Vector.empty)
 end OrderQueue
 
+enum ResourceKind derives CanEqual:
+  case Minerals
+  case Gas
+end ResourceKind
+
+final case class ResourceNode(
+  kind: ResourceKind,
+  remaining: Int,
+) derives CanEqual:
+  private inline val ZeroAmount = 0
+
+  def isDepleted: Boolean = remaining <= ZeroAmount
+
+  def extract(amount: Int): (Int, ResourceNode) =
+    val taken: Int = math.min(remaining, math.max(ZeroAmount, amount))
+    (taken, copy(remaining = remaining - taken))
+  end extract
+end ResourceNode
+
+enum HarvestStage derives CanEqual:
+  case MovingToResource
+  case Gathering(ticksRemaining: Int)
+  case ReturningToDropoff
+end HarvestStage
+
+final case class HarvesterState(
+  resourceId: EntityId,
+  dropoffId: Option[EntityId],
+  carryingKind: Option[ResourceKind],
+  carryingAmount: Int,
+  stage: HarvestStage,
+) derives CanEqual
+
+final case class ProductionItem(
+  unitKind: UnitKindId,
+  ticksRemaining: Int,
+  totalTicks: Int,
+) derives CanEqual
+
+final case class ProductionQueue(
+  items: Vector[ProductionItem],
+  rallyPoint: Option[Vec2],
+) derives CanEqual:
+  def isEmpty: Boolean = items.isEmpty
+  def enqueue(item: ProductionItem): ProductionQueue = copy(items = items :+ item)
+end ProductionQueue
+
+object ProductionQueue:
+  val Empty: ProductionQueue = ProductionQueue(Vector.empty, None)
+end ProductionQueue
+
+final case class ConstructionState(
+  ticksRemaining: Int,
+  totalTicks: Int,
+  anchor: TileCoord,
+  builderId: Option[EntityId],
+) derives CanEqual
+
 final case class PlayerState(
   id: PlayerId,
   minerals: Int,
@@ -58,9 +118,28 @@ final case class PlayerState(
   supplyUsed: Int,
   supplyCap: Int,
 ) derives CanEqual:
-  private inline val MinSupply = 0
+  private inline val MinZero = 0
 
   def addSupplyUsed(delta: Int): PlayerState =
-    copy(supplyUsed = math.max(MinSupply, supplyUsed + delta))
+    copy(supplyUsed = math.max(MinZero, supplyUsed + delta))
   end addSupplyUsed
+
+  def addSupplyCap(delta: Int): PlayerState =
+    copy(supplyCap = math.max(MinZero, supplyCap + delta))
+  end addSupplyCap
+
+  def addResources(mineralsDelta: Int, gasDelta: Int): PlayerState =
+    copy(
+      minerals = math.max(MinZero, minerals + mineralsDelta),
+      gas = math.max(MinZero, gas + gasDelta),
+    )
+  end addResources
+
+  def canAfford(mineralCost: Int, gasCost: Int): Boolean =
+    minerals >= mineralCost && gas >= gasCost
+  end canAfford
+
+  def hasSupplyFor(supplyCost: Int): Boolean =
+    supplyCost <= MinZero || (supplyUsed + supplyCost <= supplyCap)
+  end hasSupplyFor
 end PlayerState

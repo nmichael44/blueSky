@@ -19,21 +19,39 @@ object Main extends IOApp.Simple:
   private inline val TopGapEndY = 9
   private inline val BottomGapStartY = 18
   private inline val BottomGapEndY = 21
+  private inline val WorkerHp = 45
   private inline val MarineHp = 45
   private inline val ScoutHp = 75
+  private inline val BaseHp = 1500
+  private inline val BarracksHp = 1000
+  private inline val WorkerSpeed = 4
   private inline val MarineSpeed = 4
   private inline val ScoutSpeed = 6
-  private inline val Player1Marines = 20
+  private inline val WorkerCost = 50
+  private inline val MarineCost = 50
+  private inline val WorkerBuildTicks = 60
+  private inline val MarineBuildTicks = 80
+  private inline val BaseSupplyProvided = 15
+  private inline val BaseFootprint = 4
+  private inline val BarracksFootprint = 3
+  private inline val MineralPatchAmount = 1500
+  private inline val GasGeyserAmount = 2000
+  private inline val MineralPatchCount = 5
+  private inline val InitialWorkers = 4
+  private inline val Player1Marines = 10
   private inline val Player1Scouts = 4
-  private inline val Player2Marines = 15
+  private inline val Player2Marines = 12
   private inline val SquadCols = 5
-  private inline val InitialMinerals = 50
-  private inline val InitialSupplyCap = 100
+  private inline val InitialMinerals = 150
+  private inline val InitialSupplyCap = 0
 
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
-  private val marineKind: UnitKindId = UnitKindId(1)
-  private val scoutKind: UnitKindId = UnitKindId(2)
+  private val workerKind: UnitKindId = UnitKindId(1)
+  private val marineKind: UnitKindId = UnitKindId(2)
+  private val scoutKind: UnitKindId = UnitKindId(3)
+  private val baseKind: UnitKindId = UnitKindId(10)
+  private val barracksKind: UnitKindId = UnitKindId(11)
 
   private val demoMap: StaticMap =
     StaticMap.fromBuilder(ArenaWidth, ArenaHeight): (x, y) =>
@@ -46,6 +64,18 @@ object Main extends IOApp.Simple:
   private val demoRules: GameRules = GameRules.fromSpecs(
     specs = Seq(
       UnitSpec(
+        kind = workerKind,
+        name = "Worker",
+        maxHp = Fixed.fromInt(WorkerHp),
+        moveSpeed = Fixed.fromInt(WorkerSpeed),
+        radius = Fixed.fromRatio(1L, 3L),
+        supplyCost = 1,
+        layer = MovementLayer.Ground,
+        mineralCost = WorkerCost,
+        buildTicks = WorkerBuildTicks,
+        isWorker = true,
+      ),
+      UnitSpec(
         kind = marineKind,
         name = "Marine",
         maxHp = Fixed.fromInt(MarineHp),
@@ -53,6 +83,8 @@ object Main extends IOApp.Simple:
         radius = Fixed.fromRatio(3L, 8L),
         supplyCost = 1,
         layer = MovementLayer.Ground,
+        mineralCost = MarineCost,
+        buildTicks = MarineBuildTicks,
       ),
       UnitSpec(
         kind = scoutKind,
@@ -62,6 +94,30 @@ object Main extends IOApp.Simple:
         radius = Fixed.fromRatio(2L, 5L),
         supplyCost = 2,
         layer = MovementLayer.Air,
+      ),
+      UnitSpec(
+        kind = baseKind,
+        name = "Command Base",
+        maxHp = Fixed.fromInt(BaseHp),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.fromInt(2),
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        supplyProvided = BaseSupplyProvided,
+        footprintTiles = BaseFootprint,
+        isDropoff = true,
+        trainableKinds = Vector(workerKind),
+      ),
+      UnitSpec(
+        kind = barracksKind,
+        name = "Barracks",
+        maxHp = Fixed.fromInt(BarracksHp),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.fromRatio(3L, 2L),
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        footprintTiles = BarracksFootprint,
+        trainableKinds = Vector(marineKind),
       ),
     ),
     map = demoMap,
@@ -77,14 +133,32 @@ object Main extends IOApp.Simple:
     )
 
   private val initialSpawns: Vector[PlayerCommand] =
+    val minerals: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6 + i * 2), MineralPatchAmount))
+    .toVector
+
+    val gasGeysers: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(4, 4), GasGeyserAmount)),
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(4, 16), GasGeyserAmount)),
+    )
+
+    val p1Buildings: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(8, 10))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(13, 15))),
+    )
+
+    val p1Workers: Vector[PlayerCommand] = (0 until InitialWorkers).map: i =>
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(5, 8 + i)))
+    .toVector
+
     val p1Marines: Vector[PlayerCommand] = (0 until Player1Marines).map: i =>
-      val x: Int = 4 + (i % SquadCols)
-      val y: Int = 8 + (i / SquadCols)
+      val x: Int = 11 + (i % SquadCols)
+      val y: Int = 6 + (i / SquadCols)
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
     .toVector
 
     val p1Scouts: Vector[PlayerCommand] = (0 until Player1Scouts).map: i =>
-      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(5 + i, 15)))
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(6 + i, 20)))
     .toVector
 
     val p2Marines: Vector[PlayerCommand] = (0 until Player2Marines).map: i =>
@@ -93,7 +167,7 @@ object Main extends IOApp.Simple:
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
     .toVector
 
-    p1Marines ++ p1Scouts ++ p2Marines
+    minerals ++ gasGeysers ++ p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p2Marines
 
   val run: IO[Unit] =
     for

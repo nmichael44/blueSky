@@ -54,6 +54,12 @@ object JavaFxClient:
   private val Player1Color: Color = Color.rgb(64, 196, 255)
   private val Player2Color: Color = Color.rgb(255, 92, 92)
   private val NeutralColor: Color = Color.rgb(210, 210, 120)
+  private val MineralColor: Color = Color.rgb(80, 235, 255)
+  private val GasColor: Color = Color.rgb(90, 240, 140)
+  private val CargoColor: Color = Color.rgb(255, 220, 80)
+  private val ConstructionBarColor: Color = Color.rgb(255, 196, 64)
+  private val ProductionBarColor: Color = Color.rgb(80, 210, 255)
+  private val BuildingStrokeColor: Color = Color.rgb(220, 230, 245, 0.7)
   private val SelectionColor: Color = Color.rgb(80, 255, 120)
   private val SelectionBoxFill: Color = Color.rgb(80, 255, 120, 0.16)
   private val OrderLineColor: Color = Color.rgb(110, 255, 140, 0.65)
@@ -134,6 +140,16 @@ object JavaFxClient:
           if key == KeyCode.S && selected.nonEmpty then
             val tick: Tick = latestFrameRef.get().nn.current.tick
             submitCommand(PlayerCommand(tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
+          else if key == KeyCode.T && selected.nonEmpty then
+            val state: GameState = latestFrameRef.get().nn.current
+            selected.foreach: id =>
+              for
+                base <- state.entityOf(id)
+                spec <- rules.specOf(base.kind)
+                unitKind <- spec.trainableKinds.headOption
+                if base.owner == controlledPlayer
+              do
+                submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)))
 
       scene.setOnKeyReleased: event =>
         Option(event.getCode).foreach(pressedKeys -= _)
@@ -151,10 +167,13 @@ object JavaFxClient:
             panLastScreen = Some((event.getX, event.getY))
           case MouseButton.SECONDARY =>
             if selected.nonEmpty then
+              val frame: RenderFrame = latestFrameRef.get().nn
               val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
-              val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
-              val tick: Tick = latestFrameRef.get().nn.current.tick
-              val order: UnitOrder = UnitOrder.MoveTo(target)
+              val tick: Tick = frame.current.tick
+              val clickedResource: Option[EntityId] = findResourceAt(wx, wy, frame.current)
+              val order: UnitOrder = clickedResource match
+                case Some(resId) => UnitOrder.Gather(resId)
+                case None        => UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy)))
               submitCommand(
                 PlayerCommand(
                   tick = tick,
@@ -335,7 +354,7 @@ object JavaFxClient:
             gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
             prevSx = nextSx
             prevSy = nextSy
-          case UnitOrder.Stop => ()
+          case UnitOrder.Stop | UnitOrder.Gather(_) | UnitOrder.Build(_, _) => ()
   end drawOrderLines
 
   private def drawEntities(
@@ -363,28 +382,91 @@ object JavaFxClient:
         case 1 => Player1Color
         case 2 => Player2Color
         case _ => NeutralColor
-      gc.setFill(unitColor)
 
-      val isAir: Boolean = rules.specOf(base.kind).exists(_.layer == MovementLayer.Air)
-      if isAir then
-        val xs: Array[Double] = Array(sx, sx + radiusPx, sx, sx - radiusPx)
-        val ys: Array[Double] = Array(sy - radiusPx, sy, sy + radiusPx, sy)
-        gc.fillPolygon(xs, ys, DiamondVertices)
-      else
-        gc.fillOval(sx - radiusPx, sy - radiusPx, radiusPx * 2.0, radiusPx * 2.0)
+      frame.current.resources.get(rawId) match
+        case Some(resNode) =>
+          val resColor: Color = resNode.kind match
+            case ResourceKind.Minerals => MineralColor
+            case ResourceKind.Gas      => GasColor
+          gc.setFill(resColor)
+          val xs: Array[Double] = Array(sx, sx + radiusPx, sx, sx - radiusPx)
+          val ys: Array[Double] = Array(sy - radiusPx, sy, sy + radiusPx, sy)
+          gc.fillPolygon(xs, ys, DiamondVertices)
 
-      if isSelected then
-        frame.current.vitals.get(rawId).foreach: vitals =>
-          val ratio: Double =
-            if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
-          val barW: Double = radiusPx * 2.2
-          val barX: Double = sx - (barW / 2.0)
-          val barY: Double = sy - radiusPx - HpBarOffsetPx
-          gc.setFill(HpBgColor)
-          gc.fillRect(barX, barY, barW, HpBarHeightPx)
-          gc.setFill(HpFgColor)
-          gc.fillRect(barX, barY, barW * math.max(0.0, math.min(1.0, ratio)), HpBarHeightPx)
+        case None =>
+          val specOpt: Option[UnitSpec] = rules.specOf(base.kind)
+          val isBuilding: Boolean = specOpt.exists(_.isBuilding)
+          val isAir: Boolean = specOpt.exists(_.layer == MovementLayer.Air)
+
+          if isBuilding then
+            val sidePx: Double = specOpt.map(_.footprintTiles.toDouble * camera.pixelsPerTile).getOrElse(radiusPx * 2.0)
+            val halfSide: Double = sidePx / 2.0
+            val underBuild: Boolean = frame.current.underConstruction.contains(rawId)
+            gc.setFill(if underBuild then unitColor.deriveColor(0.0, 1.0, 0.55, 0.7) else unitColor.deriveColor(0.0, 0.8, 0.7, 1.0))
+            gc.fillRect(sx - halfSide, sy - halfSide, sidePx, sidePx)
+            gc.setStroke(if isSelected then SelectionColor else BuildingStrokeColor)
+            gc.setLineWidth(if isSelected then SelectionStrokeWidth else OrderLineWidth)
+            gc.strokeRect(sx - halfSide, sy - halfSide, sidePx, sidePx)
+
+            frame.current.underConstruction.get(rawId).foreach: c =>
+              val pct: Double = if c.totalTicks > 0 then 1.0 - (c.ticksRemaining.toDouble / c.totalTicks.toDouble) else 1.0
+              drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ConstructionBarColor)
+
+            frame.current.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
+              val pct: Double = if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
+              drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ProductionBarColor)
+          else
+            gc.setFill(unitColor)
+            if isAir then
+              val xs: Array[Double] = Array(sx, sx + radiusPx, sx, sx - radiusPx)
+              val ys: Array[Double] = Array(sy - radiusPx, sy, sy + radiusPx, sy)
+              gc.fillPolygon(xs, ys, DiamondVertices)
+            else
+              gc.fillOval(sx - radiusPx, sy - radiusPx, radiusPx * 2.0, radiusPx * 2.0)
+
+            frame.current.harvesters.get(rawId).foreach: h =>
+              if h.carryingAmount > 0 then
+                val dotR: Double = radiusPx * 0.45
+                gc.setFill(CargoColor)
+                gc.fillOval(sx - dotR, sy - dotR, dotR * 2.0, dotR * 2.0)
+
+          if isSelected && !isBuilding then
+            frame.current.vitals.get(rawId).foreach: vitals =>
+              val ratio: Double =
+                if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
+              val barW: Double = radiusPx * 2.2
+              val barX: Double = sx - (barW / 2.0)
+              val barY: Double = sy - radiusPx - HpBarOffsetPx
+              drawProgressBar(gc, barX, barY, barW, ratio, HpFgColor)
   end drawEntities
+
+  private def drawProgressBar(
+    gc: GraphicsContext,
+    x: Double,
+    y: Double,
+    width: Double,
+    ratio: Double,
+    fgColor: Color,
+  ): Unit =
+    gc.setFill(HpBgColor)
+    gc.fillRect(x, y, width, HpBarHeightPx)
+    gc.setFill(fgColor)
+    gc.fillRect(x, y, width * math.max(0.0, math.min(1.0, ratio)), HpBarHeightPx)
+  end drawProgressBar
+
+  private def findResourceAt(wx: Double, wy: Double, state: GameState): Option[EntityId] =
+    state.resources.keysIterator
+      .flatMap(id => state.entities.get(id).map(id -> _))
+      .collect:
+        case (id, base) =>
+          val dx: Double = base.transform.position.x.toDouble - wx
+          val dy: Double = base.transform.position.y.toDouble - wy
+          val pickR: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles
+          (id, dx * dx + dy * dy, pickR * pickR)
+      .filter((_, distSq, rSq) => distSq <= rSq)
+      .minByOption((_, distSq, _) => distSq)
+      .map((id, _, _) => EntityId(id))
+  end findResourceAt
 
   private def drawHud(
     gc: GraphicsContext,
@@ -397,8 +479,11 @@ object JavaFxClient:
     gc.fillRect(0.0, 0.0, width, HudBarHeight)
     gc.setFill(HudTextColor)
     gc.setFont(HudFont)
+    val econText: String = state.playerOf(PlayerId(1)) match
+      case Some(p) => s"Minerals: ${p.minerals}  Gas: ${p.gas}  Supply: ${p.supplyUsed}/${p.supplyCap}"
+      case None    => ""
     val hudText: String =
-      s"Tick: ${state.tick.value}  |  FPS: ${fps.toInt}  |  Units: ${state.entityCount}  |  Selected: $selectedCount  |  LMB/Drag: Select  RMB: Move (Shift: Queue)  S: Stop  WASD/Scroll: Camera"
+      s"$econText  |  Tick: ${state.tick.value}  FPS: ${fps.toInt}  Sel: $selectedCount  |  RMB Mineral: Gather  T: Train  S: Stop"
     gc.fillText(hudText, HudTextX, HudTextY)
   end drawHud
 

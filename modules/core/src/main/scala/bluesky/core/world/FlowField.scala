@@ -79,6 +79,7 @@ object FlowField:
   private inline val UnreachableCost = Int.MaxValue
   private inline val NeighborCount = 8
   private inline val CardinalCount = 4
+  private inline val MaxGoalSeedRing = 3
   private inline val InvSqrt2Raw = 46341L // round(65536 / sqrt(2))
 
   private val InvSqrt2: Fixed = Fixed.fromRaw(InvSqrt2Raw)
@@ -122,17 +123,37 @@ object FlowField:
     val dist: Array[Int] = Array.fill(totalTiles)(UnreachableCost)
     val dirs: Array[Vec2] = Array.fill(totalTiles)(Vec2.Zero)
 
-    if map.inBounds(goal) && isPassable(map, dynamicBlocked, goal.x, goal.y) then
-      val goalIdx: Int = map.indexOf(goal.x, goal.y)
-      dist(goalIdx) = GoalCost
-
+    if map.inBounds(goal) then
       val queue: Array[Int] = new Array[Int](totalTiles)
       val inQueue: Array[Boolean] = new Array[Boolean](totalTiles)
       var head: Int = ZeroCoord
       var tail: Int = ZeroCoord
-      queue(tail) = goalIdx
-      tail = (tail + StepOne) % totalTiles
-      inQueue(goalIdx) = true
+
+      def enqueueSeed(tx: Int, ty: Int): Unit =
+        if isPassable(map, dynamicBlocked, tx, ty) then
+          val idx: Int = map.indexOf(tx, ty)
+          if dist(idx) == UnreachableCost then
+            dist(idx) = GoalCost
+            queue(tail) = idx
+            tail = (tail + StepOne) % totalTiles
+            inQueue(idx) = true
+      end enqueueSeed
+
+      if isPassable(map, dynamicBlocked, goal.x, goal.y) then
+        enqueueSeed(goal.x, goal.y)
+      else
+        // Goal tile is occupied (e.g. a building); seed from the nearest passable ring around it.
+        var ring: Int = StepOne
+        while head == tail && ring <= MaxGoalSeedRing do
+          var dy: Int = -ring
+          while dy <= ring do
+            var dx: Int = -ring
+            while dx <= ring do
+              if math.abs(dx) == ring || math.abs(dy) == ring then
+                enqueueSeed(goal.x + dx, goal.y + dy)
+              dx += StepOne
+            dy += StepOne
+          ring += StepOne
 
       while head != tail do
         val currentIdx: Int = queue(head)
