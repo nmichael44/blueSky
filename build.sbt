@@ -90,7 +90,10 @@ lazy val app = project
     effectSettings,
     libraryDependencies ++= javafxDependencies,
     Compile / run / fork := true,
-    Compile / run / javaOptions += "--enable-native-access=ALL-UNNAMED",
+    Compile / run / javaOptions ++= Seq(
+      "--enable-native-access=ALL-UNNAMED",
+      "-XX:+UseCompactObjectHeaders",
+    ),
   )
 
 lazy val root = project
