@@ -33,6 +33,30 @@ object Reducer:
           (state.copy(orders = state.orders.updated(entityId.value, queue)), Vector.empty)
         else (state, Vector.empty)
 
+      case WorldDelta.BatchUpdateMovement(transforms, velocities, orders) =>
+        val updatedEntities =
+          transforms.foldLeft(state.entities):
+            case (acc, (key, newTransform)) =>
+              acc.get(key) match
+                case Some(base) => acc.updated(key, base.copy(transform = newTransform))
+                case None       => acc
+        val updatedVelocities =
+          velocities.foldLeft(state.velocities):
+            case (acc, (key, newVel)) =>
+              if state.entities.contains(key) then acc.updated(key, newVel) else acc
+        val updatedOrders =
+          orders.foldLeft(state.orders):
+            case (acc, (key, newQueue)) =>
+              if state.entities.contains(key) then acc.updated(key, newQueue) else acc
+        (
+          state.copy(
+            entities = updatedEntities,
+            velocities = updatedVelocities,
+            orders = updatedOrders,
+          ),
+          Vector.empty,
+        )
+
       case WorldDelta.DealDamage(target, amount) =>
         state.vitals.get(target.value) match
           case Some(currentVitals) =>

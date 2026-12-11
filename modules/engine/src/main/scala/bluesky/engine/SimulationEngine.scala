@@ -1,8 +1,9 @@
 package bluesky.engine
 
 import bluesky.core.model.{ GameRules, GameState }
-import bluesky.core.sim.{ GameEvent, Simulation }
-import cats.effect.Temporal
+import bluesky.core.sim.GameEvent
+import cats.Parallel
+import cats.effect.{ Async, Temporal }
 import cats.syntax.applicative.*
 import cats.syntax.flatMap.*
 import cats.syntax.foldable.*
@@ -13,6 +14,7 @@ import scala.concurrent.duration.{ Duration, DurationLong, FiniteDuration }
 final class SimulationEngine[F[_]: { Temporal as temporal }] private (
   rules: GameRules,
   commandSource: CommandSource[F],
+  stepper: SimulationStepper[F],
   val snapshots: SignallingRef[F, RenderFrame],
   val events: Topic[F, GameEvent],
   tickDuration: FiniteDuration,
@@ -27,7 +29,7 @@ final class SimulationEngine[F[_]: { Temporal as temporal }] private (
       frame <- snapshots.get
       prev: GameState = frame.current
       commands <- commandSource.commandsForTick(prev.tick)
-      (next, emitted) = Simulation.step(prev, commands, rules)
+      (next, emitted) <- stepper.step(prev, commands, rules)
       now <- temporal.monotonic
       _ <- snapshots.set(RenderFrame(previous = prev, current = next, tickTimeNanos = now.toNanos))
       _ <- emitted.traverse_(events.publish1)
@@ -75,7 +77,9 @@ object SimulationEngine:
     rules: GameRules,
     commandSource: CommandSource[F],
     tickDuration: FiniteDuration = DefaultTickDuration,
+    stepper: Option[SimulationStepper[F]] = None,
   ): F[SimulationEngine[F]] =
+    val resolvedStepper: SimulationStepper[F] = stepper.getOrElse(SequentialStepper[F]())
     for
       now <- temporal.monotonic
       initialFrame: RenderFrame = RenderFrame(
@@ -85,7 +89,24 @@ object SimulationEngine:
       )
       snapshots <- SignallingRef.of[F, RenderFrame](initialFrame)
       events <- Topic[F, GameEvent]
-    yield SimulationEngine(rules, commandSource, snapshots, events, tickDuration)
+    yield SimulationEngine(rules, commandSource, resolvedStepper, snapshots, events, tickDuration)
   end create
+
+  /** Creates a `SimulationEngine` configured with multi-core `ParallelStepper` execution. */
+  def createParallel[F[_]: { Async, Parallel }](
+    initialState: GameState,
+    rules: GameRules,
+    commandSource: CommandSource[F],
+    tickDuration: FiniteDuration = DefaultTickDuration,
+    shardSize: Int = ParallelStepper.DefaultShardSize,
+  ): F[SimulationEngine[F]] =
+    create(
+      initialState = initialState,
+      rules = rules,
+      commandSource = commandSource,
+      tickDuration = tickDuration,
+      stepper = Some(ParallelStepper[F](shardSize)),
+    )
+  end createParallel
 
 end SimulationEngine

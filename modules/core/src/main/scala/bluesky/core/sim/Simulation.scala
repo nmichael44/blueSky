@@ -8,6 +8,7 @@ object Simulation:
   type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 
   private val RegisteredPhases: List[Phase] = List(
+    MovementPhase.run,
     ResolutionPhase.run,
     SpatialPhase.run,
   )
