@@ -37,6 +37,8 @@ final class ParallelStepperSuite extends CatsEffectSuite:
         radius = Fixed.fromRatio(3L, 8L),
         supplyCost = 1,
         layer = MovementLayer.Ground,
+        weapon = Some(WeaponSpec(damage = Fixed.fromInt(6), range = Fixed.fromInt(5), cooldownTicks = 12)),
+        sightRange = Fixed.fromInt(8),
       ),
     ),
     map = walledMap,

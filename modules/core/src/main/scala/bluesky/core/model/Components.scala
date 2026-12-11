@@ -35,9 +35,44 @@ end Vitals
 enum UnitOrder derives CanEqual:
   case Stop
   case MoveTo(target: Vec2)
+  case Attack(targetId: EntityId)
+  case AttackMove(target: Vec2)
   case Gather(resourceId: EntityId)
   case Build(buildingKind: UnitKindId, anchor: TileCoord)
 end UnitOrder
+
+final case class WeaponSpec(
+  damage: Fixed,
+  range: Fixed,
+  cooldownTicks: Int,
+  projectileSpeed: Fixed = Fixed.Zero,
+  splashRadius: Fixed = Fixed.Zero,
+  acquisitionRange: Fixed = Fixed.fromInt(7),
+) derives CanEqual:
+  def isProjectile: Boolean = projectileSpeed.isPositive
+  def hasSplash: Boolean = splashRadius.isPositive
+end WeaponSpec
+
+final case class CombatState(
+  cooldownTicks: Int,
+  targetId: Option[EntityId],
+) derives CanEqual
+
+object CombatState:
+  private inline val ReadyCooldown = 0
+  val Ready: CombatState = CombatState(ReadyCooldown, None)
+end CombatState
+
+final case class Projectile(
+  id: EntityId,
+  owner: PlayerId,
+  position: Vec2,
+  targetPos: Vec2,
+  targetId: Option[EntityId],
+  speed: Fixed,
+  damage: Fixed,
+  splashRadius: Fixed,
+) derives CanEqual
 
 final case class OrderQueue(orders: Vector[UnitOrder]) derives CanEqual:
   def current: Option[UnitOrder] = orders.headOption

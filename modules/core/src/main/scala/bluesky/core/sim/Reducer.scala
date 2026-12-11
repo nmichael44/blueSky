@@ -83,6 +83,34 @@ object Reducer:
           Vector.empty,
         )
 
+      case WorldDelta.SetCombatState(entityId, combatState) =>
+        if state.entities.contains(entityId.value) then
+          (state.copy(combat = state.combat.updated(entityId.value, combatState)), Vector.empty)
+        else (state, Vector.empty)
+
+      case WorldDelta.SpawnProjectile(owner, startPos, targetPos, targetId, speed, damage, splashRadius) =>
+        val projId: EntityId = state.nextEntityId
+        val projectile: Projectile = Projectile(
+          id = projId,
+          owner = owner,
+          position = startPos,
+          targetPos = targetPos,
+          targetId = targetId,
+          speed = speed,
+          damage = damage,
+          splashRadius = splashRadius,
+        )
+        (
+          state.copy(
+            nextEntityId = projId.next,
+            projectiles = state.projectiles.updated(projId.value, projectile),
+          ),
+          Vector.empty,
+        )
+
+      case WorldDelta.BatchUpdateProjectiles(updatedProjectiles) =>
+        (state.copy(projectiles = updatedProjectiles), Vector.empty)
+
       case WorldDelta.SpendResources(playerId, minerals, gas) =>
         (updatePlayer(state, playerId, _.addResources(-minerals, -gas)), Vector.empty)
 
@@ -138,6 +166,13 @@ object Reducer:
 
       case WorldDelta.SetSpatialGrid(grid) =>
         (state.copy(spatialGrid = grid), Vector.empty)
+
+      case WorldDelta.SetFogOfWar(grids) =>
+        (state.copy(fogOfWar = grids), Vector.empty)
+
+      case WorldDelta.SetWinner(winner) =>
+        if state.winner.isEmpty then (state.copy(winner = Some(winner)), Vector(GameEvent.MatchWon(winner)))
+        else (state, Vector.empty)
 
       case WorldDelta.AdvanceTick =>
         (state.copy(tick = state.tick.next), Vector.empty)
@@ -292,6 +327,7 @@ object Reducer:
           vitals = state.vitals - key,
           velocities = state.velocities - key,
           orders = state.orders - key,
+          combat = state.combat - key,
           resources = state.resources - key,
           harvesters = state.harvesters - key,
           producers = state.producers - key,

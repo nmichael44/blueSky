@@ -21,6 +21,8 @@ final case class UnitSpec(
   isWorker: Boolean = false,
   prerequisites: Vector[UnitKindId] = Vector.empty,
   trainableKinds: Vector[UnitKindId] = Vector.empty,
+  weapon: Option[WeaponSpec] = None,
+  sightRange: Fixed = Fixed.fromInt(8),
 ) derives CanEqual:
   private inline val ZeroFootprint = 0
 

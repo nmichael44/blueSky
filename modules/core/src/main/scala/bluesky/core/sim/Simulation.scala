@@ -1,7 +1,8 @@
 package bluesky.core.sim
 
 import bluesky.core.model.*
-import bluesky.core.world.SpatialGrid
+import bluesky.core.world.{ SpatialGrid, VisionGrid }
+import scala.collection.immutable.IntMap
 
 object Simulation:
 
@@ -10,8 +11,10 @@ object Simulation:
   private val RegisteredPhases: List[Phase] = List(
     EconomyPhase.run,
     MovementPhase.run,
+    CombatPhase.run,
     ResolutionPhase.run,
     SpatialPhase.run,
+    VisionPhase.run,
   )
 
   /** Advances the simulation by exactly one deterministic logical tick. */
@@ -206,17 +209,35 @@ object CommandPhase:
 end CommandPhase
 
 object ResolutionPhase:
+  private inline val MinPlayersForVictory = 2
+  private inline val SingleSurvivorCount = 1
 
   def run(
     state: GameState,
     rules: GameRules,
   ): (Vector[WorldDelta], Vector[GameEvent]) =
-    val deaths: Vector[WorldDelta] =
+    val deadIds: Set[Int] =
       state.vitals.iterator
         .collect:
-          case (id, vitals) if !vitals.isAlive => WorldDelta.DestroyEntity(EntityId(id))
-        .toVector
-    (deaths, Vector.empty)
+          case (id, vitals) if !vitals.isAlive => id
+        .toSet
+
+    val deaths: Vector[WorldDelta] =
+      deadIds.toVector.sorted.map(id => WorldDelta.DestroyEntity(EntityId(id)))
+
+    val victoryDelta: Vector[WorldDelta] =
+      if state.winner.isEmpty && state.players.size >= MinPlayersForVictory && deadIds.nonEmpty then
+        val survivingPlayers: Set[PlayerId] =
+          state.entities.iterator
+            .collect:
+              case (id, base) if !deadIds.contains(id) && !base.owner.isNeutral => base.owner
+            .toSet
+        if survivingPlayers.size == SingleSurvivorCount then
+          Vector(WorldDelta.SetWinner(survivingPlayers.head))
+        else Vector.empty
+      else Vector.empty
+
+    (deaths ++ victoryDelta, Vector.empty)
   end run
 
 end ResolutionPhase
@@ -236,3 +257,25 @@ object SpatialPhase:
   end run
 
 end SpatialPhase
+
+object VisionPhase:
+
+  def runForPlayer(playerId: PlayerId, state: GameState, rules: GameRules): VisionGrid =
+    VisionGrid.update(
+      previous = state.fogOfWar.get(playerId.value),
+      mapWidth = rules.map.width,
+      mapHeight = rules.map.height,
+      owner = playerId,
+      entities = state.entities,
+      rules = rules,
+    )
+  end runForPlayer
+
+  def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
+    val updatedGrids: IntMap[VisionGrid] =
+      state.players.keysIterator.foldLeft(IntMap.empty[VisionGrid]): (acc, rawPlayerId) =>
+        acc.updated(rawPlayerId, runForPlayer(PlayerId(rawPlayerId), state, rules))
+    (Vector(WorldDelta.SetFogOfWar(updatedGrids)), Vector.empty)
+  end run
+
+end VisionPhase
