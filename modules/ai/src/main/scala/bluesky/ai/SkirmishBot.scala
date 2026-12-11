@@ -1,0 +1,178 @@
+package bluesky.ai
+
+import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.model.*
+import bluesky.core.sim.{ CommandPayload, PlayerCommand }
+import bluesky.engine.{ LocalCommandQueue, SimulationEngine }
+import cats.effect.Temporal
+import cats.syntax.flatMap.*
+import cats.syntax.foldable.*
+import cats.syntax.functor.*
+import scala.concurrent.duration.{ DurationLong, FiniteDuration }
+
+final case class BotConfig(
+  playerId: PlayerId,
+  attackTargetFallback: Vec2,
+  targetWorkers: Int = BotConfig.DefaultTargetWorkers,
+  attackWaveSize: Int = BotConfig.DefaultAttackWaveSize,
+  thinkInterval: FiniteDuration = BotConfig.DefaultThinkInterval,
+) derives CanEqual
+
+object BotConfig:
+  inline val DefaultTargetWorkers = 6
+  inline val DefaultAttackWaveSize = 8
+  private inline val DefaultThinkMillis = 500L
+
+  val DefaultThinkInterval: FiniteDuration = DefaultThinkMillis.millis
+end BotConfig
+
+/** Asynchronous Cats Effect 3 AI bot fiber reading fog-filtered snapshots and emitting `PlayerCommand`s. */
+final class SkirmishBot[F[_]: { Temporal as temporal }](
+  config: BotConfig,
+  rules: GameRules,
+  engine: SimulationEngine[F],
+  commandQueue: LocalCommandQueue[F],
+):
+  private val sleepThinkInterval: F[Unit] = temporal.sleep(config.thinkInterval)
+
+  val thinkOnce: F[Boolean] =
+    for
+      frame <- engine.snapshots.get
+      state: GameState = frame.current
+      keepRunning <-
+        if state.winner.isDefined then temporal.pure(false)
+        else
+          val view: GameState = FogView.forPlayer(state, config.playerId)
+          val commands: Vector[PlayerCommand] = SkirmishBot.decide(view, config, rules)
+          commands.traverse_(commandQueue.submit).as(true)
+    yield keepRunning
+  end thinkOnce
+
+  /** Runs the AI thinker loop on its own CE3 fiber until the match ends or the fiber is cancelled. */
+  val runUntilMatchEnds: F[Unit] =
+    def loop: F[Unit] =
+      thinkOnce.flatMap: keepRunning =>
+        if keepRunning then sleepThinkInterval >> loop
+        else temporal.unit
+    end loop
+
+    loop
+  end runUntilMatchEnds
+
+end SkirmishBot
+
+object SkirmishBot:
+  private inline val BaseDefenseRadiusTiles = 12
+
+  private val BaseDefenseRadiusSq: Fixed = Fixed.fromInt(BaseDefenseRadiusTiles).squared
+
+  /** Pure AI decision function operating exclusively on a fog-filtered `GameState` view. */
+  def decide(
+    view: GameState,
+    config: BotConfig,
+    rules: GameRules,
+  ): Vector[PlayerCommand] =
+    val playerId: PlayerId = config.playerId
+    val tick: Tick = view.tick
+    val cmds = Vector.newBuilder[PlayerCommand]
+
+    val friendlyUnits: Vector[(EntityId, EntityBase, UnitSpec)] =
+      view.entities.iterator
+        .collect:
+          case (rawId, base) if base.owner == playerId =>
+            rules.specOf(base.kind).map(spec => (EntityId(rawId), base, spec))
+        .flatten
+        .toVector
+
+    // 1. Send idle workers to gather nearest mineral patch
+    val mineralNodes: Vector[(EntityId, EntityBase)] =
+      view.resources.iterator
+        .collect:
+          case (rawId, node) if node.kind == ResourceKind.Minerals && !node.isDepleted =>
+            view.entities.get(rawId).map(EntityId(rawId) -> _)
+        .flatten
+        .toVector
+
+    if mineralNodes.nonEmpty then
+      friendlyUnits.foreach: (id, base, spec) =>
+        val isIdleWorker: Boolean =
+          spec.isWorker &&
+            !view.harvesters.contains(id.value) &&
+            view.orders.get(id.value).forall(_.isEmpty)
+        if isIdleWorker then
+          mineralNodes
+            .minByOption((_, resBase) => resBase.transform.position.distanceSquaredTo(base.transform.position))
+            .foreach: (mineralId, _) =>
+              cmds += PlayerCommand(tick, playerId, CommandPayload.IssueOrder(Vector(id), UnitOrder.Gather(mineralId), queued = false))
+
+    // 2. Train workers / combat units from idle completed production buildings
+    val currentWorkerCount: Int = friendlyUnits.count((_, _, spec) => spec.isWorker)
+    view.playerOf(playerId).foreach: player =>
+      var budgetMinerals: Int = player.minerals
+      var budgetGas: Int = player.gas
+      var projectedSupplyUsed: Int = player.supplyUsed
+
+      friendlyUnits.foreach: (id, _, spec) =>
+        val isIdleProducer: Boolean =
+          spec.trainableKinds.nonEmpty &&
+            !view.underConstruction.contains(id.value) &&
+            view.producers.get(id.value).forall(_.isEmpty)
+        if isIdleProducer then
+          val chosenSpecOpt: Option[UnitSpec] =
+            spec.trainableKinds
+              .flatMap(rules.specOf)
+              .find: candidate =>
+                val wantCandidate: Boolean =
+                  if candidate.isWorker then currentWorkerCount < config.targetWorkers
+                  else true
+                val prereqsMet: Boolean = candidate.prerequisites.forall(view.hasCompletedBuilding(playerId, _))
+                val affordable: Boolean = budgetMinerals >= candidate.mineralCost && budgetGas >= candidate.gasCost
+                val hasSupply: Boolean = candidate.supplyCost <= 0 || (projectedSupplyUsed + candidate.supplyCost <= player.supplyCap)
+                wantCandidate && prereqsMet && affordable && hasSupply
+
+          chosenSpecOpt.foreach: unitSpec =>
+            budgetMinerals -= unitSpec.mineralCost
+            budgetGas -= unitSpec.gasCost
+            projectedSupplyUsed += unitSpec.supplyCost
+            cmds += PlayerCommand(tick, playerId, CommandPayload.TrainUnit(id, unitSpec.kind))
+
+    // 3. Defend base or launch coordinated AttackMove wave
+    val homeBasePosOpt: Option[Vec2] =
+      friendlyUnits.find((_, _, spec) => spec.isDropoff).map((_, base, _) => base.transform.position)
+
+    val visibleEnemies: Vector[(EntityId, EntityBase)] =
+      view.entities.iterator
+        .collect:
+          case (rawId, base) if !base.owner.isNeutral && base.owner != playerId && view.vitals.get(rawId).exists(_.isAlive) =>
+            (EntityId(rawId), base)
+        .toVector
+
+    val idleCombatIds: Vector[EntityId] =
+      friendlyUnits.collect:
+        case (id, _, spec)
+            if spec.weapon.isDefined &&
+              !spec.isWorker &&
+              !spec.isBuilding &&
+              view.orders.get(id.value).forall(_.isEmpty) =>
+          id
+
+    if idleCombatIds.nonEmpty then
+      val baseThreatOpt: Option[Vec2] =
+        homeBasePosOpt.flatMap: homePos =>
+          visibleEnemies
+            .filter((_, enemyBase) => enemyBase.transform.position.distanceSquaredTo(homePos) <= BaseDefenseRadiusSq)
+            .minByOption((_, enemyBase) => enemyBase.transform.position.distanceSquaredTo(homePos))
+            .map((_, enemyBase) => enemyBase.transform.position)
+
+      baseThreatOpt match
+        case Some(threatPos) =>
+          cmds += PlayerCommand(tick, playerId, CommandPayload.IssueOrder(idleCombatIds, UnitOrder.AttackMove(threatPos), queued = false))
+        case None if idleCombatIds.size >= config.attackWaveSize =>
+          val attackPos: Vec2 = visibleEnemies.headOption.map(_._2.transform.position).getOrElse(config.attackTargetFallback)
+          cmds += PlayerCommand(tick, playerId, CommandPayload.IssueOrder(idleCombatIds, UnitOrder.AttackMove(attackPos), queued = false))
+        case None => ()
+
+    cmds.result()
+  end decide
+
+end SkirmishBot

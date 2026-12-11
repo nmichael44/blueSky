@@ -1,10 +1,11 @@
 package bluesky.app
 
+import bluesky.ai.{ BotConfig, SkirmishBot }
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.{ CommandPayload, PlayerCommand }
 import bluesky.core.world.{ StaticMap, Tile }
-import bluesky.engine.{ LocalCommandQueue, SimulationEngine }
+import bluesky.engine.{ LocalCommandQueue, RecordingCommandSource, ReplayVerifier, SimulationEngine }
 import bluesky.renderer.JavaFxClient
 import cats.effect.{ IO, IOApp }
 import cats.syntax.foldable.*
@@ -184,25 +185,48 @@ object Main extends IOApp.Simple:
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(14, 9 + i * 3)))
     .toVector
 
+    val p2Minerals: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(38, 8 + i * 2), MineralPatchAmount))
+    .toVector
+
     val p2Buildings: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(34, 14))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(33, 12))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(28, 17))),
     )
 
+    val p2Workers: Vector[PlayerCommand] = (0 until InitialWorkers).map: i =>
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(36, 10 + i)))
+    .toVector
+
     val p2Marines: Vector[PlayerCommand] = (0 until Player2Marines).map: i =>
-      val x: Int = 27 + (i % SquadCols)
-      val y: Int = 10 + (i / SquadCols)
+      val x: Int = 25 + (i % SquadCols)
+      val y: Int = 9 + (i / SquadCols)
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
     .toVector
 
-    minerals ++ gasGeysers ++ p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++ p2Buildings ++ p2Marines
+    minerals ++ gasGeysers ++ p2Minerals ++ p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++ p2Buildings ++ p2Workers ++ p2Marines
+
+  private val redBotConfig: BotConfig = BotConfig(
+    playerId = player2,
+    attackTargetFallback = Vec2.fromInts(8, 10),
+  )
 
   val run: IO[Unit] =
     for
       queue <- LocalCommandQueue.create[IO]
       _ <- initialSpawns.traverse_(queue.submit)
-      engine <- SimulationEngine.createParallel[IO](initialState, demoRules, queue)
+      recorder <- RecordingCommandSource.wrap[IO](MatchSeed, queue)
+      engine <- SimulationEngine.createParallel[IO](initialState, demoRules, recorder)
+      redBot = SkirmishBot[IO](redBotConfig, demoRules, engine, queue)
       simFiber <- engine.runForever.start
-      _ <- JavaFxClient.run[IO](engine, queue, demoRules, player1).guarantee(simFiber.cancel)
+      aiFiber <- redBot.runUntilMatchEnds.start
+      _ <- JavaFxClient.run[IO](engine, queue, demoRules, player1).guarantee(aiFiber.cancel >> simFiber.cancel)
+      finalState <- engine.currentState
+      replayLog <- recorder.snapshotLog
+      deterministic: Boolean = ReplayVerifier.verify(initialState, demoRules, replayLog, finalState)
+      _ <- IO.println(
+        s"Match finished at tick ${finalState.tick.value} | Recorded ${replayLog.commandCount} commands | Replay bit-identical: $deterministic",
+      )
     yield ()
   end run
 
