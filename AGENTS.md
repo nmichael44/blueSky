@@ -10,7 +10,9 @@
   - Use `scala.collection.immutable.IntMap` for entity component tables to guarantee deterministic ascending `EntityId` iteration order (never rely on `HashMap` iteration order in simulation logic).
   - All randomness in `core` must flow through `DeterministicRng` stored in `GameState`.
 - **Referentially Transparent Local Mutation:** All `GameState` fields and public APIs must be immutable. Local mutable `Array`s are permitted *only* inside self-contained hot pure functions (e.g., spatial grid construction, flow-field BFS, Fog of War updates) and must never escape—always freeze to `IArray` or an immutable value before returning.
-- **No "1 Fiber per Unit":** Use Cats Effect 3 fibers only for coarse-grained subsystems (Simulation Loop, Renderer, AI Bot Thinkers, Audio/VFX, Network/Replay I/O). The world simulation itself is a single pure deterministic fold per tick.
+- **Multi-Core Parallelism (Coarse Fibers + Deterministic Fork-Join):** Never model individual units as long-lived fibers ("1 fiber per unit"). Instead, exploit multi-core CPUs with Cats Effect 3 at two levels:
+  1. **Coarse-grained fibers** for subsystems (Simulation Loop, Renderer, AI Bot Thinkers, Audio/VFX, Network/Replay I/O).
+  2. **Intra-tick deterministic fork-join (`Parallel[F]` / `parTraverse`)**: Design heavy `core` phases (flow fields, movement/steering, combat/targeting, per-player Fog of War) as pure shardable functions over immutable `GameState`, orchestrate their parallel execution across CPU cores in `engine` via Cats Effect 3, and join results in strict deterministic order (`EntityId` / `PlayerId` / `TileCoord`) before applying `Reducer`.
 - **Hybrid ECS & Phase/Delta Reducer:** Model universal entity fields in `entities: IntMap[EntityBase]` and optional capabilities in separate `IntMap`s. Phases read the frozen start-of-phase `GameState` and emit `WorldDelta` / `GameEvent` values; only the pure `Reducer` applies state transitions.
 
 ## Tech Stack & Scala 3 Standards

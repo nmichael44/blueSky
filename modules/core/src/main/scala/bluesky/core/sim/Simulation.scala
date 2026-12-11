@@ -1,6 +1,7 @@
 package bluesky.core.sim
 
 import bluesky.core.model.{ EntityId, GameRules, GameState, OrderQueue, Tick, UnitOrder }
+import bluesky.core.world.SpatialGrid
 
 object Simulation:
 
@@ -8,6 +9,7 @@ object Simulation:
 
   private val RegisteredPhases: List[Phase] = List(
     ResolutionPhase.run,
+    SpatialPhase.run,
   )
 
   /** Advances the simulation by exactly one deterministic logical tick. */
@@ -124,3 +126,19 @@ object ResolutionPhase:
   end run
 
 end ResolutionPhase
+
+object SpatialPhase:
+
+  def run(
+    state: GameState,
+    rules: GameRules,
+  ): (Vector[WorldDelta], Vector[GameEvent]) =
+    val grid: SpatialGrid = SpatialGrid.build(
+      mapWidth = rules.map.width,
+      mapHeight = rules.map.height,
+      entities = state.entities,
+    )
+    (Vector(WorldDelta.SetSpatialGrid(grid)), Vector.empty)
+  end run
+
+end SpatialPhase

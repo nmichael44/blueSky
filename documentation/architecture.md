@@ -25,10 +25,18 @@ We enforce a strict, compile-time boundary between pure simulation and effectful
    - Powered by **Cats Effect 3** and **fs2**.
    - Owns the fixed-timestep simulation loop (~20 Hz), `CommandSource[F]`, immutable snapshot publishing (`SignallingRef[IO, RenderFrame]`), domain event broadcasting (`fs2.concurrent.Topic[IO, GameEvent]`), replay I/O, and fiber lifecycle management (`Resource` / `Supervisor`).
 
-### Critical Concurrency Principle: No "1 Fiber per Unit"
-We explicitly **reject** modeling individual units as Cats Effect fibers or actors. In an RTS, per-unit concurrency destroys determinism, causes heavy synchronization overhead during collision/combat checks, and breaks replays.
-- **Cats Effect fibers** are used for **coarse-grained subsystems**: Simulation Loop, Renderer, AI Bot Thinkers, Audio/VFX, Network/Replay I/O.
-- **The World Simulation** runs as a **single deterministic pure fold** per tick.
+### Critical Concurrency Principle: Coarse Fibers + Deterministic Fork-Join Parallelism
+We explicitly **reject** modeling individual units as long-lived Cats Effect fibers or actors ("1 fiber per unit"). Per-unit concurrency destroys determinism, causes heavy synchronization overhead during collision/combat checks, and breaks replays.
+
+Instead, we maximize multi-core CPU utilization through **two complementary layers of Cats Effect 3 parallelism**:
+1. **Inter-Subsystem Concurrency (Coarse-Grained Fibers):** Separate fibers run the Simulation Loop, JavaFX Renderer, AI Bot Thinkers (one or more fibers per AI player), Audio/VFX, and Network/Replay I/O concurrently with zero locks thanks to immutable `GameState` snapshots.
+2. **Intra-Tick Deterministic Fork-Join Parallelism (`parTraverse` / `parSequence`):** Because every simulation phase reads a **frozen immutable `GameState`** and emits pure `(Vector[WorldDelta], Vector[GameEvent])` with zero shared mutable state, heavy phases are designed as **pure, shardable functions in `core`** and executed **in parallel across all CPU cores in `engine`** via Cats Effect 3's work-stealing compute pool (`Parallel[F]` / `parTraverse`), then joined in **strict deterministic order** before reduction:
+   - **Flow-Field Computation:** Compute multiple independent destination flow fields in parallel, merging into the cache in sorted `TileCoord` order.
+   - **Movement & Steering:** Partition moving entities into deterministic chunks (above a granularity threshold, e.g., `>= 64` entities), compute steering/separation concurrently across cores, and merge transform updates in ascending `EntityId` order.
+   - **Combat & Target Acquisition:** Partition armed entities into deterministic chunks, run lock-free `SpatialGrid` target queries concurrently, and concatenate emitted deltas in ascending `EntityId` order.
+   - **Per-Player Fog of War:** Compute each player's `VisionGrid` concurrently (`players.parTraverse(...)`) since player vision grids are completely independent.
+
+> **Determinism Guarantee:** Parallelism is strictly **fork-join over read-only immutable state** with **deterministic merge ordering**. Results are 100% bit-identical regardless of thread scheduling or CPU core count.
 
 ---
 
@@ -44,6 +52,7 @@ We explicitly **reject** modeling individual units as Cats Effect fibers or acto
 | **State Transitions** | **Phase + Delta/Event Reducer** pattern (`Read -> Emit WorldDelta/GameEvent -> Pure Reducer`). | Eliminates nested `state.copy` spaghetti, guarantees fair simultaneous combat (no ID-order bias), handles chained reactions cleanly, and makes systems trivially unit-testable. |
 | **Command Pipeline** | Lockstep-ready `CommandSource[F]` abstraction from Phase 1. | Local play (`inputDelay = 0`), deterministic replay playback, and future lockstep multiplayer all plug into the exact same interface without touching `core` or the sim loop. |
 | **Visual Renderer** | **JavaFX (OpenJFX)** hardware-accelerated 2D `Canvas` + HUD in a pluggable `renderer` module (Phase 3). | Modern, hardware-accelerated JVM UI with VSync `AnimationTimer` and easy HUD layouts. Swappable later for LibGDX, LWJGL, or a web frontend via `SignallingRef[IO, RenderFrame]`. |
+| **Multi-Core Parallelism** | **Cats Effect 3 `Parallel[F]` (`parTraverse`)** for intra-tick deterministic fork-join + coarse subsystem fibers. | Exploits multi-core CPUs to the max (parallel flow fields, sharded steering/combat, per-player fog of war, concurrent AI & rendering) while keeping `core` 100% pure and preserving bit-identical determinism via deterministic merge order. |
 | **Testing Stack** | `munit` + `munit-cats-effect` + `cats-effect-testkit` (`TestControl`) + `munit-scalacheck`. | Idiomatic Typelevel/CE3 testing: native `IO` suites, instant virtual-time simulation loop tests via `TestControl`, and property-based tests for math & determinism invariants. |
 
 ---
