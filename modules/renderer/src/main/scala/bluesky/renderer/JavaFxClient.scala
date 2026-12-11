@@ -253,7 +253,6 @@ object JavaFxClient:
       stage.setOnHidden: _ =>
         timer.stop()
         onWindowClosed()
-        Platform.exit()
 
       stage.setScene(scene)
       stage.show()
