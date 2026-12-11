@@ -244,33 +244,56 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   4. **Heavy Artillery** (projectiles + AoE splash damage + chained deaths)
 - **Victory:** Elimination (all opponent buildings destroyed).
 
-### Implementation Phases
+### Implementation Phases (Completed: Phases 0–6)
 
-- **Phase 0 — Foundation & Build Setup**
-  - Configure multi-module `build.sbt` (`core`, `engine`, `ai`, `renderer`, `app`) with Scala `3.10.1`, Cats Effect 3, fs2, `munit`, `munit-cats-effect`, `cats-effect-testkit`, `munit-scalacheck`.
-  - Implement in `core`: `Fixed` (48.16 `Long` arithmetic, `sqrt`, trig/normalization helpers), `Vec2`, opaque IDs (`EntityId`, `PlayerId`, `UnitKindId`, `Tick`), `DeterministicRng` (`SplitMix64`).
-  - Full unit + ScalaCheck property test suite verifying math accuracy, overflow safety, and determinism.
+- [x] **Phase 0 — Foundation & Build Setup**
+  - Multi-module `build.sbt` (`core`, `engine`, `ai`, `renderer`, `app`) with Scala `3.10.1`, Java `25.0.3`, sbt `2.1.2`, Cats Effect `3.7.1`, fs2 `3.12.0`, `munit`, `munit-cats-effect`, `cats-effect-testkit`, `munit-scalacheck`, `-language:strictEquality`, `-Yexplicit-nulls`, and `-XX:+UseCompactObjectHeaders` on `app/run`.
+  - Pure `core` foundation: `Fixed` (48.16 `Long` arithmetic with `Math.multiplyHigh` + exact integer `sqrt`), `Vec2`, opaque IDs (`EntityId`, `PlayerId`, `UnitKindId`, `AbilityId`, `Tick`, `TileCoord`), and `DeterministicRng` (`SplitMix64`).
 
-- **Phase 1 — Walking Skeleton (Headless Engine)**
-  - Implement minimal `GameRules`, `GameState` (Hybrid ECS), `PlayerCommand`, `WorldDelta`, `GameEvent`, `Reducer`, and `step`.
-  - Implement `engine`: `CommandSource[F]` (local queue + scripted/replay source), fixed-timestep 20 Hz simulation loop, `SignallingRef[IO, RenderFrame]`, `fs2.Topic[IO, GameEvent]`.
-  - Verify with `CatsEffectSuite` + `TestControl` virtual-time tests and a bit-identical replay determinism test.
+- [x] **Phase 1 — Walking Skeleton (Headless Engine)**
+  - Hybrid ECS `GameState` (`IntMap`s), `GameRules`, `PlayerCommand`, `WorldDelta`, `GameEvent`, pure `Reducer`, `CommandPhase`, `ResolutionPhase`, `Simulation.step`, and headless `Simulation.runScript`.
+  - `engine`: lockstep-ready `CommandSource[F]` (`LocalCommandQueue`, `ScriptedCommandSource`), `RenderFrame`, 20 Hz fixed-timestep `SimulationEngine[F]` publishing to `SignallingRef` and `fs2.concurrent.Topic`.
 
-- **Phase 2 — Map, Spatial Grid, Movement & Pathfinding**
-  - Implement `StaticMap`, `SpatialGrid`, `MovementPhase` (direct movement -> boids separation -> cached Flow Fields + wall sliding), and `OrderQueue` (`Move`, `Patrol`, `Stop`, Shift-queuing).
-  - Headless stress test: 200+ units navigating around obstacles without clipping or desyncing.
+- [x] **Phase 2a & 2b — Map, Spatial Grid, Flow Fields & Multi-Core Movement**
+  - `StaticMap` (`IArray[Tile]`), `SpatialGrid` (coarse `4×4` uniform hash grid via referentially transparent local mutation), and 8-directional `FlowField` (corner-cutting prevention, `dynamicBlocked` support, doorway-centering `nextTileFrom`, and walkable-ring seeding for building goals).
+  - Shardable `MovementPhase` (Ground flow-field routing, Air direct flight, Shift-queued waypoints, boids local separation, axis-separated wall sliding) with `BatchUpdateMovement`.
+  - Multi-core `ParallelStepper[F]` (`Parallel[F]` / `parTraverse`) verified bit-identical to sequential `Simulation.runScript`.
 
-- **Phase 3 — JavaFX 2D Visual Client (`modules/renderer`)**
-  - Hardware-accelerated JavaFX `Canvas` with VSync `AnimationTimer` interpolating `RenderFrame(prev, curr)`.
-  - Camera pan/zoom, click & drag-box unit selection, right-click move/attack orders, basic HUD (tick/FPS, selection info, resources).
+- [x] **Phase 3 — JavaFX 2D Visual Client (`modules/renderer` & `modules/app`)**
+  - OpenJFX `23.0.2` (OS-classifier auto-detected, isolated to `renderer` and `app`) with `Camera` (pan + cursor-anchored clamped zoom), `Interpolation` (20 Hz -> 60+ FPS), and `JavaFxClient` (`Dispatcher.parallel[F]`, lock-free snapshot mirror, clean implicit exit on window close).
+  - Click/drag-box selection, right-click + Shift-queued move orders, `S` stop, WASD/scroll/middle-drag camera, and live HUD.
 
-- **Phase 4 — Economy, Buildings, Production & Tech Tree**
-  - Mineral/gas nodes, worker harvesting FSM, building placement validation & construction progress, production queues, rally points, supply caps, and tech prerequisites.
+- [x] **Phase 4 — Economy, Buildings, Production & Tech Tree**
+  - `ResourceNode` (`Minerals` / `Gas`), continuous `HarvesterState` worker FSM, `ProductionQueue` with `SupplyBlocked` enforcement, `ConstructionState` (marking/clearing `dynamicBlocked` footprints & bumping `obstacleVersion`), `supplyProvided`, and Tech Tree `prerequisites` (`GameState.hasCompletedBuilding`).
+  - JavaFX visuals for Mineral patches, Gas geysers, building footprints & progress bars, worker cargo dots, `Min / Gas / Sup` HUD, right-click-to-gather, and `T` to train.
 
-- **Phase 5 — Combat, Projectiles, Abilities & Fog of War**
-  - Auto-acquire & `AttackMove`, weapon cooldowns, hitscan & physical projectiles, AoE splash & chained deaths, timed buffs/abilities, per-player `VisionGrid` (Fog of War), and victory/defeat detection.
+- [x] **Phase 5 — Combat, Projectiles, AoE Splash, Fog of War & Victory**
+  - `WeaponSpec` (hitscan & homing projectiles + AoE `splashRadius`), `CombatState`, `Projectile`, `UnitOrder.Attack` / `AttackMove`, fair simultaneous lethal trades, per-player `VisionGrid` (`Unexplored`, `Shroud`, `Visible`), and elimination `MatchWon` victory detection.
+  - 4-stage multi-core `ParallelStepper[F]` parallelizing **Flow Fields**, **Movement Shards**, **Combat Shards**, and **Per-Player Fog of War** via `parTraverse`.
+  - JavaFX combat tracers, flying projectiles, AoE splash rings, Fog of War overlay (`F` toggle), `A + LMB` Attack-Move, `RMB` focus-fire, Victory banner, and Blue Artillery Tanks + Marines + Scouts vs. Red Base + Marines.
 
-- **Phase 6 — AI Opponents, Replays & Multiplayer**
-  - Asynchronous CE3 AI bot fibers reading fog-filtered snapshots.
-  - Persistent replay save/load + deterministic verification harness.
-  - Optional lockstep networking `CommandSource[IO]` with periodic state-hash desync detection.
+- [x] **Phase 6 — Cats Effect 3 AI Bot Fibers & Deterministic Replays**
+  - `ReplayLog`, `RecordingCommandSource[F]`, and `ReplayVerifier` proving live matches replay bit-identically.
+  - `FogView.forPlayer` (prevents AI maphacking) and asynchronous `SkirmishBot[F]` fiber controlling Red (mining, training, base defense, coordinated `AttackMove` counterattacks) in `Main.scala`.
+  - **Test status:** All **17 test suites** across `core`, `engine`, `ai`, and `renderer` passing with zero compiler warnings under `sbt z x`.
+
+---
+
+## 9. Next Directions (Post-Phase 6 Roadmap)
+
+Now that the complete pure-functional, multi-core Cats Effect 3 RTS foundation is playable end-to-end, future sessions can pick from four major directions:
+
+1. **RTS UX & Playability Polish (`modules/renderer`):**
+   - Click-to-place buildings from Workers with green/red tile footprint previews (`Supply Depot`, `Barracks`, `Factory`).
+   - Interactive **Minimap** (click/drag to jump camera, showing Fog of War & unit blips).
+   - Control Groups (`Ctrl+1..9` / `1..9`) and a bottom **Command Card** HUD.
+2. **Gameplay Innovation & Asymmetric Factions (`modules/core`):**
+   - Active abilities & timed buffs (`ActiveBuff`s: cloaking/detection, shields, dash/blink, area denial, or original BlueSky mechanics).
+   - A truly asymmetric 2nd faction with distinct economy/building mechanics.
+   - High-ground vision & combat advantage, capturable neutral objectives/watchtowers.
+3. **Multiplayer & Replay Playback (`modules/engine` & `modules/renderer`):**
+   - **Deterministic Lockstep Multiplayer** over `fs2-io` TCP/UDP (`NetworkCommandSource[IO]` + periodic state-hash desync detection).
+   - Persistent replay file save/load + **JavaFX Replay Viewer** (pause, 2x/4x speed, scrubbing).
+4. **Scale & AI Depth (`modules/core` & `modules/ai`):**
+   - Flow-Field LRU cache keyed by `(goalTile, obstacleVersion)` + 500-unit multi-core performance benchmarks.
+   - Smarter AI bots (expanding to natural bases, constructing buildings, scouting, microing damaged units).
