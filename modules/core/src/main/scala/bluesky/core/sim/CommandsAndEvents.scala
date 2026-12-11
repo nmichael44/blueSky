@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.SpatialGrid
+import bluesky.core.world.{ SpatialGrid, VisionGrid }
 import scala.collection.immutable.IntMap
 
 enum CommandPayload derives CanEqual:
@@ -31,6 +31,17 @@ enum WorldDelta derives CanEqual:
     velocities: IntMap[Vec2],
     orders: IntMap[OrderQueue],
   )
+  case SetCombatState(entityId: EntityId, state: CombatState)
+  case SpawnProjectile(
+    owner: PlayerId,
+    startPos: Vec2,
+    targetPos: Vec2,
+    targetId: Option[EntityId],
+    speed: Fixed,
+    damage: Fixed,
+    splashRadius: Fixed,
+  )
+  case BatchUpdateProjectiles(projectiles: IntMap[Projectile])
   case SpendResources(playerId: PlayerId, minerals: Int, gas: Int)
   case AddResources(playerId: PlayerId, minerals: Int, gas: Int)
   case StartBuilding(kind: UnitKindId, owner: PlayerId, anchor: TileCoord, builderId: Option[EntityId])
@@ -41,6 +52,8 @@ enum WorldDelta derives CanEqual:
   case DealDamage(target: EntityId, amount: Fixed)
   case DestroyEntity(entityId: EntityId)
   case SetSpatialGrid(grid: SpatialGrid)
+  case SetFogOfWar(grids: IntMap[VisionGrid])
+  case SetWinner(winner: PlayerId)
   case AdvanceTick
 end WorldDelta
 
@@ -49,6 +62,8 @@ enum GameEvent derives CanEqual:
   case EntitySpawned(entityId: EntityId, kind: UnitKindId, owner: PlayerId, position: Vec2)
   case OrderIssued(entityId: EntityId, order: UnitOrder, queued: Boolean)
   case EntityDestroyed(entityId: EntityId, owner: PlayerId, position: Vec2)
+  case WeaponFired(attackerId: EntityId, targetId: EntityId, from: Vec2, to: Vec2)
+  case ProjectileImpacted(position: Vec2, splashRadius: Fixed)
   case BuildingStarted(entityId: EntityId, kind: UnitKindId, owner: PlayerId, anchor: TileCoord)
   case BuildingCompleted(entityId: EntityId, kind: UnitKindId, owner: PlayerId)
   case ResourcesDeposited(playerId: PlayerId, kind: ResourceKind, amount: Int)
@@ -56,5 +71,6 @@ enum GameEvent derives CanEqual:
   case SupplyBlocked(playerId: PlayerId)
   case TechPrerequisiteMissing(playerId: PlayerId, requiredKind: UnitKindId)
   case PlacementBlocked(playerId: PlayerId, anchor: TileCoord)
+  case MatchWon(winner: PlayerId)
   case CommandRejected(playerId: PlayerId, reason: String)
 end GameEvent

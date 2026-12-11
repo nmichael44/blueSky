@@ -22,16 +22,18 @@ object Main extends IOApp.Simple:
   private inline val WorkerHp = 45
   private inline val MarineHp = 45
   private inline val ScoutHp = 75
-  private inline val BaseHp = 1500
-  private inline val BarracksHp = 1000
+  private inline val TankHp = 160
+  private inline val BaseHp = 500
+  private inline val BarracksHp = 350
   private inline val WorkerSpeed = 4
   private inline val MarineSpeed = 4
   private inline val ScoutSpeed = 6
+  private inline val TankSpeed = 3
   private inline val WorkerCost = 50
   private inline val MarineCost = 50
   private inline val WorkerBuildTicks = 60
   private inline val MarineBuildTicks = 80
-  private inline val BaseSupplyProvided = 15
+  private inline val BaseSupplyProvided = 25
   private inline val BaseFootprint = 4
   private inline val BarracksFootprint = 3
   private inline val MineralPatchAmount = 1500
@@ -40,6 +42,7 @@ object Main extends IOApp.Simple:
   private inline val InitialWorkers = 4
   private inline val Player1Marines = 10
   private inline val Player1Scouts = 4
+  private inline val Player1Tanks = 2
   private inline val Player2Marines = 12
   private inline val SquadCols = 5
   private inline val InitialMinerals = 150
@@ -50,6 +53,7 @@ object Main extends IOApp.Simple:
   private val workerKind: UnitKindId = UnitKindId(1)
   private val marineKind: UnitKindId = UnitKindId(2)
   private val scoutKind: UnitKindId = UnitKindId(3)
+  private val tankKind: UnitKindId = UnitKindId(4)
   private val baseKind: UnitKindId = UnitKindId(10)
   private val barracksKind: UnitKindId = UnitKindId(11)
 
@@ -85,6 +89,8 @@ object Main extends IOApp.Simple:
         layer = MovementLayer.Ground,
         mineralCost = MarineCost,
         buildTicks = MarineBuildTicks,
+        weapon = Some(WeaponSpec(damage = Fixed.fromInt(6), range = Fixed.fromInt(5), cooldownTicks = 12)),
+        sightRange = Fixed.fromInt(8),
       ),
       UnitSpec(
         kind = scoutKind,
@@ -94,6 +100,19 @@ object Main extends IOApp.Simple:
         radius = Fixed.fromRatio(2L, 5L),
         supplyCost = 2,
         layer = MovementLayer.Air,
+        weapon = Some(WeaponSpec(damage = Fixed.fromInt(10), range = Fixed.fromInt(6), cooldownTicks = 16, projectileSpeed = Fixed.fromInt(16))),
+        sightRange = Fixed.fromInt(10),
+      ),
+      UnitSpec(
+        kind = tankKind,
+        name = "Artillery Tank",
+        maxHp = Fixed.fromInt(TankHp),
+        moveSpeed = Fixed.fromInt(TankSpeed),
+        radius = Fixed.fromRatio(3L, 4L),
+        supplyCost = 3,
+        layer = MovementLayer.Ground,
+        weapon = Some(WeaponSpec(damage = Fixed.fromInt(28), range = Fixed.fromInt(8), cooldownTicks = 32, projectileSpeed = Fixed.fromInt(12), splashRadius = Fixed.fromInt(2), acquisitionRange = Fixed.fromInt(9))),
+        sightRange = Fixed.fromInt(10),
       ),
       UnitSpec(
         kind = baseKind,
@@ -161,13 +180,21 @@ object Main extends IOApp.Simple:
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(6 + i, 20)))
     .toVector
 
+    val p1Tanks: Vector[PlayerCommand] = (0 until Player1Tanks).map: i =>
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(14, 9 + i * 3)))
+    .toVector
+
+    val p2Buildings: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(34, 14))),
+    )
+
     val p2Marines: Vector[PlayerCommand] = (0 until Player2Marines).map: i =>
-      val x: Int = 30 + (i % SquadCols)
+      val x: Int = 27 + (i % SquadCols)
       val y: Int = 10 + (i / SquadCols)
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
     .toVector
 
-    minerals ++ gasGeysers ++ p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p2Marines
+    minerals ++ gasGeysers ++ p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++ p2Buildings ++ p2Marines
 
   val run: IO[Unit] =
     for

@@ -1,0 +1,158 @@
+package bluesky.core.sim
+
+import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.model.*
+import bluesky.core.world.{ StaticMap, VisionGrid }
+import munit.FunSuite
+
+final class CombatAndVisionSuite extends FunSuite:
+
+  private inline val Seed = 555L
+  private inline val MapSize = 24
+  private inline val DuelHp = 10
+  private inline val MarineDamage = 10
+  private inline val TankHp = 150
+  private inline val TankDamage = 25
+  private inline val TankSplashRadius = 2
+  private inline val TankProjectileSpeed = 10
+  private inline val CooldownTicks = 10
+  private inline val SightTiles = 6
+
+  private val player1: PlayerId = PlayerId(1)
+  private val player2: PlayerId = PlayerId(2)
+  private val duelistKind: UnitKindId = UnitKindId(1)
+  private val tankKind: UnitKindId = UnitKindId(2)
+  private val targetKind: UnitKindId = UnitKindId(3)
+
+  private val rules: GameRules = GameRules.fromSpecs(
+    specs = Seq(
+      UnitSpec(
+        kind = duelistKind,
+        name = "Duelist",
+        maxHp = Fixed.fromInt(DuelHp),
+        moveSpeed = Fixed.fromInt(4),
+        radius = Fixed.fromRatio(3L, 8L),
+        supplyCost = 1,
+        layer = MovementLayer.Ground,
+        weapon = Some(WeaponSpec(damage = Fixed.fromInt(MarineDamage), range = Fixed.fromInt(5), cooldownTicks = CooldownTicks)),
+        sightRange = Fixed.fromInt(SightTiles),
+      ),
+      UnitSpec(
+        kind = tankKind,
+        name = "Tank",
+        maxHp = Fixed.fromInt(TankHp),
+        moveSpeed = Fixed.fromInt(3),
+        radius = Fixed.fromRatio(3L, 4L),
+        supplyCost = 3,
+        layer = MovementLayer.Ground,
+        weapon = Some(
+          WeaponSpec(
+            damage = Fixed.fromInt(TankDamage),
+            range = Fixed.fromInt(8),
+            cooldownTicks = 30,
+            projectileSpeed = Fixed.fromInt(TankProjectileSpeed),
+            splashRadius = Fixed.fromInt(TankSplashRadius),
+            acquisitionRange = Fixed.fromInt(9),
+          ),
+        ),
+        sightRange = Fixed.fromInt(8),
+      ),
+      UnitSpec(
+        kind = targetKind,
+        name = "Dummy",
+        maxHp = Fixed.fromInt(20),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.fromRatio(3L, 8L),
+        supplyCost = 1,
+        layer = MovementLayer.Ground,
+        sightRange = Fixed.fromInt(4),
+      ),
+    ),
+    map = StaticMap.open(MapSize, MapSize),
+  )
+
+  private def freshMatch: GameState =
+    GameState.initial(
+      seed = Seed,
+      players = Vector(
+        PlayerState(player1, 50, 0, 0, 50),
+        PlayerState(player2, 50, 0, 0, 50),
+      ),
+    )
+  end freshMatch
+
+  test("simultaneous lethal attacks trade kills fairly with zero ID-order bias"):
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, Vec2.fromInts(10, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(duelistKind, Vec2.fromInts(13, 10))),
+      ),
+    )
+    // Tick 0 spawns + builds spatialGrid; Tick 1 both duelists auto-acquire and fire simultaneously
+    val (finalState, events) = Simulation.runScript(freshMatch, rules, script, 2L)
+    assertEquals(finalState.entityCount, 0)
+    val firedCount: Int = events.count:
+      case GameEvent.WeaponFired(_, _, _, _) => true
+      case _                                 => false
+    assertEquals(firedCount, 2)
+
+  test("artillery projectile deals AoE splash damage to clustered enemies and triggers victory"):
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(6, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(12, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(13, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(12, 11))),
+      ),
+    )
+
+    val (finalState, events) = Simulation.runScript(freshMatch, rules, script, 25L)
+    assertEquals(finalState.entityCount, 1)
+    assertEquals(finalState.winner, Some(player1))
+    assert(events.contains(GameEvent.MatchWon(player1)))
+    assert(events.exists:
+      case GameEvent.ProjectileImpacted(_, splash) => splash == Fixed.fromInt(TankSplashRadius)
+      case _                                       => false
+    )
+
+  test("AttackMove engages enemies along the path and resumes moving once cleared"):
+    val destination: Vec2 = Vec2.fromInts(18, 10)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(3, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(10, 10))),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.AttackMove(destination), queued = false)),
+      ),
+    )
+
+    val (finalState, _) = Simulation.runScript(freshMatch, rules, script, 140L)
+    assertEquals(finalState.entityCount, 1)
+    assertEquals(finalState.winner, Some(player1))
+    val tankPos: Vec2 = finalState.entityOf(EntityId.First).get.transform.position
+    assert(tankPos.distanceTo(destination) <= Fixed.One, s"Expected tank near $destination, got $tankPos")
+
+  test("per-player VisionGrid reveals sight radius and transitions Visible -> Shroud when unit moves away"):
+    val startPos: Vec2 = Vec2.fromInts(4, 4)
+    val farPos: Vec2 = Vec2.fromInts(18, 18)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, startPos)),
+      ),
+      Tick(2L) -> Vector(
+        PlayerCommand(Tick(2L), player1, CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(farPos), queued = false)),
+      ),
+    )
+
+    val (earlyState, _) = Simulation.runScript(freshMatch, rules, script, 2L)
+    val p1EarlyVision: VisionGrid = earlyState.fogOfWar(player1.value)
+    assertEquals(p1EarlyVision.visibilityAt(4, 4), VisionGrid.Visible)
+    assertEquals(p1EarlyVision.visibilityAt(18, 18), VisionGrid.Unexplored)
+
+    val (lateState, _) = Simulation.runScript(freshMatch, rules, script, 140L)
+    val p1LateVision: VisionGrid = lateState.fogOfWar(player1.value)
+    assertEquals(p1LateVision.visibilityAt(4, 4), VisionGrid.Shroud)
+    assertEquals(p1LateVision.visibilityAt(18, 18), VisionGrid.Visible)
+
+end CombatAndVisionSuite

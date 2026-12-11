@@ -44,14 +44,17 @@ object MovementPhase:
     val builder = Vector.newBuilder[TileCoord]
 
     state.orders.foreach: (rawId, queue) =>
-      queue.current match
-        case Some(UnitOrder.MoveTo(target)) =>
-          state.entities.get(rawId).foreach: base =>
-            val isGround: Boolean = rules.specOf(base.kind).exists(_.layer == MovementLayer.Ground)
-            if isGround then
-              val goalTile: TileCoord = rules.map.worldToTile(target)
-              if seen.add(goalTile) then builder += goalTile
-        case _ => ()
+      val targetOpt: Option[Vec2] = queue.current match
+        case Some(UnitOrder.MoveTo(target))     => Some(target)
+        case Some(UnitOrder.AttackMove(target)) => Some(target)
+        case Some(UnitOrder.Attack(targetId))   => state.entityOf(targetId).map(_.transform.position)
+        case _                                  => None
+      targetOpt.foreach: target =>
+        state.entities.get(rawId).foreach: base =>
+          val isGround: Boolean = rules.specOf(base.kind).exists(_.layer == MovementLayer.Ground)
+          if isGround then
+            val goalTile: TileCoord = rules.map.worldToTile(target)
+            if seen.add(goalTile) then builder += goalTile
 
     builder.result().sortBy(c => (c.y, c.x))
   end collectGoals
@@ -88,25 +91,32 @@ object MovementPhase:
 
         queue.current match
           case Some(UnitOrder.MoveTo(target)) =>
-            val toTarget: Vec2 = target - base.transform.position
-            if toTarget.lengthSquared <= ArrivalThresholdSq then
-              orderUpdates += (rawId -> queue.pop)
-              velocityUpdates += (rawId -> Vec2.Zero)
-            else
-              val desiredDir: Vec2 = computeMoveDirection(base.transform.position, target, spec.layer, rules.map, flowFields)
-              val combined: Vec2 = desiredDir + (sepForce * SeparationWeight)
-              val stepVec: Vec2 =
-                if combined.isZero then Vec2.Zero
+            stepToward(rawId, base, spec, target, queue, popOnArrival = true, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
+
+          case Some(UnitOrder.AttackMove(target)) =>
+            val engagedEnemy: Option[(EntityId, EntityBase)] =
+              spec.weapon.flatMap(w => CombatPhase.findNearestEnemy(base, w.acquisitionRange, state))
+            engagedEnemy match
+              case Some((_, enemyBase)) =>
+                val weaponRange: Fixed = spec.weapon.map(_.range).getOrElse(Fixed.Zero) + base.transform.radius + enemyBase.transform.radius
+                if base.transform.position.distanceSquaredTo(enemyBase.transform.position) <= weaponRange.squared then
+                  velocityUpdates += (rawId -> Vec2.Zero)
                 else
-                  val dir: Vec2 = combined.normalized
-                  val distToTarget: Fixed = toTarget.length
-                  val stepLen: Fixed = Fixed.min(maxStep, distToTarget)
-                  dir * stepLen
-              val movedPos: Vec2 = resolveMove(base.transform.position, stepVec, base.transform.radius, spec.layer, rules.map, state.dynamicBlocked)
-              val actualVel: Vec2 = movedPos - base.transform.position
-              if !actualVel.isZero then
-                transformUpdates += (rawId -> base.transform.copy(position = movedPos))
-              velocityUpdates += (rawId -> actualVel)
+                  stepToward(rawId, base, spec, enemyBase.transform.position, queue, popOnArrival = false, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
+              case None =>
+                stepToward(rawId, base, spec, target, queue, popOnArrival = true, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
+
+          case Some(UnitOrder.Attack(targetId)) =>
+            state.entityOf(targetId) match
+              case Some(targetBase) if state.vitals.get(targetId.value).exists(_.isAlive) =>
+                val weaponRange: Fixed = spec.weapon.map(_.range).getOrElse(Fixed.Zero) + base.transform.radius + targetBase.transform.radius
+                if base.transform.position.distanceSquaredTo(targetBase.transform.position) <= weaponRange.squared then
+                  velocityUpdates += (rawId -> Vec2.Zero)
+                else
+                  stepToward(rawId, base, spec, targetBase.transform.position, queue, popOnArrival = false, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
+              case _ =>
+                orderUpdates += (rawId -> queue.pop)
+                velocityUpdates += (rawId -> Vec2.Zero)
 
           case _ =>
             if !sepForce.isZero then
@@ -125,6 +135,43 @@ object MovementPhase:
       orders = orderUpdates.result(),
     )
   end runShard
+
+  private def stepToward(
+    rawId: Int,
+    base: EntityBase,
+    spec: UnitSpec,
+    target: Vec2,
+    queue: OrderQueue,
+    popOnArrival: Boolean,
+    maxStep: Fixed,
+    sepForce: Vec2,
+    state: GameState,
+    rules: GameRules,
+    flowFields: Map[TileCoord, FlowField],
+    transformUpdates: scala.collection.mutable.Builder[(Int, Transform), Vector[(Int, Transform)]],
+    velocityUpdates: scala.collection.mutable.Builder[(Int, Vec2), Vector[(Int, Vec2)]],
+    orderUpdates: scala.collection.mutable.Builder[(Int, OrderQueue), Vector[(Int, OrderQueue)]],
+  ): Unit =
+    val toTarget: Vec2 = target - base.transform.position
+    if popOnArrival && toTarget.lengthSquared <= ArrivalThresholdSq then
+      orderUpdates += (rawId -> queue.pop)
+      velocityUpdates += (rawId -> Vec2.Zero)
+    else
+      val desiredDir: Vec2 = computeMoveDirection(base.transform.position, target, spec.layer, rules.map, flowFields)
+      val combined: Vec2 = desiredDir + (sepForce * SeparationWeight)
+      val stepVec: Vec2 =
+        if combined.isZero then Vec2.Zero
+        else
+          val dir: Vec2 = combined.normalized
+          val distToTarget: Fixed = toTarget.length
+          val stepLen: Fixed = Fixed.min(maxStep, distToTarget)
+          dir * stepLen
+      val movedPos: Vec2 = resolveMove(base.transform.position, stepVec, base.transform.radius, spec.layer, rules.map, state.dynamicBlocked)
+      val actualVel: Vec2 = movedPos - base.transform.position
+      if !actualVel.isZero then
+        transformUpdates += (rawId -> base.transform.copy(position = movedPos))
+      velocityUpdates += (rawId -> actualVel)
+  end stepToward
 
   /** Merges ordered shard results into a single deterministic `WorldDelta.BatchUpdateMovement`. */
   def mergeShards(shards: Vector[MovementShardResult]): Vector[WorldDelta] =

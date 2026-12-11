@@ -1,13 +1,14 @@
 package bluesky.engine
 
-import bluesky.core.model.{ GameRules, GameState, TileCoord }
+import bluesky.core.model.{ GameRules, GameState, PlayerId, TileCoord }
 import bluesky.core.sim.*
-import bluesky.core.world.FlowField
+import bluesky.core.world.{ FlowField, VisionGrid }
 import cats.{ Applicative, Parallel }
 import cats.effect.Sync
 import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import cats.syntax.parallel.*
+import scala.collection.immutable.IntMap
 
 /** Strategy for executing one logical simulation tick (sequential or multi-core parallel). */
 trait SimulationStepper[F[_]]:
@@ -32,9 +33,10 @@ end SequentialStepper
 
 /** Multi-core deterministic fork-join stepper powered by Cats Effect 3 `Parallel[F]` (`parTraverse`).
   *
-  * Fans out flow-field generation and entity movement/steering shards across CPU cores over the
-  * frozen immutable `GameState`, then merges results in strict deterministic order before applying
-  * `Reducer` — producing bit-identical state to `SequentialStepper`.
+  * Fans out flow-field generation, entity movement/steering shards, combat target acquisition shards,
+  * and per-player Fog of War grids across CPU cores over the frozen immutable `GameState`, then
+  * merges results in strict deterministic order before applying `Reducer` — producing bit-identical
+  * state to `SequentialStepper`.
   */
 final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
   shardSize: Int = ParallelStepper.DefaultShardSize,
@@ -61,23 +63,40 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
       flowFields <- computeFlowFieldsParallel(goals, afterEconomy, rules)
 
       entityIds: Vector[Int] = afterEconomy.entities.keysIterator.toVector
-      shards: Vector[Vector[Int]] = entityIds.grouped(shardSize).toVector
-      shardResults <- runMovementShardsParallel(shards, afterEconomy, rules, flowFields)
+      moveShards: Vector[Vector[Int]] = entityIds.grouped(shardSize).toVector
+      moveShardResults <- runMovementShardsParallel(moveShards, afterEconomy, rules, flowFields)
 
-      finalResult <- sync.delay:
-        val moveDeltas: Vector[WorldDelta] = MovementPhase.mergeShards(shardResults)
-        val (afterMove, moveEvents) = Reducer.applyDeltas(afterEconomy, moveDeltas, rules)
+      afterMoveResult <- sync.delay:
+        val moveDeltas: Vector[WorldDelta] = MovementPhase.mergeShards(moveShardResults)
+        Reducer.applyDeltas(afterEconomy, moveDeltas, rules)
+      (afterMove, moveEvents) = afterMoveResult
 
-        val (resDeltas, resEvents) = ResolutionPhase.run(afterMove, rules)
-        val (afterRes, resReduceEvents) = Reducer.applyDeltas(afterMove, resDeltas, rules)
+      combatEntityIds: Vector[Int] = afterMove.entities.keysIterator.toVector
+      combatShards: Vector[Vector[Int]] = combatEntityIds.grouped(shardSize).toVector
+      combatShardResults <- runCombatShardsParallel(combatShards, afterMove, rules)
+
+      afterSpatialResult <- sync.delay:
+        val combatUnitDeltas: Vector[WorldDelta] = combatShardResults.flatMap(_.deltas)
+        val combatUnitEvents: Vector[GameEvent] = combatShardResults.flatMap(_.events)
+        val (projDeltas, projEvents) = CombatPhase.stepProjectiles(afterMove)
+        val (afterCombat, combatReduceEvents) = Reducer.applyDeltas(afterMove, combatUnitDeltas ++ projDeltas, rules)
+
+        val (resDeltas, resEvents) = ResolutionPhase.run(afterCombat, rules)
+        val (afterRes, resReduceEvents) = Reducer.applyDeltas(afterCombat, resDeltas, rules)
 
         val (spatialDeltas, spatialEvents) = SpatialPhase.run(afterRes, rules)
         val (afterSpatial, spatialReduceEvents) = Reducer.applyDeltas(afterRes, spatialDeltas, rules)
+        val midEvents: Vector[GameEvent] =
+          combatUnitEvents ++ projEvents ++ combatReduceEvents ++ resEvents ++ resReduceEvents ++ spatialEvents ++ spatialReduceEvents
+        (afterSpatial, midEvents)
+      (afterSpatial, midEvents) = afterSpatialResult
 
-        val (finalState, tickEvents) = Reducer.applyDeltas(afterSpatial, Vector(WorldDelta.AdvanceTick), rules)
-        val allEvents: Vector[GameEvent] =
-          events1 ++ moveEvents ++ resEvents ++ resReduceEvents ++ spatialEvents ++ spatialReduceEvents ++ tickEvents
-        (finalState, allEvents)
+      visionGrids <- computeVisionParallel(afterSpatial, rules)
+
+      finalResult <- sync.delay:
+        val (afterVision, visionEvents) = Reducer.applyDeltas(afterSpatial, Vector(WorldDelta.SetFogOfWar(visionGrids)), rules)
+        val (finalState, tickEvents) = Reducer.applyDeltas(afterVision, Vector(WorldDelta.AdvanceTick), rules)
+        (finalState, events1 ++ moveEvents ++ midEvents ++ visionEvents ++ tickEvents)
     yield finalResult
   end step
 
@@ -105,6 +124,33 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
     else
       shards.parTraverse(shard => sync.delay(MovementPhase.runShard(shard, state, rules, flowFields)))
   end runMovementShardsParallel
+
+  private def runCombatShardsParallel(
+    shards: Vector[Vector[Int]],
+    state: GameState,
+    rules: GameRules,
+  ): F[Vector[CombatShardResult]] =
+    if shards.size <= SingleWorkItemThreshold then
+      sync.delay(shards.map(CombatPhase.runUnitShard(_, state, rules)))
+    else
+      shards.parTraverse(shard => sync.delay(CombatPhase.runUnitShard(shard, state, rules)))
+  end runCombatShardsParallel
+
+  private def computeVisionParallel(
+    state: GameState,
+    rules: GameRules,
+  ): F[IntMap[VisionGrid]] =
+    val playerIds: Vector[Int] = state.players.keysIterator.toVector
+    if playerIds.size <= SingleWorkItemThreshold then
+      sync.delay(
+        playerIds.foldLeft(IntMap.empty[VisionGrid]): (acc, rawId) =>
+          acc.updated(rawId, VisionPhase.runForPlayer(PlayerId(rawId), state, rules)),
+      )
+    else
+      playerIds
+        .parTraverse(rawId => sync.delay(rawId -> VisionPhase.runForPlayer(PlayerId(rawId), state, rules)))
+        .map(entries => entries.foldLeft(IntMap.empty[VisionGrid])((acc, pair) => acc.updated(pair._1, pair._2)))
+  end computeVisionParallel
 
 end ParallelStepper
 
