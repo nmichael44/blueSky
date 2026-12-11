@@ -250,9 +250,8 @@ object JavaFxClient:
           )
         end handle
 
-      stage.setOnCloseRequest: _ =>
+      stage.setOnHidden: _ =>
         timer.stop()
-        Platform.exit()
         onWindowClosed()
 
       stage.setScene(scene)
