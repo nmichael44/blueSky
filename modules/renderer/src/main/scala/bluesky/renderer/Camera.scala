@@ -30,7 +30,7 @@ final case class Camera(
   /** Zooms smoothly while keeping the world point under `(screenX, screenY)` anchored. */
   def zoomAt(factor: Double, screenX: Double, screenY: Double): Camera =
     val (anchorWx, anchorWy) = screenToWorld(screenX, screenY)
-    val clampedScale: Double = math.max(MinPixelsPerTile, math.min(MaxPixelsPerTile, pixelsPerTile * factor))
+    val clampedScale: Double = Math.clamp(pixelsPerTile * factor, MinPixelsPerTile, MaxPixelsPerTile)
     val newOriginX: Double = anchorWx - (screenX / clampedScale)
     val newOriginY: Double = anchorWy - (screenY / clampedScale)
     Camera(newOriginX, newOriginY, clampedScale)
@@ -65,11 +65,11 @@ object Camera:
 
     val originX: Double =
       if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / Half
-      else math.max(ZeroOrigin, math.min(mapWidth.toDouble - viewTilesW, focusX - viewTilesW / Half))
+      else Math.clamp(focusX - viewTilesW / Half, ZeroOrigin, mapWidth.toDouble - viewTilesW)
 
     val rawOriginY: Double =
       if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / Half
-      else math.max(ZeroOrigin, math.min(mapHeight.toDouble - viewTilesH, focusY - viewTilesH / Half))
+      else Math.clamp(focusY - viewTilesH / Half, ZeroOrigin, mapHeight.toDouble - viewTilesH)
 
     Camera(originX = originX, originY = rawOriginY - topInsetTiles, pixelsPerTile = pixelsPerTile)
   end centeredOn

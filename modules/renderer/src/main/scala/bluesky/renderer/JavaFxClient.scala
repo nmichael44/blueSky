@@ -1002,7 +1002,7 @@ object JavaFxClient:
     gc.setFill(HpBgColor)
     gc.fillRect(x, y, width, HpBarHeightPx)
     gc.setFill(fgColor)
-    gc.fillRect(x, y, width * math.max(0.0, math.min(1.0, ratio)), HpBarHeightPx)
+    gc.fillRect(x, y, width * Math.clamp(ratio, 0.0, 1.0), HpBarHeightPx)
   end drawProgressBar
 
   private def findResourceAt(wx: Double, wy: Double, state: GameState): Option[EntityId] =

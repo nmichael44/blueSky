@@ -81,8 +81,8 @@ object Minimap:
 
   /** Converts a screen point on the minimap to clamped continuous world tile coordinates `(wx, wy)`. */
   def screenToWorld(screenX: Double, screenY: Double, rect: MinimapRect, mapWidth: Int, mapHeight: Int): (Double, Double) =
-    val wx: Double = math.max(Zero, math.min(mapWidth.toDouble, (screenX - rect.mapX) / rect.pxPerTile))
-    val wy: Double = math.max(Zero, math.min(mapHeight.toDouble, (screenY - rect.mapY) / rect.pxPerTile))
+    val wx: Double = Math.clamp((screenX - rect.mapX) / rect.pxPerTile, Zero, mapWidth.toDouble)
+    val wy: Double = Math.clamp((screenY - rect.mapY) / rect.pxPerTile, Zero, mapHeight.toDouble)
     (wx, wy)
   end screenToWorld
 
@@ -197,10 +197,10 @@ object Minimap:
     // White camera viewport rectangle clamped inside the minimap bounds
     val (vw0, vh0) = camera.screenToWorld(Zero, JavaFxClient.HudBarHeight)
     val (vw1, vh1) = camera.screenToWorld(canvasWidth, canvasHeight)
-    val clampedX0: Double = math.max(Zero, math.min(map.width.toDouble, vw0))
-    val clampedY0: Double = math.max(Zero, math.min(map.height.toDouble, vh0))
-    val clampedX1: Double = math.max(Zero, math.min(map.width.toDouble, vw1))
-    val clampedY1: Double = math.max(Zero, math.min(map.height.toDouble, vh1))
+    val clampedX0: Double = Math.clamp(vw0, Zero, map.width.toDouble)
+    val clampedY0: Double = Math.clamp(vh0, Zero, map.height.toDouble)
+    val clampedX1: Double = Math.clamp(vw1, Zero, map.width.toDouble)
+    val clampedY1: Double = Math.clamp(vh1, Zero, map.height.toDouble)
     val (rx0, ry0) = worldToMinimap(clampedX0, clampedY0, rect)
     val (rx1, ry1) = worldToMinimap(clampedX1, clampedY1, rect)
     gc.setStroke(ViewportRectColor)

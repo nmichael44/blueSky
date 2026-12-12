@@ -14,7 +14,7 @@ object Interpolation:
     else
       val elapsed: Long = nowNanos - tickTimeNanos
       val raw: Double = elapsed.toDouble / tickDurationNanos.toDouble
-      math.max(MinAlpha, math.min(MaxAlpha, raw))
+      Math.clamp(raw, MinAlpha, MaxAlpha)
   end computeAlpha
 
   def interpolatedPosition(
