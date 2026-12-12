@@ -2,7 +2,7 @@ package bluesky.renderer
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand }
+import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand, Reducer }
 import bluesky.core.world.{ StaticMap, VisionGrid }
 import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
 import cats.effect.{ Async, Deferred }
@@ -19,7 +19,7 @@ import javafx.scene.canvas.{ Canvas, GraphicsContext }
 import javafx.scene.input.{ KeyCode, MouseButton, MouseEvent, ScrollEvent }
 import javafx.scene.layout.StackPane
 import javafx.scene.paint.Color
-import javafx.scene.text.Font
+import javafx.scene.text.{ Font, FontWeight }
 import javafx.stage.Stage
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
@@ -34,10 +34,12 @@ object JavaFxClient:
   private inline val ZoomInFactor = 1.12
   private inline val ZoomOutFactor = 0.89
   private inline val KeyboardPanSpeedTiles = 0.35
-  inline val HudBarHeight = 32.0
-  private inline val HudFontSize = 13.0
-  private inline val HudTextX = 12.0
-  private inline val HudTextY = 21.0
+  inline val HudBarHeight = 40.0
+  private inline val HudFontSize = 16.0
+  private inline val HudHintFontSize = 13.0
+  private inline val HudTextX = 14.0
+  private inline val HudTextY = 26.0
+  private inline val HudSectionGap = 22.0
   private inline val NanosPerSecond = 1_000_000_000.0
   private inline val FpsSmoothing = 0.1
   private inline val InitialFps = 60.0
@@ -51,6 +53,7 @@ object JavaFxClient:
   private inline val EventTopicBuffer = 256
   private inline val TracerLifetimeNanos = 140_000_000L
   private inline val SplashLifetimeNanos = 320_000_000L
+  private inline val ToastLifetimeNanos = 2_400_000_000L
   private inline val BannerFontSize = 32.0
   private inline val OverlayFontSize = 22.0
   private inline val OverlayBannerHalfH = 34.0
@@ -80,13 +83,20 @@ object JavaFxClient:
   private val SelectionColor: Color = Color.rgb(80, 255, 120)
   private val SelectionBoxFill: Color = Color.rgb(80, 255, 120, 0.16)
   private val OrderLineColor: Color = Color.rgb(110, 255, 140, 0.65)
-  private val HudBgColor: Color = Color.rgb(12, 16, 22, 0.82)
-  private val HudTextColor: Color = Color.rgb(230, 238, 248)
+  private val HudBgColor: Color = Color.rgb(10, 14, 20, 0.94)
+  private val HudBorderColor: Color = Color.rgb(72, 92, 120, 0.9)
+  private val HudTextColor: Color = Color.rgb(245, 249, 255)
+  private val HudHintColor: Color = Color.rgb(195, 210, 232)
+  private val HudMineralsColor: Color = Color.rgb(115, 242, 255)
+  private val HudGasColor: Color = Color.rgb(120, 255, 168)
+  private val HudSupplyOkColor: Color = Color.rgb(255, 255, 255)
+  private val HudSupplyFullColor: Color = Color.rgb(255, 115, 105)
   private val HpBgColor: Color = Color.rgb(30, 30, 30)
   private val HpFgColor: Color = Color.rgb(80, 220, 100)
-  private val HudFont: Font = Font.font("Monospaced", HudFontSize)
-  private val BannerFont: Font = Font.font("Monospaced", BannerFontSize)
-  private val OverlayFont: Font = Font.font("Monospaced", OverlayFontSize)
+  private val HudFont: Font = Font.font("Monospaced", FontWeight.BOLD, HudFontSize)
+  private val HudHintFont: Font = Font.font("Monospaced", FontWeight.BOLD, HudHintFontSize)
+  private val BannerFont: Font = Font.font("Monospaced", FontWeight.BOLD, BannerFontSize)
+  private val OverlayFont: Font = Font.font("Monospaced", FontWeight.BOLD, OverlayFontSize)
   private val WarningColor: Color = Color.rgb(255, 200, 70)
 
   private given CanEqual[MouseButton | Null, MouseButton] = CanEqual.derived
@@ -131,8 +141,14 @@ object JavaFxClient:
           engine.events
             .subscribe(EventTopicBuffer)
             .evalMap: evt =>
-              if evt.tag == GameEvent.TagWeaponFired || evt.tag == GameEvent.TagProjectileImpacted then
-                async.delay(vfxEvents.add(evt)).void
+              val relevant: Boolean =
+                evt.tag == GameEvent.TagWeaponFired ||
+                  evt.tag == GameEvent.TagProjectileImpacted ||
+                  evt.tag == GameEvent.TagInsufficientResources ||
+                  evt.tag == GameEvent.TagSupplyBlocked ||
+                  evt.tag == GameEvent.TagTechPrerequisiteMissing ||
+                  evt.tag == GameEvent.TagPlacementBlocked
+              if relevant then async.delay(vfxEvents.add(evt)).void
               else async.unit
             .compile
             .drain,
@@ -184,9 +200,12 @@ object JavaFxClient:
       var camera: Camera = initialCamera
       var selected: Set[EntityId] = Set.empty
       var attackMoveArmed: Boolean = false
+      var pendingBuildKind: Option[UnitKindId] = None
       var fogEnabled: Boolean = true
       var tracers: Vector[VisualTracer] = Vector.empty
       var splashes: Vector[VisualSplash] = Vector.empty
+      var toastState: Option[(String, Long)] = None
+      var cursorScreen: (Double, Double) = (InitialWidth / 2.0, InitialHeight / 2.0)
       var dragStartScreen: Option[(Double, Double)] = None
       var dragCurrentScreen: Option[(Double, Double)] = None
       var panLastScreen: Option[(Double, Double)] = None
@@ -198,82 +217,163 @@ object JavaFxClient:
       var lastFrameNanos: Long = startNanos
       var smoothedFps: Double = InitialFps
 
+      def showToast(msg: String): Unit =
+        toastState = Some((msg, System.nanoTime() + ToastLifetimeNanos))
+      end showToast
+
+      def executeCardAction(action: CardAction, state: GameState): Unit =
+        (action.tag: @switch) match
+          case CardAction.TagEnterBuildMode =>
+            val bKind: UnitKindId = action.asInstanceOf[CardAction.EnterBuildMode].buildingKind
+            attackMoveArmed = false
+            pendingBuildKind = Some(bKind)
+
+          case CardAction.TagTrainUnit =>
+            val act: CardAction.TrainUnit = action.asInstanceOf[CardAction.TrainUnit]
+            selected.foreach: id =>
+              state.entityOf(id).foreach: base =>
+                if base.owner == controlledPlayer && base.kind == act.buildingKind && !state.underConstruction.contains(id.value) then
+                  submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, act.unitKind)))
+
+          case CardAction.TagArmAttackMove =>
+            if selected.nonEmpty then
+              pendingBuildKind = None
+              attackMoveArmed = true
+
+          case CardAction.TagStopSelected =>
+            if selected.nonEmpty then
+              attackMoveArmed = false
+              pendingBuildKind = None
+              submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
+
+          case CardAction.TagCancelBuildMode =>
+            pendingBuildKind = None
+
+          case other =>
+            throw IllegalStateException(s"Unhandled CardAction tag: $other")
+      end executeCardAction
+
       scene.setOnKeyPressed: event =>
         Option(event.getCode).foreach: key =>
           pressedKeys += key
-          if key == KeyCode.S && selected.nonEmpty then
-            attackMoveArmed = false
-            val tick: Tick = latestFrameRef.get().nn.current.tick
-            submitCommand(PlayerCommand(tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
-          else if key == KeyCode.A && selected.nonEmpty then
-            attackMoveArmed = true
-          else if key == KeyCode.F then
+          val state: GameState = latestFrameRef.get().nn.current
+          if key == KeyCode.F then
             fogEnabled = !fogEnabled
           else if key == KeyCode.ESCAPE then
             attackMoveArmed = false
-          else if key == KeyCode.T && selected.nonEmpty then
-            val state: GameState = latestFrameRef.get().nn.current
-            selected.foreach: id =>
-              for
-                base <- state.entityOf(id)
-                spec <- rules.specOf(base.kind)
-                unitKind <- spec.trainableKinds.headOption
-                if base.owner == controlledPlayer
-              do
-                submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)))
+            pendingBuildKind = None
+          else
+            val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+            cardButtons.find(_.hotkey == key) match
+              case Some(btn) =>
+                if btn.enabled then executeCardAction(btn.action, state)
+                else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
+              case None if key == KeyCode.T && selected.nonEmpty =>
+                selected.foreach: id =>
+                  for
+                    base <- state.entityOf(id)
+                    spec <- rules.specOf(base.kind)
+                    unitKind <- spec.trainableKinds.headOption
+                    if base.owner == controlledPlayer
+                  do
+                    submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)))
+              case None => ()
 
       scene.setOnKeyReleased: event =>
         Option(event.getCode).foreach(pressedKeys -= _)
+
+      canvas.setOnMouseMoved: (event: MouseEvent) =>
+        cursorScreen = (event.getX, event.getY)
 
       canvas.setOnScroll: (event: ScrollEvent) =>
         val factor: Double = if event.getDeltaY > 0.0 then ZoomInFactor else ZoomOutFactor
         camera = camera.zoomAt(factor, event.getX, event.getY)
 
       canvas.setOnMousePressed: (event: MouseEvent) =>
+        cursorScreen = (event.getX, event.getY)
         event.getButton match
           case MouseButton.PRIMARY =>
-            if attackMoveArmed && selected.nonEmpty then
-              val frame: RenderFrame = latestFrameRef.get().nn
-              val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
-              val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
-              submitCommand(
-                PlayerCommand(
-                  tick = frame.current.tick,
-                  playerId = controlledPlayer,
-                  payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.AttackMove(target), queued = event.isShiftDown),
-                ),
-              )
-              attackMoveArmed = false
-            else
-              dragStartScreen = Some((event.getX, event.getY))
-              dragCurrentScreen = Some((event.getX, event.getY))
+            val frame: RenderFrame = latestFrameRef.get().nn
+            val state: GameState = frame.current
+            val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+            val cardHit: Option[CardButton] =
+              CommandCard.hitTest(event.getX, event.getY, canvas.getWidth, canvas.getHeight, cardButtons)
+
+            cardHit match
+              case Some(btn) =>
+                if btn.enabled then executeCardAction(btn.action, state)
+                else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
+              case None if cardButtons.nonEmpty && CommandCard.containsPoint(event.getX, event.getY, canvas.getWidth, canvas.getHeight) =>
+                ()
+              case None =>
+                pendingBuildKind match
+                  case Some(bKind) =>
+                    val workerOpt: Option[EntityId] = selected.find: id =>
+                      state.entityOf(id).exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
+                    (workerOpt, rules.specOf(bKind)) match
+                      case (Some(workerId), Some(bSpec)) =>
+                        val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
+                        val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
+                        if Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, bSpec.footprintTiles) then
+                          submitCommand(
+                            PlayerCommand(
+                              tick = state.tick,
+                              playerId = controlledPlayer,
+                              payload = CommandPayload.PlaceBuilding(workerId, bKind, anchor),
+                            ),
+                          )
+                          if !event.isShiftDown then pendingBuildKind = None
+                        else
+                          showToast("Placement blocked!")
+                      case _ =>
+                        pendingBuildKind = None
+                        showToast("Select a Worker to build")
+                  case None if attackMoveArmed && selected.nonEmpty =>
+                    val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
+                    val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
+                    submitCommand(
+                      PlayerCommand(
+                        tick = state.tick,
+                        playerId = controlledPlayer,
+                        payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.AttackMove(target), queued = event.isShiftDown),
+                      ),
+                    )
+                    attackMoveArmed = false
+                  case None =>
+                    dragStartScreen = Some((event.getX, event.getY))
+                    dragCurrentScreen = Some((event.getX, event.getY))
           case MouseButton.MIDDLE =>
             panLastScreen = Some((event.getX, event.getY))
           case MouseButton.SECONDARY =>
-            attackMoveArmed = false
-            if selected.nonEmpty then
-              val frame: RenderFrame = latestFrameRef.get().nn
-              val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
-              val tick: Tick = frame.current.tick
-              val clickedEnemy: Option[EntityId] = findEnemyAt(wx, wy, frame.current, controlledPlayer)
-              val clickedResource: Option[EntityId] = findResourceAt(wx, wy, frame.current)
-              val order: UnitOrder =
-                clickedEnemy.map(UnitOrder.Attack(_))
-                  .orElse(clickedResource.map(UnitOrder.Gather(_)))
-                  .getOrElse(UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy))))
-              submitCommand(
-                PlayerCommand(
-                  tick = tick,
-                  playerId = controlledPlayer,
-                  payload = CommandPayload.IssueOrder(selected.toVector, order, queued = event.isShiftDown),
-                ),
-              )
+            if pendingBuildKind.isDefined then
+              pendingBuildKind = None
+            else
+              attackMoveArmed = false
+              if selected.nonEmpty then
+                val frame: RenderFrame = latestFrameRef.get().nn
+                val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
+                val tick: Tick = frame.current.tick
+                val clickedEnemy: Option[EntityId] = findEnemyAt(wx, wy, frame.current, controlledPlayer)
+                val clickedResource: Option[EntityId] = findResourceAt(wx, wy, frame.current)
+                val order: UnitOrder =
+                  clickedEnemy.map(UnitOrder.Attack(_))
+                    .orElse(clickedResource.map(UnitOrder.Gather(_)))
+                    .getOrElse(UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy))))
+                submitCommand(
+                  PlayerCommand(
+                    tick = tick,
+                    playerId = controlledPlayer,
+                    payload = CommandPayload.IssueOrder(selected.toVector, order, queued = event.isShiftDown),
+                  ),
+                )
           case _ => ()
 
       canvas.setOnMouseDragged: (event: MouseEvent) =>
+        cursorScreen = (event.getX, event.getY)
         event.getButton match
           case MouseButton.PRIMARY =>
-            dragCurrentScreen = Some((event.getX, event.getY))
+            if dragStartScreen.isDefined then
+              dragCurrentScreen = Some((event.getX, event.getY))
           case MouseButton.MIDDLE =>
             panLastScreen.foreach: (lastX, lastY) =>
               camera = camera.panByPixels(event.getX - lastX, event.getY - lastY)
@@ -294,6 +394,7 @@ object JavaFxClient:
                   else
                     selectInBox(x0, y0, x1, y1, camera, frame, controlledPlayer)
                 selected = if event.isShiftDown then selected ++ newSelection else newSelection
+                pendingBuildKind = None
               case _ => ()
             dragStartScreen = None
             dragCurrentScreen = None
@@ -309,7 +410,17 @@ object JavaFxClient:
             val instantFps: Double = NanosPerSecond / dtNanos.toDouble
             smoothedFps = smoothedFps + (instantFps - smoothedFps) * FpsSmoothing
 
-          if pressedKeys.contains(KeyCode.W) || pressedKeys.contains(KeyCode.UP) then
+          val frame: RenderFrame = latestFrameRef.get().nn
+          selected = selected.filter(id => frame.current.entities.contains(id.value))
+          if pendingBuildKind.isDefined then
+            val hasSelectedWorker: Boolean = selected.exists: id =>
+              frame.current.entityOf(id).exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
+            if !hasSelectedWorker then pendingBuildKind = None
+
+          val (cardHeader, cardButtons) =
+            CommandCard.buttonsFor(frame.current, rules, controlledPlayer, selected, pendingBuildKind)
+
+          if (pressedKeys.contains(KeyCode.W) && !cardButtons.exists(_.hotkey == KeyCode.W)) || pressedKeys.contains(KeyCode.UP) then
             camera = camera.panByTiles(0.0, -KeyboardPanSpeedTiles)
           if (pressedKeys.contains(KeyCode.S) && selected.isEmpty) || pressedKeys.contains(KeyCode.DOWN) then
             camera = camera.panByTiles(0.0, KeyboardPanSpeedTiles)
@@ -318,8 +429,6 @@ object JavaFxClient:
           if pressedKeys.contains(KeyCode.D) || pressedKeys.contains(KeyCode.RIGHT) then
             camera = camera.panByTiles(KeyboardPanSpeedTiles, 0.0)
 
-          val frame: RenderFrame = latestFrameRef.get().nn
-          selected = selected.filter(id => frame.current.entities.contains(id.value))
           val nowSys: Long = System.nanoTime()
           val timeSeconds: Double = (nowSys - startNanos).toDouble / NanosPerSecond
           val alpha: Double = Interpolation.computeAlpha(nowSys, frame.tickTimeNanos, tickDurationNanos)
@@ -345,10 +454,29 @@ object JavaFxClient:
                     nowSys,
                     nowSys + SplashLifetimeNanos,
                   )
+              case GameEvent.TagInsufficientResources =>
+                val ir: GameEvent.InsufficientResources = evt.asInstanceOf[GameEvent.InsufficientResources]
+                if ir.playerId == controlledPlayer then
+                  val resName: String = if ir.kind.tag == ResourceKind.TagMinerals then "Minerals" else "Gas"
+                  toastState = Some((s"Not enough $resName!", nowSys + ToastLifetimeNanos))
+              case GameEvent.TagSupplyBlocked =>
+                val sb: GameEvent.SupplyBlocked = evt.asInstanceOf[GameEvent.SupplyBlocked]
+                if sb.playerId == controlledPlayer then
+                  toastState = Some(("Supply blocked! Build a Supply Depot", nowSys + ToastLifetimeNanos))
+              case GameEvent.TagTechPrerequisiteMissing =>
+                val tp: GameEvent.TechPrerequisiteMissing = evt.asInstanceOf[GameEvent.TechPrerequisiteMissing]
+                if tp.playerId == controlledPlayer then
+                  val reqName: String = rules.specOf(tp.requiredKind).map(_.name).getOrElse("Tech")
+                  toastState = Some((s"Requires $reqName!", nowSys + ToastLifetimeNanos))
+              case GameEvent.TagPlacementBlocked =>
+                val pb: GameEvent.PlacementBlocked = evt.asInstanceOf[GameEvent.PlacementBlocked]
+                if pb.playerId == controlledPlayer then
+                  toastState = Some(("Cannot build there!", nowSys + ToastLifetimeNanos))
               case _ => ()
 
           tracers = tracers.filter(_.expiresAt > nowSys)
           splashes = splashes.filter(_.expiresAt > nowSys)
+          toastState = toastState.filter(_._2 > nowSys)
           lastHeadings.filterInPlace((id, _) => frame.current.entities.contains(id))
 
           val netStatusOpt: Option[NetworkStatus] = latestNetRef.get().nn
@@ -368,6 +496,11 @@ object JavaFxClient:
             timeSeconds = timeSeconds,
             selected = selected,
             dragBox = dragStartScreen.zip(dragCurrentScreen),
+            pendingBuildKind = pendingBuildKind,
+            cursorScreen = cursorScreen,
+            cardHeader = cardHeader,
+            cardButtons = cardButtons,
+            toastOpt = toastState.map(_._1),
             tracers = tracers,
             splashes = splashes,
             fogEnabled = fogEnabled,
@@ -401,6 +534,11 @@ object JavaFxClient:
     timeSeconds: Double,
     selected: Set[EntityId],
     dragBox: Option[((Double, Double), (Double, Double))],
+    pendingBuildKind: Option[UnitKindId],
+    cursorScreen: (Double, Double),
+    cardHeader: String,
+    cardButtons: Vector[CardButton],
+    toastOpt: Option[String],
     tracers: Vector[VisualTracer],
     splashes: Vector[VisualSplash],
     fogEnabled: Boolean,
@@ -417,6 +555,7 @@ object JavaFxClient:
     drawMap(gc, width, height, camera, rules.map)
     drawResources(gc, camera, frame, timeSeconds)
     drawBuildings(gc, camera, frame, rules, spriteKinds, controlledPlayer, visionOpt, selected, timeSeconds)
+    drawPlacementPreview(gc, camera, frame.current, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorScreen, timeSeconds)
     drawOrderLines(gc, camera, frame, alpha, selected)
     drawUnits(gc, camera, frame, rules, spriteKinds, lastHeadings, controlledPlayer, visionOpt, alpha, selected, timeSeconds, airLayer = false)
     drawUnits(gc, camera, frame, rules, spriteKinds, lastHeadings, controlledPlayer, visionOpt, alpha, selected, timeSeconds, airLayer = true)
@@ -435,7 +574,8 @@ object JavaFxClient:
         gc.setLineWidth(OrderLineWidth)
         gc.strokeRect(minX, minY, boxW, boxH)
 
-    drawHud(gc, width, frame.current, controlledPlayer, selected.size, fogEnabled, attackMoveArmed, fps, networkStatus)
+    drawHud(gc, width, frame.current, controlledPlayer, selected.size, fogEnabled, attackMoveArmed, pendingBuildKind.isDefined, fps, networkStatus)
+    CommandCard.draw(gc, width, height, cardHeader, cardButtons, toastOpt)
     networkStatus.foreach(drawNetworkOverlay(gc, width, height, _))
 
     frame.current.winner.foreach: winner =>
@@ -592,6 +732,35 @@ object JavaFxClient:
               val pct: Double = if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
               drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ProductionBarColor)
   end drawBuildings
+
+  private def drawPlacementPreview(
+    gc: GraphicsContext,
+    camera: Camera,
+    state: GameState,
+    rules: GameRules,
+    spriteKinds: IntMap[SpriteKind],
+    controlledPlayer: PlayerId,
+    pendingBuildKind: Option[UnitKindId],
+    cursorScreen: (Double, Double),
+    timeSeconds: Double,
+  ): Unit =
+    pendingBuildKind.flatMap(rules.specOf).foreach: bSpec =>
+      val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
+      val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
+      val spriteKind: SpriteKind = spriteKinds.getOrElse(bSpec.kind.value, SpriteKind.GenericBuilding)
+      SpriteRenderer.drawPlacementPreview(
+        gc = gc,
+        kind = spriteKind,
+        anchorTileX = anchor.x,
+        anchorTileY = anchor.y,
+        footprintTiles = bSpec.footprintTiles,
+        camera = camera,
+        teamColor = teamColorFor(controlledPlayer),
+        timeSeconds = timeSeconds,
+        tileBuildable = (tx, ty) =>
+          rules.map.isBuildable(tx, ty) && !state.dynamicBlocked.contains(rules.map.indexOf(tx, ty)),
+      )
+  end drawPlacementPreview
 
   private def resolveHeading(
     rawId: Int,
@@ -770,22 +939,56 @@ object JavaFxClient:
     selectedCount: Int,
     fogEnabled: Boolean,
     attackMoveArmed: Boolean,
+    placingBuilding: Boolean,
     fps: Double,
     networkStatus: Option[NetworkStatus],
   ): Unit =
     gc.setFill(HudBgColor)
     gc.fillRect(0.0, 0.0, width, HudBarHeight)
-    gc.setFill(HudTextColor)
+    gc.setStroke(HudBorderColor)
+    gc.setLineWidth(1.5)
+    gc.strokeLine(0.0, HudBarHeight, width, HudBarHeight)
+
     gc.setFont(HudFont)
-    val econText: String = state.playerOf(controlledPlayer) match
-      case Some(p) => s"P${controlledPlayer.value}  Min: ${p.minerals}  Gas: ${p.gas}  Sup: ${p.supplyUsed}/${p.supplyCap}"
-      case None    => s"P${controlledPlayer.value}"
-    val modeTag: String = if attackMoveArmed then " [A-MOVE]" else ""
+    val charW: Double = HudFontSize * 0.62
+    var cursorX: Double = HudTextX
+
+    def drawSegment(text: String, color: Color): Unit =
+      gc.setFill(color)
+      gc.fillText(text, cursorX, HudTextY)
+      cursorX += text.length * charW + HudSectionGap
+    end drawSegment
+
+    drawSegment(s"P${controlledPlayer.value}", teamColorFor(controlledPlayer))
+
+    state.playerOf(controlledPlayer).foreach: p =>
+      drawSegment(s"MIN: ${p.minerals}", HudMineralsColor)
+      drawSegment(s"GAS: ${p.gas}", HudGasColor)
+      val supColor: Color = if p.supplyUsed >= p.supplyCap then HudSupplyFullColor else HudSupplyOkColor
+      drawSegment(s"SUP: ${p.supplyUsed}/${p.supplyCap}", supColor)
+
+    val modeTag: String =
+      if placingBuilding then " [BUILD]"
+      else if attackMoveArmed then " [A-MOVE]"
+      else ""
     val fogTag: String = if fogEnabled then "Fog:ON" else "Fog:OFF"
-    val netTag: String = networkStatus.fold("")(st => s"  ${formatNetBadge(st)}")
-    val hudText: String =
-      s"$econText  |  Tick: ${state.tick.value}  FPS: ${fps.toInt}  Sel: $selectedCount$modeTag  $fogTag$netTag  |  A+LMB: A-Move  RMB: Act  F: Fog  T: Train"
-    gc.fillText(hudText, HudTextX, HudTextY)
+    drawSegment(s"Tick: ${state.tick.value}  FPS: ${fps.toInt}  Sel: $selectedCount$modeTag  $fogTag", HudTextColor)
+
+    networkStatus.foreach: st =>
+      val badgeColor: Color = (st.tag: @switch) match
+        case NetworkStatus.TagRunning        => SelectionColor
+        case NetworkStatus.TagWaitingForTurn => WarningColor
+        case NetworkStatus.TagDesynced | NetworkStatus.TagDisconnected => Player2Color
+        case _                               => HudHintColor
+      drawSegment(formatNetBadge(st), badgeColor)
+
+    val hints: String = "Q/W/E/R: Card  A+LMB: A-Move  RMB: Act  F: Fog"
+    val hintsW: Double = hints.length * (HudHintFontSize * 0.62)
+    val hintsX: Double = width - hintsW - HudTextX
+    if hintsX > cursorX then
+      gc.setFont(HudHintFont)
+      gc.setFill(HudHintColor)
+      gc.fillText(hints, hintsX, HudTextY)
   end drawHud
 
   private def formatNetBadge(status: NetworkStatus): String =

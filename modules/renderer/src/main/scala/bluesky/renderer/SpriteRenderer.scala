@@ -14,6 +14,8 @@ enum SpriteKind(val tag: Int):
   case ArtilleryTank extends SpriteKind(SpriteKind.TagArtilleryTank)
   case CommandBase extends SpriteKind(SpriteKind.TagCommandBase)
   case Barracks extends SpriteKind(SpriteKind.TagBarracks)
+  case SupplyDepot extends SpriteKind(SpriteKind.TagSupplyDepot)
+  case Factory extends SpriteKind(SpriteKind.TagFactory)
   case GenericUnit extends SpriteKind(SpriteKind.TagGenericUnit)
   case GenericBuilding extends SpriteKind(SpriteKind.TagGenericBuilding)
 end SpriteKind
@@ -25,21 +27,28 @@ object SpriteKind:
   inline val TagArtilleryTank = 3
   inline val TagCommandBase = 4
   inline val TagBarracks = 5
-  inline val TagGenericUnit = 6
-  inline val TagGenericBuilding = 7
+  inline val TagSupplyDepot = 6
+  inline val TagFactory = 7
+  inline val TagGenericUnit = 8
+  inline val TagGenericBuilding = 9
 
   private inline val TankKeyword = "tank"
   private inline val ArtilleryKeyword = "artillery"
   private inline val MarineKeyword = "marine"
   private inline val ScoutKeyword = "scout"
   private inline val BarracksKeyword = "barracks"
+  private inline val DepotKeyword = "depot"
+  private inline val SupplyKeyword = "supply"
+  private inline val FactoryKeyword = "factory"
 
   /** Resolves a `UnitSpec` to its visual sprite archetype. */
   def fromSpec(spec: UnitSpec): SpriteKind =
     val lower: String = spec.name.toLowerCase.nn
     if spec.isBuilding then
       if spec.isDropoff then SpriteKind.CommandBase
+      else if lower.contains(FactoryKeyword) then SpriteKind.Factory
       else if lower.contains(BarracksKeyword) then SpriteKind.Barracks
+      else if lower.contains(DepotKeyword) || lower.contains(SupplyKeyword) then SpriteKind.SupplyDepot
       else SpriteKind.GenericBuilding
     else if spec.isWorker then SpriteKind.Worker
     else if spec.layer == MovementLayer.Air || lower.contains(ScoutKeyword) then SpriteKind.Scout
@@ -116,6 +125,11 @@ object SpriteRenderer:
   private val SplashFillColor: Color = Color.rgb(255, 110, 35, 0.28)
   private val SplashRingOuter: Color = Color.rgb(255, 150, 50, 0.85)
   private val SplashRingInner: Color = Color.rgb(255, 240, 175, 0.9)
+  private val ValidTileFill: Color = Color.rgb(60, 235, 120, 0.36)
+  private val ValidTileStroke: Color = Color.rgb(90, 255, 150, 0.85)
+  private val InvalidTileFill: Color = Color.rgb(245, 70, 70, 0.42)
+  private val InvalidTileStroke: Color = Color.rgb(255, 100, 100, 0.9)
+  private val ForgeGlowColor: Color = Color.rgb(255, 145, 45)
 
   /** Draws one terrain tile with sci-fi surface panels, 3D-beveled walls, or striped ramp decking. */
   def drawTile(
@@ -250,6 +264,10 @@ object SpriteRenderer:
         drawCommandBase(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam, timeSeconds)
       case SpriteKind.TagBarracks =>
         drawBarracks(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam)
+      case SpriteKind.TagSupplyDepot =>
+        drawSupplyDepot(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam)
+      case SpriteKind.TagFactory =>
+        drawFactory(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam, timeSeconds)
       case _ =>
         drawGenericBuilding(gc, sx, sy, sidePx, half, teamColor, darkTeam)
 
@@ -367,6 +385,45 @@ object SpriteRenderer:
     gc.strokeOval(sx - innerR, sy - innerR, innerR * Two, innerR * Two)
     gc.restore()
   end drawSplash
+
+  /** Draws a green/red per-tile placement grid and translucent building silhouette under the cursor. */
+  def drawPlacementPreview(
+    gc: GraphicsContext,
+    kind: SpriteKind,
+    anchorTileX: Int,
+    anchorTileY: Int,
+    footprintTiles: Int,
+    camera: Camera,
+    teamColor: Color,
+    timeSeconds: Double,
+    tileBuildable: (Int, Int) => Boolean,
+  ): Unit =
+    val tilePx: Double = camera.pixelsPerTile
+    val centerWx: Double = anchorTileX.toDouble + footprintTiles.toDouble * Half
+    val centerWy: Double = anchorTileY.toDouble + footprintTiles.toDouble * Half
+    val (centerSx, centerSy) = camera.worldToScreen(centerWx, centerWy)
+
+    gc.save()
+    gc.setGlobalAlpha(0.55)
+    drawBuilding(gc, kind, centerSx, centerSy, footprintTiles.toDouble * tilePx, teamColor, underConstruction = false, timeSeconds)
+    gc.restore()
+
+    var dy: Int = 0
+    while dy < footprintTiles do
+      var dx: Int = 0
+      while dx < footprintTiles do
+        val tx: Int = anchorTileX + dx
+        val ty: Int = anchorTileY + dy
+        val valid: Boolean = tileBuildable(tx, ty)
+        val (sx, sy) = camera.worldToScreen(tx.toDouble, ty.toDouble)
+        gc.setFill(if valid then ValidTileFill else InvalidTileFill)
+        gc.fillRect(sx, sy, tilePx, tilePx)
+        gc.setStroke(if valid then ValidTileStroke else InvalidTileStroke)
+        gc.setLineWidth(1.5)
+        gc.strokeRect(sx + Half, sy + Half, tilePx - One, tilePx - One)
+        dx += 1
+      dy += 1
+  end drawPlacementPreview
 
   private def drawShard(
     gc: GraphicsContext,
@@ -514,6 +571,116 @@ object SpriteRenderer:
     gc.setFill(brightTeam)
     gc.fillOval(dishX - dishR * 0.4, dishY - dishR * 0.4, dishR * 0.8, dishR * 0.8)
   end drawBarracks
+
+  private def drawSupplyDepot(
+    gc: GraphicsContext,
+    sx: Double,
+    sy: Double,
+    sidePx: Double,
+    half: Double,
+    teamColor: Color,
+    darkTeam: Color,
+    brightTeam: Color,
+  ): Unit =
+    val cut: Double = sidePx * 0.16
+    val octX: Array[Double] = Array(
+      sx - half + cut, sx + half - cut, sx + half, sx + half,
+      sx + half - cut, sx - half + cut, sx - half, sx - half,
+    )
+    val octY: Array[Double] = Array(
+      sy - half, sy - half, sy - half + cut, sy + half - cut,
+      sy + half, sy + half, sy + half - cut, sy - half + cut,
+    )
+    gc.setFill(SteelDark)
+    gc.fillPolygon(octX, octY, Eight.toInt)
+    gc.setStroke(OutlineDark)
+    gc.setLineWidth(1.6)
+    gc.strokePolygon(octX, octY, Eight.toInt)
+
+    // Twin cylindrical storage tanks / power cells
+    val cellW: Double = sidePx * 0.34
+    val cellH: Double = sidePx * 0.64
+    gc.setFill(SteelMid)
+    gc.fillRoundRect(sx - half * 0.78, sy - cellH * Half, cellW, cellH, cellW * 0.3, cellW * 0.3)
+    gc.fillRoundRect(sx + half * 0.78 - cellW, sy - cellH * Half, cellW, cellH, cellW * 0.3, cellW * 0.3)
+    gc.setStroke(OutlineDark)
+    gc.setLineWidth(One)
+    gc.strokeRoundRect(sx - half * 0.78, sy - cellH * Half, cellW, cellH, cellW * 0.3, cellW * 0.3)
+    gc.strokeRoundRect(sx + half * 0.78 - cellW, sy - cellH * Half, cellW, cellH, cellW * 0.3, cellW * 0.3)
+
+    // Glowing team energy bars inside cells + hazard trim
+    val barW: Double = cellW * 0.46
+    val barH: Double = cellH * 0.56
+    gc.setFill(teamColor)
+    gc.fillRect(sx - half * 0.78 + (cellW - barW) * Half, sy - barH * Half, barW, barH)
+    gc.fillRect(sx + half * 0.78 - cellW + (cellW - barW) * Half, sy - barH * Half, barW, barH)
+
+    // Center lock strut
+    gc.setFill(darkTeam)
+    gc.fillRect(sx - sidePx * 0.12, sy - sidePx * 0.14, sidePx * 0.24, sidePx * 0.28)
+    gc.setFill(brightTeam)
+    gc.fillOval(sx - sidePx * 0.06, sy - sidePx * 0.06, sidePx * 0.12, sidePx * 0.12)
+  end drawSupplyDepot
+
+  private def drawFactory(
+    gc: GraphicsContext,
+    sx: Double,
+    sy: Double,
+    sidePx: Double,
+    half: Double,
+    teamColor: Color,
+    darkTeam: Color,
+    brightTeam: Color,
+    timeSeconds: Double,
+  ): Unit =
+    // Heavy industrial chassis
+    gc.setFill(SteelDark)
+    gc.fillRoundRect(sx - half, sy - half, sidePx, sidePx, sidePx * 0.07, sidePx * 0.07)
+    gc.setStroke(OutlineDark)
+    gc.setLineWidth(Two)
+    gc.strokeRoundRect(sx - half, sy - half, sidePx, sidePx, sidePx * 0.07, sidePx * 0.07)
+
+    val inset: Double = sidePx * 0.08
+    // Left assembly hall roof
+    gc.setFill(SteelMid)
+    gc.fillRect(sx - half + inset, sy - half + inset, sidePx * 0.54, sidePx * 0.56)
+
+    // Overhead yellow/black gantry rail beam
+    gc.setFill(HazardAmber)
+    gc.fillRect(sx - half + inset, sy - half + inset + sidePx * 0.12, sidePx * 0.54, sidePx * 0.08)
+
+    // Twin circular smokestacks on top-right
+    val stackR: Double = sidePx * 0.11
+    val stackX: Double = sx + half - inset - stackR * 1.3
+    val stackY1: Double = sy - half + inset + stackR * 1.25
+    val stackY2: Double = stackY1 + stackR * 2.35
+    gc.setFill(SteelLight)
+    gc.fillOval(stackX - stackR, stackY1 - stackR, stackR * Two, stackR * Two)
+    gc.fillOval(stackX - stackR, stackY2 - stackR, stackR * Two, stackR * Two)
+    gc.setFill(GunMetal)
+    gc.fillOval(stackX - stackR * 0.62, stackY1 - stackR * 0.62, stackR * 1.24, stackR * 1.24)
+    gc.fillOval(stackX - stackR * 0.62, stackY2 - stackR * 0.62, stackR * 1.24, stackR * 1.24)
+
+    // Glowing molten forge vent in center-left
+    val pulse: Double = 0.85 + 0.15 * math.sin(timeSeconds * PulseFreq * 1.4)
+    gc.setFill(ForgeGlowColor.deriveColor(Zero, One, pulse, One))
+    gc.fillRect(sx - half + inset * 1.8, sy - half + inset + sidePx * 0.32, sidePx * 0.34, sidePx * 0.12)
+
+    // Team-colored armored trim band
+    gc.setFill(teamColor)
+    gc.fillRect(sx - half + inset, sy + sidePx * 0.08, sidePx - inset * Two, sidePx * 0.09)
+
+    // Wide mechanized vehicle bay exit at bottom
+    val bayW: Double = sidePx * 0.66
+    val bayH: Double = sidePx * 0.24
+    gc.setFill(GunMetal)
+    gc.fillRect(sx - bayW * Half, sy + half - bayH - inset * 0.5, bayW, bayH)
+    gc.setStroke(darkTeam)
+    gc.setLineWidth(1.5)
+    gc.strokeRect(sx - bayW * Half, sy + half - bayH - inset * 0.5, bayW, bayH)
+    gc.setFill(brightTeam)
+    gc.fillRect(sx - bayW * 0.35, sy + half - inset * 1.2, bayW * 0.7, sidePx * 0.04)
+  end drawFactory
 
   private def drawGenericBuilding(
     gc: GraphicsContext,

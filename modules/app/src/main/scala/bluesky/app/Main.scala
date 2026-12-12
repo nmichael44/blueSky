@@ -34,17 +34,37 @@ object Main extends IOApp:
   private inline val TankHp = 160
   private inline val BaseHp = 500
   private inline val BarracksHp = 350
+  private inline val DepotHp = 250
+  private inline val FactoryHp = 420
   private inline val WorkerSpeed = 4
   private inline val MarineSpeed = 4
   private inline val ScoutSpeed = 6
   private inline val TankSpeed = 3
   private inline val WorkerCost = 50
   private inline val MarineCost = 50
+  private inline val ScoutMineralCost = 100
+  private inline val ScoutGasCost = 25
+  private inline val TankMineralCost = 150
+  private inline val TankGasCost = 75
+  private inline val BaseMineralCost = 400
+  private inline val BarracksMineralCost = 150
+  private inline val DepotMineralCost = 100
+  private inline val FactoryMineralCost = 150
+  private inline val FactoryGasCost = 50
   private inline val WorkerBuildTicks = 60
   private inline val MarineBuildTicks = 80
+  private inline val ScoutBuildTicks = 100
+  private inline val TankBuildTicks = 140
+  private inline val BaseBuildTicks = 200
+  private inline val BarracksBuildTicks = 120
+  private inline val DepotBuildTicks = 80
+  private inline val FactoryBuildTicks = 160
   private inline val BaseSupplyProvided = 40
+  private inline val DepotSupplyProvided = 12
   private inline val BaseFootprint = 4
   private inline val BarracksFootprint = 3
+  private inline val DepotFootprint = 2
+  private inline val FactoryFootprint = 3
   private inline val MineralPatchAmount = 1500
   private inline val GasGeyserAmount = 2000
   private inline val MineralPatchCount = 5
@@ -53,7 +73,8 @@ object Main extends IOApp:
   private inline val InitialScouts = 4
   private inline val InitialTanks = 2
   private inline val SquadCols = 5
-  private inline val InitialMinerals = 150
+  private inline val InitialMinerals = 200
+  private inline val InitialGas = 75
   private inline val InitialSupplyCap = 0
   private inline val Zero = 0
   private inline val P1BaseX = 8.0
@@ -69,6 +90,8 @@ object Main extends IOApp:
   private val tankKind: UnitKindId = UnitKindId(4)
   private val baseKind: UnitKindId = UnitKindId(10)
   private val barracksKind: UnitKindId = UnitKindId(11)
+  private val depotKind: UnitKindId = UnitKindId(12)
+  private val factoryKind: UnitKindId = UnitKindId(13)
 
   private val demoMap: StaticMap =
     StaticMap.fromBuilder(ArenaWidth, ArenaHeight): (x, y) =>
@@ -113,6 +136,9 @@ object Main extends IOApp:
         radius = Fixed.fromRatio(2L, 5L),
         supplyCost = 2,
         layer = MovementLayer.Air,
+        mineralCost = ScoutMineralCost,
+        gasCost = ScoutGasCost,
+        buildTicks = ScoutBuildTicks,
         weapon = Some(WeaponSpec(damage = Fixed.fromInt(10), range = Fixed.fromInt(6), cooldownTicks = 16, projectileSpeed = Fixed.fromInt(16))),
         sightRange = Fixed.fromInt(10),
       ),
@@ -124,6 +150,9 @@ object Main extends IOApp:
         radius = Fixed.fromRatio(3L, 4L),
         supplyCost = 3,
         layer = MovementLayer.Ground,
+        mineralCost = TankMineralCost,
+        gasCost = TankGasCost,
+        buildTicks = TankBuildTicks,
         weapon = Some(WeaponSpec(damage = Fixed.fromInt(28), range = Fixed.fromInt(8), cooldownTicks = 32, projectileSpeed = Fixed.fromInt(12), splashRadius = Fixed.fromInt(2), acquisitionRange = Fixed.fromInt(9))),
         sightRange = Fixed.fromInt(10),
       ),
@@ -135,6 +164,8 @@ object Main extends IOApp:
         radius = Fixed.fromInt(2),
         supplyCost = 0,
         layer = MovementLayer.Ground,
+        mineralCost = BaseMineralCost,
+        buildTicks = BaseBuildTicks,
         supplyProvided = BaseSupplyProvided,
         footprintTiles = BaseFootprint,
         isDropoff = true,
@@ -148,8 +179,38 @@ object Main extends IOApp:
         radius = Fixed.fromRatio(3L, 2L),
         supplyCost = 0,
         layer = MovementLayer.Ground,
+        mineralCost = BarracksMineralCost,
+        buildTicks = BarracksBuildTicks,
         footprintTiles = BarracksFootprint,
         trainableKinds = Vector(marineKind),
+      ),
+      UnitSpec(
+        kind = depotKind,
+        name = "Supply Depot",
+        maxHp = Fixed.fromInt(DepotHp),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.One,
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        mineralCost = DepotMineralCost,
+        buildTicks = DepotBuildTicks,
+        supplyProvided = DepotSupplyProvided,
+        footprintTiles = DepotFootprint,
+      ),
+      UnitSpec(
+        kind = factoryKind,
+        name = "Factory",
+        maxHp = Fixed.fromInt(FactoryHp),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.fromRatio(3L, 2L),
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        mineralCost = FactoryMineralCost,
+        gasCost = FactoryGasCost,
+        buildTicks = FactoryBuildTicks,
+        footprintTiles = FactoryFootprint,
+        prerequisites = Vector(barracksKind),
+        trainableKinds = Vector(tankKind, scoutKind),
       ),
     ),
     map = demoMap,
@@ -231,8 +292,8 @@ object Main extends IOApp:
     val empty: GameState = GameState.initial(
       seed = seed,
       players = Vector(
-        PlayerState(player1, InitialMinerals, Zero, Zero, InitialSupplyCap),
-        PlayerState(player2, InitialMinerals, Zero, Zero, InitialSupplyCap),
+        PlayerState(player1, InitialMinerals, InitialGas, Zero, InitialSupplyCap),
+        PlayerState(player2, InitialMinerals, InitialGas, Zero, InitialSupplyCap),
       ),
     )
     val (spawnDeltas, _) = CommandPhase.run(empty, initialSpawns, demoRules)
