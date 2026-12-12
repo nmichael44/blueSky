@@ -116,12 +116,21 @@ lazy val app = project
     ),
   )
 
+lazy val runAll = taskKey[Unit]("Starts the Relay Server and launches two networked clients (Alice & Bob) in a shared room.")
+
 lazy val root = project
   .in(file("."))
   .aggregate(core, protocol, engine, server, ai, renderer, app)
   .settings(
     name := "blueSky",
     publish / skip := true,
+    runAll := Def.uncached {
+      val conv = fileConverter.value
+      val srvCp = (server / Compile / fullClasspath).value.map(a => conv.toPath(a.data))
+      val appCp = (app / Compile / fullClasspath).value.map(a => conv.toPath(a.data))
+      val jvmOpts = (app / Compile / run / javaOptions).value
+      bluesky.build.RunAllLauncher.launch(srvCp, appCp, jvmOpts, streams.value.log)
+    },
   )
 
 addCommandAlias("z", "Test/compile")

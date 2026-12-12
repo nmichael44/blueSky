@@ -34,4 +34,19 @@ final class CameraSuite extends FunSuite:
     assertEqualsDouble(maxZoomed.pixelsPerTile, Camera.MaxPixelsPerTile, Tolerance)
     assertEqualsDouble(minZoomed.pixelsPerTile, Camera.MinPixelsPerTile, Tolerance)
 
+  test("centeredOn centers small maps evenly and clamps large maps to map bounds"):
+    // Small map (40x28 at 28 px/tile = 1120x784) fits inside 1200x820 -> symmetric centering for both players
+    val p1Small: Camera = Camera.centeredOn(8.0, 10.0, 40, 28, 1200.0, 820.0, topInsetPx = 32.0)
+    val p2Small: Camera = Camera.centeredOn(32.0, 10.0, 40, 28, 1200.0, 820.0, topInsetPx = 32.0)
+    assertEqualsDouble(p1Small.originX, p2Small.originX, Tolerance)
+    assertEqualsDouble(p1Small.originY, p2Small.originY, Tolerance)
+    val (leftEdgePx, _) = p1Small.worldToScreen(0.0, 0.0)
+    val (rightEdgePx, _) = p1Small.worldToScreen(40.0, 0.0)
+    assertEqualsDouble(leftEdgePx, 1200.0 - rightEdgePx, Tolerance)
+
+    // Large map (100x100) clamps to [0, mapWidth - viewTilesW] instead of showing void past map edge
+    val p2Large: Camera = Camera.centeredOn(95.0, 95.0, 100, 100, 1200.0, 820.0)
+    val (rightLargePx, _) = p2Large.worldToScreen(100.0, 0.0)
+    assertEqualsDouble(rightLargePx, 1200.0, Tolerance)
+
 end CameraSuite

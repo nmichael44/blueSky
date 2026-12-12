@@ -353,7 +353,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - [x] **Phase 7c — Lockstep Client `NetworkCommandSource[F]` (`modules/engine`)**
   - Implement `NetworkCommandSource[F]` over `fs2-io` TCP (`TCP_NODELAY`) with pre-seeded input-delay buffer, semantic fiber suspension on late turns, `SignallingRef[F, NetworkStatus]`, and periodic `StateHash` reporting in `SimulationEngine[F]`.
   - Verify with end-to-end 2-client loopback tests proving bit-identical final `GameState` across two independent `SimulationEngine` instances.
-- [ ] **Phase 7d — Multiplayer Client Wiring & HUD (`modules/app`, `modules/renderer`)**
+- [x] **Phase 7d — Multiplayer Client Wiring & HUD (`modules/app`, `modules/renderer`)**
   - Add client connection/lobby CLI flags (`--server host:port`, `--create`, `--join <code>`) and local player perspective wiring (Player 1 vs. Player 2 Fog of War & command ownership).
   - Surface `NetworkStatus` in the JavaFX HUD (`Waiting for opponent...`, `Desync detected`, `Opponent disconnected`).
 

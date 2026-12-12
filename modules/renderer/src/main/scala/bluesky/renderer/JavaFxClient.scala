@@ -4,11 +4,12 @@ import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand }
 import bluesky.core.world.{ StaticMap, TerrainKind, VisionGrid }
-import bluesky.engine.{ LocalCommandQueue, RenderFrame, SimulationEngine }
+import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
 import cats.effect.{ Async, Deferred }
 import cats.effect.std.Dispatcher
 import cats.syntax.flatMap.*
 import cats.syntax.functor.*
+import fs2.concurrent.SignallingRef
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
 import javafx.animation.AnimationTimer
@@ -24,15 +25,15 @@ import scala.annotation.switch
 
 /** Hardware-accelerated JavaFX 2D RTS client reading lock-free `RenderFrame` snapshots from CE3. */
 object JavaFxClient:
-  private inline val WindowTitle = "BlueSky RTS — Phase 3 2D Client"
-  private inline val InitialWidth = 1200.0
-  private inline val InitialHeight = 820.0
+  private inline val DefaultWindowTitle = "BlueSky RTS"
+  inline val InitialWidth = 1200.0
+  inline val InitialHeight = 820.0
   private inline val DragThresholdPx = 5.0
   private inline val ClickSelectPaddingTiles = 0.25
   private inline val ZoomInFactor = 1.12
   private inline val ZoomOutFactor = 0.89
   private inline val KeyboardPanSpeedTiles = 0.35
-  private inline val HudBarHeight = 32.0
+  inline val HudBarHeight = 32.0
   private inline val HudFontSize = 13.0
   private inline val HudTextX = 12.0
   private inline val HudTextY = 21.0
@@ -53,6 +54,11 @@ object JavaFxClient:
   private inline val SplashLifetimeNanos = 320_000_000L
   private inline val ProjectileRadiusPx = 4.5
   private inline val BannerFontSize = 32.0
+  private inline val OverlayFontSize = 22.0
+  private inline val OverlayBannerHalfH = 34.0
+  private inline val OverlayBannerH = 68.0
+  private inline val OverlayTextOffsetX = 240.0
+  private inline val OverlayTextOffsetY = 8.0
 
   private final case class VisualTracer(fromX: Double, fromY: Double, toX: Double, toY: Double, expiresAt: Long)
   private final case class VisualSplash(x: Double, y: Double, radiusTiles: Double, expiresAt: Long)
@@ -85,6 +91,8 @@ object JavaFxClient:
   private val HpFgColor: Color = Color.rgb(80, 220, 100)
   private val HudFont: Font = Font.font("Monospaced", HudFontSize)
   private val BannerFont: Font = Font.font("Monospaced", BannerFontSize)
+  private val OverlayFont: Font = Font.font("Monospaced", OverlayFontSize)
+  private val WarningColor: Color = Color.rgb(255, 200, 70)
 
   private given CanEqual[MouseButton | Null, MouseButton] = CanEqual.derived
   private given CanEqual[KeyCode | Null, KeyCode] = CanEqual.derived
@@ -92,15 +100,20 @@ object JavaFxClient:
   /** Launches the JavaFX window and completes when the user closes it. */
   def run[F[_]: { Async as async }](
     engine: SimulationEngine[F],
-    commandQueue: LocalCommandQueue[F],
+    submitCommand: PlayerCommand => F[Unit],
     rules: GameRules,
     controlledPlayer: PlayerId,
     tickDurationNanos: Long = SimulationEngine.DefaultTickDuration.toNanos,
+    networkStatus: Option[SignallingRef[F, NetworkStatus]] = None,
+    initialCamera: Camera = Camera.Initial,
+    windowTitle: String = DefaultWindowTitle,
   ): F[Unit] =
     Dispatcher.parallel[F].use: dispatcher =>
       for
         initialFrame <- engine.snapshots.get
+        initialNet <- networkStatus.fold(async.pure(Option.empty[NetworkStatus]))(_.get.map(Some(_)))
         latestFrameRef = AtomicReference[RenderFrame](initialFrame)
+        latestNetRef = AtomicReference[Option[NetworkStatus]](initialNet)
         vfxEvents = new ConcurrentLinkedQueue[GameEvent]()
         closed <- Deferred[F, Unit]
         mirrorFiber <- async.start(
@@ -109,46 +122,62 @@ object JavaFxClient:
             .compile
             .drain,
         )
+        netMirrorFiber <- networkStatus match
+          case None =>
+            async.start(async.unit)
+          case Some(netSignal) =>
+            async.start(
+              netSignal.discrete
+                .evalMap(st => async.delay(latestNetRef.set(Some(st))))
+                .compile
+                .drain,
+            )
         vfxFiber <- async.start(
           engine.events
             .subscribe(EventTopicBuffer)
-            .evalMap:
-              case e @ (GameEvent.WeaponFired(_, _, _, _) | GameEvent.ProjectileImpacted(_, _)) =>
-                async.delay(vfxEvents.add(e)).void
-              case _ =>
-                async.unit
+            .evalMap: evt =>
+              if evt.tag == GameEvent.TagWeaponFired || evt.tag == GameEvent.TagProjectileImpacted then
+                async.delay(vfxEvents.add(evt)).void
+              else async.unit
             .compile
             .drain,
         )
         _ <- async.delay(
           startJavaFxWindow(
             latestFrameRef = latestFrameRef,
+            latestNetRef = latestNetRef,
             vfxEvents = vfxEvents,
             rules = rules,
             controlledPlayer = controlledPlayer,
             tickDurationNanos = tickDurationNanos,
-            submitCommand = cmd => dispatcher.unsafeRunAndForget(commandQueue.submit(cmd)),
+            initialCamera = initialCamera,
+            windowTitle = windowTitle,
+            submitCommand = cmd => dispatcher.unsafeRunAndForget(submitCommand(cmd)),
             onWindowClosed = () => dispatcher.unsafeRunAndForget(closed.complete(()).void),
           ),
         )
         _ <- closed.get
         _ <- vfxFiber.cancel
+        _ <- netMirrorFiber.cancel
         _ <- mirrorFiber.cancel
       yield ()
   end run
 
   private def startJavaFxWindow(
     latestFrameRef: AtomicReference[RenderFrame],
+    latestNetRef: AtomicReference[Option[NetworkStatus]],
     vfxEvents: ConcurrentLinkedQueue[GameEvent],
     rules: GameRules,
     controlledPlayer: PlayerId,
     tickDurationNanos: Long,
+    initialCamera: Camera,
+    windowTitle: String,
     submitCommand: PlayerCommand => Unit,
     onWindowClosed: () => Unit,
   ): Unit =
     Platform.startup: () =>
       val stage: Stage = new Stage()
-      stage.setTitle(WindowTitle)
+      stage.setTitle(windowTitle)
 
       val canvas: Canvas = new Canvas(InitialWidth, InitialHeight)
       val root: StackPane = new StackPane(canvas)
@@ -157,7 +186,7 @@ object JavaFxClient:
       canvas.widthProperty().nn.bind(root.widthProperty())
       canvas.heightProperty().nn.bind(root.heightProperty())
 
-      var camera: Camera = Camera.Initial
+      var camera: Camera = initialCamera
       var selected: Set[EntityId] = Set.empty
       var attackMoveArmed: Boolean = false
       var fogEnabled: Boolean = true
@@ -305,6 +334,7 @@ object JavaFxClient:
           tracers = tracers.filter(_.expiresAt > nowSys)
           splashes = splashes.filter(_.expiresAt > nowSys)
 
+          val netStatusOpt: Option[NetworkStatus] = latestNetRef.get().nn
           val gc: GraphicsContext = canvas.getGraphicsContext2D.nn
           renderScene(
             gc = gc,
@@ -322,6 +352,7 @@ object JavaFxClient:
             fogEnabled = fogEnabled,
             attackMoveArmed = attackMoveArmed,
             fps = smoothedFps,
+            networkStatus = netStatusOpt,
           )
         end handle
 
@@ -350,6 +381,7 @@ object JavaFxClient:
     fogEnabled: Boolean,
     attackMoveArmed: Boolean,
     fps: Double,
+    networkStatus: Option[NetworkStatus],
   ): Unit =
     gc.setFill(BlockedColor)
     gc.fillRect(0.0, 0.0, width, height)
@@ -375,7 +407,8 @@ object JavaFxClient:
         gc.setLineWidth(OrderLineWidth)
         gc.strokeRect(minX, minY, boxW, boxH)
 
-    drawHud(gc, width, frame.current, selected.size, fogEnabled, attackMoveArmed, fps)
+    drawHud(gc, width, frame.current, controlledPlayer, selected.size, fogEnabled, attackMoveArmed, fps, networkStatus)
+    networkStatus.foreach(drawNetworkOverlay(gc, width, height, _))
 
     frame.current.winner.foreach: winner =>
       gc.setFill(HudBgColor)
@@ -662,24 +695,68 @@ object JavaFxClient:
     gc: GraphicsContext,
     width: Double,
     state: GameState,
+    controlledPlayer: PlayerId,
     selectedCount: Int,
     fogEnabled: Boolean,
     attackMoveArmed: Boolean,
     fps: Double,
+    networkStatus: Option[NetworkStatus],
   ): Unit =
     gc.setFill(HudBgColor)
     gc.fillRect(0.0, 0.0, width, HudBarHeight)
     gc.setFill(HudTextColor)
     gc.setFont(HudFont)
-    val econText: String = state.playerOf(PlayerId(1)) match
-      case Some(p) => s"Min: ${p.minerals}  Gas: ${p.gas}  Sup: ${p.supplyUsed}/${p.supplyCap}"
-      case None    => ""
+    val econText: String = state.playerOf(controlledPlayer) match
+      case Some(p) => s"P${controlledPlayer.value}  Min: ${p.minerals}  Gas: ${p.gas}  Sup: ${p.supplyUsed}/${p.supplyCap}"
+      case None    => s"P${controlledPlayer.value}"
     val modeTag: String = if attackMoveArmed then " [A-MOVE]" else ""
     val fogTag: String = if fogEnabled then "Fog:ON" else "Fog:OFF"
+    val netTag: String = networkStatus.fold("")(st => s"  ${formatNetBadge(st)}")
     val hudText: String =
-      s"$econText  |  Tick: ${state.tick.value}  FPS: ${fps.toInt}  Sel: $selectedCount$modeTag  $fogTag  |  A+LMB: A-Move  RMB Enemy: Attack  F: Fog  T: Train"
+      s"$econText  |  Tick: ${state.tick.value}  FPS: ${fps.toInt}  Sel: $selectedCount$modeTag  $fogTag$netTag  |  A+LMB: A-Move  RMB: Act  F: Fog  T: Train"
     gc.fillText(hudText, HudTextX, HudTextY)
   end drawHud
+
+  private def formatNetBadge(status: NetworkStatus): String =
+    (status.tag: @switch) match
+      case NetworkStatus.TagConnecting     => "[NET: CONNECTING]"
+      case NetworkStatus.TagInLobby        => "[NET: LOBBY]"
+      case NetworkStatus.TagRunning        => "[NET: SYNC]"
+      case NetworkStatus.TagWaitingForTurn => s"[NET: WAIT T${status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value}]"
+      case NetworkStatus.TagDesynced       => "[NET: DESYNC!]"
+      case NetworkStatus.TagDisconnected   => "[NET: DISCONNECTED]"
+      case other                           => throw IllegalStateException(s"Unhandled NetworkStatus tag: $other")
+  end formatNetBadge
+
+  private def drawNetworkOverlay(
+    gc: GraphicsContext,
+    width: Double,
+    height: Double,
+    status: NetworkStatus,
+  ): Unit =
+    val overlayOpt: Option[(String, Color)] = (status.tag: @switch) match
+      case NetworkStatus.TagWaitingForTurn =>
+        val waitTick: Long = status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
+        Some((s"Waiting for opponent (tick $waitTick)...", WarningColor))
+      case NetworkStatus.TagDesynced =>
+        val desyncTick: Long = status.asInstanceOf[NetworkStatus.Desynced].tick.value
+        Some((s"DESYNC DETECTED at tick $desyncTick", Player2Color))
+      case NetworkStatus.TagDisconnected =>
+        val reason: String = status.asInstanceOf[NetworkStatus.Disconnected].reason
+        Some((s"DISCONNECTED: $reason", Player2Color))
+      case NetworkStatus.TagConnecting | NetworkStatus.TagInLobby | NetworkStatus.TagRunning =>
+        None
+      case other =>
+        throw IllegalStateException(s"Unhandled NetworkStatus tag: $other")
+
+    overlayOpt.foreach: (text, color) =>
+      val centerY: Double = height / 2.0
+      gc.setFill(HudBgColor)
+      gc.fillRect(0.0, centerY - OverlayBannerHalfH, width, OverlayBannerH)
+      gc.setFill(color)
+      gc.setFont(OverlayFont)
+      gc.fillText(text, math.max(HudTextX, width / 2.0 - OverlayTextOffsetX), centerY + OverlayTextOffsetY)
+  end drawNetworkOverlay
 
   private def selectSingleAt(
     sx: Double,

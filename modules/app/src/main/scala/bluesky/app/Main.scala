@@ -3,16 +3,24 @@ package bluesky.app
 import bluesky.ai.{ BotConfig, SkirmishBot }
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.sim.{ CommandPayload, PlayerCommand }
+import bluesky.core.sim.*
 import bluesky.core.world.{ StaticMap, Tile }
-import bluesky.engine.{ LocalCommandQueue, RecordingCommandSource, ReplayVerifier, SimulationEngine }
-import bluesky.renderer.JavaFxClient
-import cats.effect.{ IO, IOApp }
-import cats.syntax.foldable.*
+import bluesky.engine.*
+import bluesky.renderer.{ Camera, JavaFxClient }
+import cats.effect.{ ExitCode, IO, IOApp }
+import cats.syntax.applicativeError.*
+import scala.annotation.switch
 
-object Main extends IOApp.Simple:
-
+/** BlueSky RTS client entry point supporting both local AI skirmish and Relay Server 1v1 multiplayer.
+  *
+  * Local skirmish: `sbt "app/run"`
+  * Host 1v1 room:  `sbt "app/run --server 127.0.0.1:7777 --create --name Alice"`
+  * Join 1v1 room:  `sbt "app/run --server 127.0.0.1:7777 --join <CODE> --name Bob"`
+  */
+object Main extends IOApp:
+  private inline val ScenarioId = "skirmish-40x28"
   private inline val MatchSeed = 2026L
+  private inline val TwoPlayers = 2
   private inline val ArenaWidth = 40
   private inline val ArenaHeight = 28
   private inline val CenterWallX = 20
@@ -34,20 +42,24 @@ object Main extends IOApp.Simple:
   private inline val MarineCost = 50
   private inline val WorkerBuildTicks = 60
   private inline val MarineBuildTicks = 80
-  private inline val BaseSupplyProvided = 25
+  private inline val BaseSupplyProvided = 40
   private inline val BaseFootprint = 4
   private inline val BarracksFootprint = 3
   private inline val MineralPatchAmount = 1500
   private inline val GasGeyserAmount = 2000
   private inline val MineralPatchCount = 5
   private inline val InitialWorkers = 4
-  private inline val Player1Marines = 10
-  private inline val Player1Scouts = 4
-  private inline val Player1Tanks = 2
-  private inline val Player2Marines = 12
+  private inline val InitialMarines = 10
+  private inline val InitialScouts = 4
+  private inline val InitialTanks = 2
   private inline val SquadCols = 5
   private inline val InitialMinerals = 150
   private inline val InitialSupplyCap = 0
+  private inline val Zero = 0
+  private inline val P1BaseX = 8.0
+  private inline val P1BaseY = 10.0
+  private inline val P2BaseX = 32.0
+  private inline val P2BaseY = 10.0
 
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
@@ -143,23 +155,25 @@ object Main extends IOApp.Simple:
     map = demoMap,
   )
 
-  private val initialState: GameState =
-    GameState.initial(
-      seed = MatchSeed,
-      players = Vector(
-        PlayerState(player1, InitialMinerals, 0, 0, InitialSupplyCap),
-        PlayerState(player2, InitialMinerals, 0, 0, InitialSupplyCap),
-      ),
-    )
+  private val demoRulesHash: Long = StateHash.rulesHash(demoRules)
 
   private val initialSpawns: Vector[PlayerCommand] =
-    val minerals: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+    val p1Minerals: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
       PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6 + i * 2), MineralPatchAmount))
     .toVector
 
-    val gasGeysers: Vector[PlayerCommand] = Vector(
+    val p1Gas: Vector[PlayerCommand] = Vector(
       PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(4, 4), GasGeyserAmount)),
       PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(4, 16), GasGeyserAmount)),
+    )
+
+    val p2Minerals: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(38, 6 + i * 2), MineralPatchAmount))
+    .toVector
+
+    val p2Gas: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(36, 4), GasGeyserAmount)),
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(36, 16), GasGeyserAmount)),
     )
 
     val p1Buildings: Vector[PlayerCommand] = Vector(
@@ -167,67 +181,189 @@ object Main extends IOApp.Simple:
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(13, 15))),
     )
 
-    val p1Workers: Vector[PlayerCommand] = (0 until InitialWorkers).map: i =>
+    val p1Workers: Vector[PlayerCommand] = (Zero until InitialWorkers).map: i =>
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(5, 8 + i)))
     .toVector
 
-    val p1Marines: Vector[PlayerCommand] = (0 until Player1Marines).map: i =>
+    val p1Marines: Vector[PlayerCommand] = (Zero until InitialMarines).map: i =>
       val x: Int = 11 + (i % SquadCols)
       val y: Int = 6 + (i / SquadCols)
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
     .toVector
 
-    val p1Scouts: Vector[PlayerCommand] = (0 until Player1Scouts).map: i =>
+    val p1Scouts: Vector[PlayerCommand] = (Zero until InitialScouts).map: i =>
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(6 + i, 20)))
     .toVector
 
-    val p1Tanks: Vector[PlayerCommand] = (0 until Player1Tanks).map: i =>
+    val p1Tanks: Vector[PlayerCommand] = (Zero until InitialTanks).map: i =>
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(14, 9 + i * 3)))
     .toVector
 
-    val p2Minerals: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(38, 8 + i * 2), MineralPatchAmount))
-    .toVector
-
     val p2Buildings: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(33, 12))),
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(28, 17))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(32, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(27, 15))),
     )
 
-    val p2Workers: Vector[PlayerCommand] = (0 until InitialWorkers).map: i =>
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(36, 10 + i)))
+    val p2Workers: Vector[PlayerCommand] = (Zero until InitialWorkers).map: i =>
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(35, 8 + i)))
     .toVector
 
-    val p2Marines: Vector[PlayerCommand] = (0 until Player2Marines).map: i =>
+    val p2Marines: Vector[PlayerCommand] = (Zero until InitialMarines).map: i =>
       val x: Int = 25 + (i % SquadCols)
-      val y: Int = 9 + (i / SquadCols)
+      val y: Int = 6 + (i / SquadCols)
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
     .toVector
 
-    minerals ++ gasGeysers ++ p2Minerals ++ p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++ p2Buildings ++ p2Workers ++ p2Marines
+    val p2Scouts: Vector[PlayerCommand] = (Zero until InitialScouts).map: i =>
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(31 + i, 20)))
+    .toVector
+
+    val p2Tanks: Vector[PlayerCommand] = (Zero until InitialTanks).map: i =>
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(26, 9 + i * 3)))
+    .toVector
+
+    p1Minerals ++ p1Gas ++ p2Minerals ++ p2Gas ++
+      p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++
+      p2Buildings ++ p2Workers ++ p2Marines ++ p2Scouts ++ p2Tanks
+
+  /** Deterministically constructs the identical tick-0 symmetric starting board from `seed`. */
+  private def buildSymmetricInitialState(seed: Long): GameState =
+    val empty: GameState = GameState.initial(
+      seed = seed,
+      players = Vector(
+        PlayerState(player1, InitialMinerals, Zero, Zero, InitialSupplyCap),
+        PlayerState(player2, InitialMinerals, Zero, Zero, InitialSupplyCap),
+      ),
+    )
+    val (spawnDeltas, _) = CommandPhase.run(empty, initialSpawns, demoRules)
+    val (withUnits, _) = Reducer.applyDeltas(empty, spawnDeltas, demoRules)
+    val (spatialDeltas, _) = SpatialPhase.run(withUnits, demoRules)
+    val (withSpatial, _) = Reducer.applyDeltas(withUnits, spatialDeltas, demoRules)
+    val (visionDeltas, _) = VisionPhase.run(withSpatial, demoRules)
+    val (readyState, _) = Reducer.applyDeltas(withSpatial, visionDeltas, demoRules)
+    readyState
+  end buildSymmetricInitialState
 
   private val redBotConfig: BotConfig = BotConfig(
     playerId = player2,
     attackTargetFallback = Vec2.fromInts(8, 10),
   )
 
-  val run: IO[Unit] =
+  private def cameraForPlayer(playerId: PlayerId): Camera =
+    val (focusX, focusY) = if playerId == player2 then (P2BaseX, P2BaseY) else (P1BaseX, P1BaseY)
+    Camera.centeredOn(
+      focusX = focusX,
+      focusY = focusY,
+      mapWidth = ArenaWidth,
+      mapHeight = ArenaHeight,
+      viewportWidth = JavaFxClient.InitialWidth,
+      viewportHeight = JavaFxClient.InitialHeight,
+      topInsetPx = JavaFxClient.HudBarHeight,
+    )
+  end cameraForPlayer
+
+  override def run(args: List[String]): IO[ExitCode] =
+    ClientCliConfig.parse(args) match
+      case Left(err) =>
+        IO.consoleForIO.errorln(s"Invalid arguments: $err").as(ExitCode.Error)
+      case Right(mode) =>
+        (mode.tag: @switch) match
+          case LaunchMode.TagLocalSkirmish =>
+            runLocalSkirmish.as(ExitCode.Success)
+          case LaunchMode.TagHostRoom =>
+            val host: LaunchMode.HostRoom = mode.asInstanceOf[LaunchMode.HostRoom]
+            runNetworkedHost(host).as(ExitCode.Success)
+          case LaunchMode.TagJoinRoom =>
+            val join: LaunchMode.JoinRoom = mode.asInstanceOf[LaunchMode.JoinRoom]
+            runNetworkedJoin(join).as(ExitCode.Success)
+          case other =>
+            IO.raiseError(IllegalStateException(s"Unhandled LaunchMode tag: $other"))
+  end run
+
+  private val runLocalSkirmish: IO[Unit] =
+    val startState: GameState = buildSymmetricInitialState(MatchSeed)
     for
       queue <- LocalCommandQueue.create[IO]
-      _ <- initialSpawns.traverse_(queue.submit)
       recorder <- RecordingCommandSource.wrap[IO](MatchSeed, queue)
-      engine <- SimulationEngine.createParallel[IO](initialState, demoRules, recorder)
+      engine <- SimulationEngine.createParallel[IO](startState, demoRules, recorder)
       redBot = SkirmishBot[IO](redBotConfig, demoRules, engine, queue)
       simFiber <- engine.runForever.start
       aiFiber <- redBot.runUntilMatchEnds.start
-      _ <- JavaFxClient.run[IO](engine, queue, demoRules, player1).guarantee(aiFiber.cancel >> simFiber.cancel)
+      _ <- JavaFxClient
+        .run[IO](
+          engine = engine,
+          submitCommand = queue.submit,
+          rules = demoRules,
+          controlledPlayer = player1,
+          initialCamera = cameraForPlayer(player1),
+          windowTitle = "BlueSky RTS — Local Skirmish (Player 1 vs AI)",
+        )
+        .guarantee(aiFiber.cancel >> simFiber.cancel)
       finalState <- engine.currentState
       replayLog <- recorder.snapshotLog
-      deterministic: Boolean = ReplayVerifier.verify(initialState, demoRules, replayLog, finalState)
+      deterministic: Boolean = ReplayVerifier.verify(startState, demoRules, replayLog, finalState)
       _ <- IO.println(
         s"Match finished at tick ${finalState.tick.value} | Recorded ${replayLog.commandCount} commands | Replay bit-identical: $deterministic",
       )
     yield ()
-  end run
+  end runLocalSkirmish
+
+  private def runNetworkedHost(cfg: LaunchMode.HostRoom): IO[Unit] =
+    RelayClient.connect[IO](cfg.serverAddress, cfg.playerName, demoRulesHash).use: lobby =>
+      for
+        code <- lobby.createRoom(ScenarioId, TwoPlayers)
+        _ <- IO.println(s"Connected to ${cfg.serverAddress} as '${cfg.playerName}'")
+        _ <- IO.println(s"Created room: ${code.value}  (waiting for opponent to join with --join ${code.value})")
+        _ <- lobby.setReady(true)
+        netSource <- lobby.awaitMatchStart
+        _ <- runNetworkedMatch(netSource, cfg.playerName)
+      yield ()
+  end runNetworkedHost
+
+  private def runNetworkedJoin(cfg: LaunchMode.JoinRoom): IO[Unit] =
+    RelayClient.connect[IO](cfg.serverAddress, cfg.playerName, demoRulesHash).use: lobby =>
+      for
+        _ <- IO.println(s"Connected to ${cfg.serverAddress} as '${cfg.playerName}', joining room ${cfg.roomCode.value}...")
+        _ <- lobby.joinRoom(cfg.roomCode)
+        _ <- lobby.setReady(true)
+        netSource <- lobby.awaitMatchStart
+        _ <- runNetworkedMatch(netSource, cfg.playerName)
+      yield ()
+  end runNetworkedJoin
+
+  private def runNetworkedMatch(netSource: NetworkCommandSource[IO], playerName: String): IO[Unit] =
+    val session: MatchSessionInfo = netSource.session
+    val startState: GameState = buildSymmetricInitialState(session.seed)
+    val title: String =
+      s"BlueSky RTS — Room ${session.roomCode.value} | Player ${session.localPlayerId.value} ($playerName)"
+    for
+      _ <- IO.println(
+        s"Match started in room ${session.roomCode.value} | You are Player ${session.localPlayerId.value} | " +
+          s"seed=${session.seed} inputDelay=${session.inputDelayTicks} ticks",
+      )
+      engine <- SimulationEngine.createParallel[IO](
+        initialState = startState,
+        rules = demoRules,
+        commandSource = netSource,
+        onStateAdvanced = Some(netSource.onStateAdvanced),
+      )
+      simFiber <- engine.runForever.handleError(_ => ()).start
+      _ <- JavaFxClient
+        .run[IO](
+          engine = engine,
+          submitCommand = netSource.submit,
+          rules = demoRules,
+          controlledPlayer = session.localPlayerId,
+          networkStatus = Some(netSource.status),
+          initialCamera = cameraForPlayer(session.localPlayerId),
+          windowTitle = title,
+        )
+        .guarantee(simFiber.cancel)
+      finalState <- engine.currentState
+      _ <- IO.println(
+        s"Multiplayer match ended at tick ${finalState.tick.value} | StateHash=${StateHash.compute(finalState)}",
+      )
+    yield ()
+  end runNetworkedMatch
 
 end Main

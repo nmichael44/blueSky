@@ -43,6 +43,34 @@ object Camera:
   inline val MinPixelsPerTile = 10.0
   inline val MaxPixelsPerTile = 96.0
   private inline val ZeroOrigin = 0.0
+  private inline val Half = 2.0
 
   val Initial: Camera = Camera(ZeroOrigin, ZeroOrigin, DefaultPixelsPerTile)
+
+  /** Centers the camera on `(focusX, focusY)` clamped within map bounds, or centers the whole map when it fits the viewport. */
+  def centeredOn(
+    focusX: Double,
+    focusY: Double,
+    mapWidth: Int,
+    mapHeight: Int,
+    viewportWidth: Double,
+    viewportHeight: Double,
+    topInsetPx: Double = ZeroOrigin,
+    pixelsPerTile: Double = DefaultPixelsPerTile,
+  ): Camera =
+    val viewTilesW: Double = viewportWidth / pixelsPerTile
+    val usableHeightPx: Double = math.max(ZeroOrigin, viewportHeight - topInsetPx)
+    val viewTilesH: Double = usableHeightPx / pixelsPerTile
+    val topInsetTiles: Double = topInsetPx / pixelsPerTile
+
+    val originX: Double =
+      if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / Half
+      else math.max(ZeroOrigin, math.min(mapWidth.toDouble - viewTilesW, focusX - viewTilesW / Half))
+
+    val rawOriginY: Double =
+      if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / Half
+      else math.max(ZeroOrigin, math.min(mapHeight.toDouble - viewTilesH, focusY - viewTilesH / Half))
+
+    Camera(originX = originX, originY = rawOriginY - topInsetTiles, pixelsPerTile = pixelsPerTile)
+  end centeredOn
 end Camera
