@@ -1,10 +1,9 @@
 package bluesky.renderer
 
 import bluesky.core.model.{ GameRules, GameState, PlayerId, ResourceKind }
-import bluesky.core.world.{ StaticMap, TerrainKind, VisionGrid }
+import bluesky.core.world.{ StaticMap, VisionGrid }
 import javafx.scene.canvas.GraphicsContext
 import javafx.scene.paint.Color
-import scala.annotation.switch
 
 /** Computed screen bounds for the bottom-left interactive minimap panel and its aspect-preserved map area. */
 final case class MinimapRect(
@@ -37,11 +36,6 @@ object Minimap:
 
   private val PanelBgColor: Color = Color.rgb(10, 14, 20, 0.9)
   private val PanelBorderColor: Color = Color.rgb(72, 92, 120, 0.92)
-  private val WalkableColor: Color = Color.rgb(38, 48, 62)
-  private val RampColor: Color = Color.rgb(78, 72, 58)
-  private val BlockedColor: Color = Color.rgb(18, 22, 30)
-  private val ShroudColor: Color = Color.rgb(8, 10, 14, 0.52)
-  private val UnexploredColor: Color = Color.rgb(6, 8, 12, 0.94)
   private val MineralBlipColor: Color = Color.rgb(85, 232, 255)
   private val GasBlipColor: Color = Color.rgb(95, 245, 145)
   private val Player1Color: Color = Color.rgb(64, 196, 255)
@@ -116,7 +110,7 @@ object Minimap:
     )
   end jumpCameraTo
 
-  /** Renders the minimap terrain, Fog of War, resources, visible units/buildings, and active camera viewport box. */
+  /** Renders the minimap using pre-baked terrain & tick-cached Fog textures (2 GPU blits + dynamic blips). */
   def draw(
     gc: GraphicsContext,
     rect: MinimapRect,
@@ -125,6 +119,7 @@ object Minimap:
     camera: Camera,
     state: GameState,
     rules: GameRules,
+    textures: MapTextureCache,
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
   ): Unit =
@@ -138,32 +133,13 @@ object Minimap:
     gc.setLineWidth(1.5)
     gc.strokeRoundRect(rect.panelX, rect.panelY, rect.panelW, rect.panelH, 6.0, 6.0)
 
-    // Terrain + Fog tiles
-    var ty: Int = 0
-    while ty < map.height do
-      var tx: Int = 0
-      while tx < map.width do
-        val tile = map.tiles(map.indexOf(tx, ty))
-        val mx: Double = rect.mapX + tx * cellPx
-        val my: Double = rect.mapY + ty * cellPx
-        val terrainColor: Color = (tile.terrain.tag: @switch) match
-          case TerrainKind.TagWalkable    => WalkableColor
-          case TerrainKind.TagUnbuildable => RampColor
-          case TerrainKind.TagBlocked     => BlockedColor
-          case other                      => throw IllegalStateException(s"Unhandled TerrainKind tag: $other")
-        gc.setFill(terrainColor)
-        gc.fillRect(mx, my, cellPx + Half, cellPx + Half)
-
-        visionOpt.foreach: vision =>
-          val vis: Byte = vision.visibilityAt(tx, ty)
-          if vis == VisionGrid.Unexplored then
-            gc.setFill(UnexploredColor)
-            gc.fillRect(mx, my, cellPx + Half, cellPx + Half)
-          else if vis == VisionGrid.Shroud then
-            gc.setFill(ShroudColor)
-            gc.fillRect(mx, my, cellPx + Half, cellPx + Half)
-        tx += 1
-      ty += 1
+    // Baked static terrain + tick-cached Fog of War in 2 single GPU blits
+    gc.save()
+    gc.setImageSmoothing(false)
+    gc.drawImage(textures.minimapTerrainImage, rect.mapX, rect.mapY, rect.mapW, rect.mapH)
+    if visionOpt.isDefined then
+      gc.drawImage(textures.fogImage, rect.mapX, rect.mapY, rect.mapW, rect.mapH)
+    gc.restore()
 
     // Resource blips
     state.resources.foreach: (rawId, resNode) =>

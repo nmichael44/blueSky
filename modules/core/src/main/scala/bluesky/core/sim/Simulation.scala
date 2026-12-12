@@ -1,5 +1,6 @@
 package bluesky.core.sim
 
+import bluesky.core.math.Vec2
 import bluesky.core.model.*
 import bluesky.core.world.{ SpatialGrid, VisionGrid }
 import scala.annotation.switch
@@ -99,7 +100,16 @@ object CommandPhase:
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId =>
-                if p.order.tag == UnitOrder.TagGather then
+                if rules.specOf(base.kind).exists(_.isBuilding) then
+                  if state.producers.contains(entityId.value) then
+                    if p.order.tag == UnitOrder.TagStop then
+                      deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
+                      events += GameEvent.OrderIssued(entityId, UnitOrder.Stop, queued = false)
+                    else if p.order.tag != UnitOrder.TagBuild then
+                      val targetPosOpt: Option[Vec2] = rallyTargetPosition(p.order, state)
+                      deltas += WorldDelta.SetRallyPoint(entityId, targetPosOpt, Vector(p.order), p.queued)
+                      events += GameEvent.OrderIssued(entityId, p.order, p.queued)
+                else if p.order.tag == UnitOrder.TagGather then
                   val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
                   if rules.specOf(base.kind).exists(_.isWorker) && state.resources.contains(gather.resourceId.value) then
                     val harvester: HarvesterState = HarvesterState(
@@ -128,6 +138,8 @@ object CommandPhase:
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId =>
+                if state.producers.contains(entityId.value) then
+                  deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
                 if state.harvesters.contains(entityId.value) then
                   deltas += WorldDelta.SetHarvesterState(entityId, None)
                 deltas += WorldDelta.SetOrderQueue(entityId, OrderQueue.Empty)
@@ -152,6 +164,15 @@ object CommandPhase:
 
     (deltas.result(), events.result())
   end run
+
+  private def rallyTargetPosition(order: UnitOrder, state: GameState): Option[Vec2] =
+    (order.tag: @switch) match
+      case UnitOrder.TagMoveTo     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
+      case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
+      case UnitOrder.TagAttack     => state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
+      case UnitOrder.TagGather     => state.entityOf(order.asInstanceOf[UnitOrder.Gather].resourceId).map(_.transform.position)
+      case _                       => None
+  end rallyTargetPosition
 
   private def handleTrainUnit(
     state: GameState,
@@ -182,7 +203,7 @@ object CommandPhase:
             totalTicks = math.max(1, unitSpec.buildTicks),
           )
           deltas += WorldDelta.SpendResources(playerId, unitSpec.mineralCost, unitSpec.gasCost)
-          deltas += WorldDelta.SetProductionQueue(buildingId, queue.enqueue(item))
+          deltas += WorldDelta.EnqueueProduction(buildingId, item)
       case _ =>
         events += GameEvent.CommandRejected(playerId, s"Cannot train unit ${unitKind.value} at building ${buildingId.value}")
   end handleTrainUnit

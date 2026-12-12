@@ -53,8 +53,9 @@ object MovementPhase:
           case _                       => None
       targetOpt.foreach: target =>
         state.entities.get(rawId).foreach: base =>
-          val isGround: Boolean = rules.specOf(base.kind).exists(_.layer == MovementLayer.Ground)
-          if isGround then
+          val isMovingGround: Boolean =
+            rules.specOf(base.kind).exists(s => s.moveSpeed.isPositive && s.layer == MovementLayer.Ground)
+          if isMovingGround then
             val goalTile: TileCoord = rules.map.worldToTile(target)
             if seen.add(goalTile) then builder += goalTile
 
@@ -293,12 +294,17 @@ object MovementPhase:
           else
             val slideY: Vec2 = map.clampToBounds(Vec2(origin.x, origin.y + delta.y), radius)
             if !delta.y.isZero && canOccupy(slideY, radius, map, dynamicBlocked) then slideY
+            else if !canOccupy(origin, radius, map, dynamicBlocked) then
+              val targetTile: TileCoord = map.worldToTile(fullTarget)
+              if map.isWalkable(targetTile.x, targetTile.y) && !dynamicBlocked.contains(map.indexOf(targetTile.x, targetTile.y)) then
+                fullTarget
+              else origin
             else origin
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end resolveMove
 
-  private def canOccupy(
+  private[sim] def canOccupy(
     pos: Vec2,
     radius: Fixed,
     map: StaticMap,

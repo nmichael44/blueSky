@@ -39,7 +39,7 @@ object Reducer:
     (delta.tag: @switch) match
       case WorldDelta.TagSpawnEntity =>
         val d: WorldDelta.SpawnEntity = delta.asInstanceOf[WorldDelta.SpawnEntity]
-        spawnEntity(state, d.kind, d.owner, d.position, rules)
+        spawnEntity(state, d.kind, d.owner, d.position, d.initialOrders, rules)
 
       case WorldDelta.TagSpawnResource =>
         val d: WorldDelta.SpawnResource = delta.asInstanceOf[WorldDelta.SpawnResource]
@@ -146,6 +146,27 @@ object Reducer:
           (state.copy(producers = state.producers.updated(d.buildingId.value, d.queue)), Vector.empty)
         else (state, Vector.empty)
 
+      case WorldDelta.TagEnqueueProduction =>
+        val d: WorldDelta.EnqueueProduction = delta.asInstanceOf[WorldDelta.EnqueueProduction]
+        state.producers.get(d.buildingId.value) match
+          case Some(existing) =>
+            (state.copy(producers = state.producers.updated(d.buildingId.value, existing.enqueue(d.item))), Vector.empty)
+          case None =>
+            (state, Vector.empty)
+
+      case WorldDelta.TagSetRallyPoint =>
+        val d: WorldDelta.SetRallyPoint = delta.asInstanceOf[WorldDelta.SetRallyPoint]
+        state.producers.get(d.buildingId.value) match
+          case Some(existing) =>
+            val updated: ProductionQueue =
+              if d.queued then
+                existing.withRally(existing.rallyPoint.orElse(d.rallyPoint), existing.rallyOrders ++ d.orders)
+              else
+                existing.withRally(d.rallyPoint, d.orders)
+            (state.copy(producers = state.producers.updated(d.buildingId.value, updated)), Vector.empty)
+          case None =>
+            (state, Vector.empty)
+
       case WorldDelta.TagSetHarvesterState =>
         val d: WorldDelta.SetHarvesterState = delta.asInstanceOf[WorldDelta.SetHarvesterState]
         val key: Int = d.workerId.value
@@ -206,6 +227,7 @@ object Reducer:
     kind: UnitKindId,
     owner: PlayerId,
     position: Vec2,
+    initialOrders: OrderQueue,
     rules: GameRules,
   ): (GameState, Vector[GameEvent]) =
     rules.specOf(kind) match
@@ -216,22 +238,50 @@ object Reducer:
       case Some(spec) =>
         val entityId: EntityId = state.nextEntityId
         val key: Int = entityId.value
+        val (spawnPosition, updatedBlocked, updatedObstacleVer) =
+          if spec.isBuilding then
+            val anchor: TileCoord = buildingAnchorFromCenter(position, spec.footprintTiles)
+            (
+              footprintCenter(anchor, spec.footprintTiles),
+              markFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles),
+              state.obstacleVersion + OneStep,
+            )
+          else
+            (position, state.dynamicBlocked, state.obstacleVersion)
         val base: EntityBase = EntityBase(
           kind = kind,
           owner = owner,
-          transform = Transform(position = position, facing = Fixed.Zero, radius = spec.radius),
+          transform = Transform(position = spawnPosition, facing = Fixed.Zero, radius = spec.radius),
         )
         val updatedPlayers: IntMap[PlayerState] =
           updatePlayer(state, owner, p => p.addSupplyUsed(spec.supplyCost).addSupplyCap(spec.supplyProvided)).players
         val updatedProducers: IntMap[ProductionQueue] =
           if spec.trainableKinds.nonEmpty then state.producers.updated(key, ProductionQueue.Empty)
           else state.producers
-        val (updatedBlocked, updatedObstacleVer) =
-          if spec.isBuilding then
-            val anchor: TileCoord = buildingAnchorFromCenter(position, spec.footprintTiles)
-            (markFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles), state.obstacleVersion + OneStep)
+        val (effectiveOrders, updatedHarvesters) =
+          if spec.isBuilding || initialOrders.isEmpty then
+            (OrderQueue.Empty, state.harvesters)
           else
-            (state.dynamicBlocked, state.obstacleVersion)
+            initialOrders.current match
+              case Some(gather: UnitOrder.Gather) if spec.isWorker && state.resources.contains(gather.resourceId.value) =>
+                val harvester: HarvesterState = HarvesterState(
+                  resourceId = gather.resourceId,
+                  dropoffId = None,
+                  carryingKind = None,
+                  carryingAmount = ZeroAmount,
+                  stage = HarvestStage.MovingToResource,
+                )
+                val moveOrders: OrderQueue = state.entityOf(gather.resourceId) match
+                  case Some(resBase) => OrderQueue(Vector(UnitOrder.MoveTo(resBase.transform.position)))
+                  case None          => OrderQueue.Empty
+                (moveOrders, state.harvesters.updated(key, harvester))
+              case _ =>
+                val resolved: Vector[UnitOrder] = initialOrders.orders.flatMap: order =>
+                  if order.tag == UnitOrder.TagGather then
+                    val resId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
+                    state.entityOf(resId).map(resBase => UnitOrder.MoveTo(resBase.transform.position))
+                  else Some(order)
+                (OrderQueue(resolved), state.harvesters)
         val nextState: GameState = state.copy(
           nextEntityId = entityId.next,
           obstacleVersion = updatedObstacleVer,
@@ -239,11 +289,12 @@ object Reducer:
           entities = state.entities.updated(key, base),
           vitals = state.vitals.updated(key, Vitals(hp = spec.maxHp, maxHp = spec.maxHp)),
           velocities = state.velocities.updated(key, Vec2.Zero),
-          orders = state.orders.updated(key, OrderQueue.Empty),
+          orders = state.orders.updated(key, effectiveOrders),
+          harvesters = updatedHarvesters,
           producers = updatedProducers,
           dynamicBlocked = updatedBlocked,
         )
-        val event: GameEvent = GameEvent.EntitySpawned(entityId, kind, owner, position)
+        val event: GameEvent = GameEvent.EntitySpawned(entityId, kind, owner, spawnPosition)
         (nextState, Vector(event))
   end spawnEntity
 
@@ -423,7 +474,7 @@ object Reducer:
     Vec2(Fixed.fromInt(anchor.x) + halfSpan, Fixed.fromInt(anchor.y) + halfSpan)
   end footprintCenter
 
-  private def buildingAnchorFromCenter(center: Vec2, footprint: Int): TileCoord =
+  private[sim] def buildingAnchorFromCenter(center: Vec2, footprint: Int): TileCoord =
     val halfSpan: Fixed = Fixed.fromRatio(footprint.toLong, 2L)
     TileCoord((center.x - halfSpan).roundInt, (center.y - halfSpan).roundInt)
   end buildingAnchorFromCenter
