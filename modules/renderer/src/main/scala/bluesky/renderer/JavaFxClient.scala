@@ -22,6 +22,7 @@ import javafx.scene.paint.Color
 import javafx.scene.text.Font
 import javafx.stage.Stage
 import scala.annotation.switch
+import scala.collection.immutable.IntMap
 
 /** Hardware-accelerated JavaFX 2D RTS client reading lock-free `RenderFrame` snapshots from CE3. */
 object JavaFxClient:
@@ -191,8 +192,8 @@ object JavaFxClient:
       var panLastScreen: Option[(Double, Double)] = None
       val pressedKeys = scala.collection.mutable.HashSet.empty[KeyCode]
       val lastHeadings = scala.collection.mutable.HashMap.empty[Int, Double]
-      val spriteKinds: Map[Int, SpriteKind] =
-        rules.unitSpecs.iterator.map((rawKind, spec) => rawKind -> SpriteKind.fromSpec(spec)).toMap
+      val spriteKinds: IntMap[SpriteKind] =
+        IntMap.from(rules.unitSpecs.iterator.map((rawKind, spec) => rawKind -> SpriteKind.fromSpec(spec)))
       val startNanos: Long = System.nanoTime()
       var lastFrameNanos: Long = startNanos
       var smoothedFps: Double = InitialFps
@@ -392,7 +393,7 @@ object JavaFxClient:
     camera: Camera,
     frame: RenderFrame,
     rules: GameRules,
-    spriteKinds: Map[Int, SpriteKind],
+    spriteKinds: IntMap[SpriteKind],
     lastHeadings: scala.collection.mutable.HashMap[Int, Double],
     controlledPlayer: PlayerId,
     alpha: Double,
@@ -553,7 +554,7 @@ object JavaFxClient:
     camera: Camera,
     frame: RenderFrame,
     rules: GameRules,
-    spriteKinds: Map[Int, SpriteKind],
+    spriteKinds: IntMap[SpriteKind],
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
     selected: Set[EntityId],
@@ -623,7 +624,7 @@ object JavaFxClient:
     camera: Camera,
     frame: RenderFrame,
     rules: GameRules,
-    spriteKinds: Map[Int, SpriteKind],
+    spriteKinds: IntMap[SpriteKind],
     lastHeadings: scala.collection.mutable.HashMap[Int, Double],
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
