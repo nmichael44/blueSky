@@ -18,7 +18,7 @@ end TerrainKind
 final case class Tile(
   terrain: TerrainKind,
   elevation: Int,
-) derives CanEqual:
+):
   def isWalkable: Boolean = terrain != TerrainKind.Blocked
   def isBuildable: Boolean = terrain == TerrainKind.Walkable
 end Tile
@@ -108,7 +108,6 @@ object StaticMap:
   private inline val HashPrime = 31
   inline val DefaultArenaSize = 64
 
-  given CanEqual[StaticMap, StaticMap] = CanEqual.derived
 
   def fromBuilder(width: Int, height: Int)(buildTile: (Int, Int) => Tile): StaticMap =
     require(width > MinCoord && height > MinCoord, s"Map dimensions must be positive: ${width}x$height")

@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 import scala.annotation.switch
 
 /** Structured failure returned when decoding a malformed or unsupported wire frame. */
-enum CodecError(val tag: Int, val message: String) derives CanEqual:
+enum CodecError(val tag: Int, val message: String):
   case EmptyFrame extends CodecError(CodecError.TagEmptyFrame, "Frame payload is empty")
   case FrameTooLarge(size: Int, maxAllowed: Int)
       extends CodecError(CodecError.TagFrameTooLarge, s"Frame size $size exceeds maximum allowed $maxAllowed bytes")

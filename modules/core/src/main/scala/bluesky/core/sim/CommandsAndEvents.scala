@@ -5,7 +5,7 @@ import bluesky.core.model.*
 import bluesky.core.world.{ SpatialGrid, VisionGrid }
 import scala.collection.immutable.IntMap
 
-enum CommandPayload(val tag: Int) derives CanEqual:
+enum CommandPayload(val tag: Int):
   case SpawnUnit(kind: UnitKindId, position: Vec2) extends CommandPayload(CommandPayload.TagSpawnUnit)
   case SpawnResourceNode(kind: ResourceKind, position: Vec2, amount: Int)
       extends CommandPayload(CommandPayload.TagSpawnResourceNode)
@@ -32,10 +32,10 @@ final case class PlayerCommand(
   tick: Tick,
   playerId: PlayerId,
   payload: CommandPayload,
-) derives CanEqual
+)
 
 /** Internal simulation state mutations produced by phases and applied only by `Reducer`. */
-enum WorldDelta(val tag: Int) derives CanEqual:
+enum WorldDelta(val tag: Int):
   case SpawnEntity(kind: UnitKindId, owner: PlayerId, position: Vec2)
       extends WorldDelta(WorldDelta.TagSpawnEntity)
   case SpawnResource(kind: ResourceKind, position: Vec2, amount: Int)
@@ -112,7 +112,7 @@ object WorldDelta:
 end WorldDelta
 
 /** External domain notifications emitted during a tick for UI, audio, VFX, and telemetry. */
-enum GameEvent(val tag: Int) derives CanEqual:
+enum GameEvent(val tag: Int):
   case EntitySpawned(entityId: EntityId, kind: UnitKindId, owner: PlayerId, position: Vec2)
       extends GameEvent(GameEvent.TagEntitySpawned)
   case OrderIssued(entityId: EntityId, order: UnitOrder, queued: Boolean)

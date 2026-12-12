@@ -16,18 +16,18 @@ final case class Transform(
   position: Vec2,
   facing: Fixed,
   radius: Fixed,
-) derives CanEqual
+)
 
 final case class EntityBase(
   kind: UnitKindId,
   owner: PlayerId,
   transform: Transform,
-) derives CanEqual
+)
 
 final case class Vitals(
   hp: Fixed,
   maxHp: Fixed,
-) derives CanEqual:
+):
   def isAlive: Boolean = hp > Fixed.Zero
 
   def applyDamage(amount: Fixed): Vitals =
@@ -37,7 +37,7 @@ final case class Vitals(
   end applyDamage
 end Vitals
 
-enum UnitOrder(val tag: Int) derives CanEqual:
+enum UnitOrder(val tag: Int):
   case Stop extends UnitOrder(UnitOrder.TagStop)
   case MoveTo(target: Vec2) extends UnitOrder(UnitOrder.TagMoveTo)
   case Attack(targetId: EntityId) extends UnitOrder(UnitOrder.TagAttack)
@@ -62,7 +62,7 @@ final case class WeaponSpec(
   projectileSpeed: Fixed = Fixed.Zero,
   splashRadius: Fixed = Fixed.Zero,
   acquisitionRange: Fixed = Fixed.fromInt(7),
-) derives CanEqual:
+):
   def isProjectile: Boolean = projectileSpeed.isPositive
   def hasSplash: Boolean = splashRadius.isPositive
 end WeaponSpec
@@ -70,7 +70,7 @@ end WeaponSpec
 final case class CombatState(
   cooldownTicks: Int,
   targetId: Option[EntityId],
-) derives CanEqual
+)
 
 object CombatState:
   private inline val ReadyCooldown = 0
@@ -86,9 +86,9 @@ final case class Projectile(
   speed: Fixed,
   damage: Fixed,
   splashRadius: Fixed,
-) derives CanEqual
+)
 
-final case class OrderQueue(orders: Vector[UnitOrder]) derives CanEqual:
+final case class OrderQueue(orders: Vector[UnitOrder]):
   def current: Option[UnitOrder] = orders.headOption
   def isEmpty: Boolean = orders.isEmpty
   def enqueue(order: UnitOrder): OrderQueue = OrderQueue(orders :+ order)
@@ -115,7 +115,7 @@ end ResourceKind
 final case class ResourceNode(
   kind: ResourceKind,
   remaining: Int,
-) derives CanEqual:
+):
   private inline val ZeroAmount = 0
 
   def isDepleted: Boolean = remaining <= ZeroAmount
@@ -126,7 +126,7 @@ final case class ResourceNode(
   end extract
 end ResourceNode
 
-enum HarvestStage(val tag: Int) derives CanEqual:
+enum HarvestStage(val tag: Int):
   case MovingToResource extends HarvestStage(HarvestStage.TagMovingToResource)
   case Gathering(ticksRemaining: Int) extends HarvestStage(HarvestStage.TagGathering)
   case ReturningToDropoff extends HarvestStage(HarvestStage.TagReturningToDropoff)
@@ -144,18 +144,18 @@ final case class HarvesterState(
   carryingKind: Option[ResourceKind],
   carryingAmount: Int,
   stage: HarvestStage,
-) derives CanEqual
+)
 
 final case class ProductionItem(
   unitKind: UnitKindId,
   ticksRemaining: Int,
   totalTicks: Int,
-) derives CanEqual
+)
 
 final case class ProductionQueue(
   items: Vector[ProductionItem],
   rallyPoint: Option[Vec2],
-) derives CanEqual:
+):
   def isEmpty: Boolean = items.isEmpty
   def enqueue(item: ProductionItem): ProductionQueue = copy(items = items :+ item)
 end ProductionQueue
@@ -169,7 +169,7 @@ final case class ConstructionState(
   totalTicks: Int,
   anchor: TileCoord,
   builderId: Option[EntityId],
-) derives CanEqual
+)
 
 final case class PlayerState(
   id: PlayerId,
@@ -177,7 +177,7 @@ final case class PlayerState(
   gas: Int,
   supplyUsed: Int,
   supplyCap: Int,
-) derives CanEqual:
+):
   private inline val MinZero = 0
 
   def addSupplyUsed(delta: Int): PlayerState =

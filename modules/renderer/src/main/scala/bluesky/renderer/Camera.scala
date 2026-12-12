@@ -5,7 +5,7 @@ final case class Camera(
   originX: Double,
   originY: Double,
   pixelsPerTile: Double,
-) derives CanEqual:
+):
   import Camera.*
 
   def worldToScreen(wx: Double, wy: Double): (Double, Double) =

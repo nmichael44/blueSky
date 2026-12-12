@@ -109,7 +109,6 @@ object FlowField:
     Vec2(NegInvSqrt2, NegInvSqrt2),
   )
 
-  given CanEqual[FlowField, FlowField] = CanEqual.derived
 
   /** Computes a deterministic flow field toward `goal` avoiding static and dynamic blocked tiles. */
   def compute(

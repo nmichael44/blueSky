@@ -98,7 +98,6 @@ object SpatialGrid:
 
   private val MaxIndexedEntityMargin: Fixed = Fixed.fromInt(MaxEntityMarginTiles)
 
-  given CanEqual[SpatialGrid, SpatialGrid] = CanEqual.derived
 
   val Empty: SpatialGrid = SpatialGrid(ZeroIndex, ZeroIndex, DefaultCellSize, IArray.empty)
 

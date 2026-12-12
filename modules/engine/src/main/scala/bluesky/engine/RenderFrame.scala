@@ -7,4 +7,4 @@ final case class RenderFrame(
   previous: GameState,
   current: GameState,
   tickTimeNanos: Long,
-) derives CanEqual
+)

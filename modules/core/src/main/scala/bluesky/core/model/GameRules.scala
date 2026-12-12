@@ -23,7 +23,7 @@ final case class UnitSpec(
   trainableKinds: Vector[UnitKindId] = Vector.empty,
   weapon: Option[WeaponSpec] = None,
   sightRange: Fixed = Fixed.fromInt(8),
-) derives CanEqual:
+):
   private inline val ZeroFootprint = 0
 
   def isBuilding: Boolean = footprintTiles > ZeroFootprint
@@ -32,7 +32,7 @@ end UnitSpec
 final case class GameRules(
   unitSpecs: IntMap[UnitSpec],
   map: StaticMap = StaticMap.DefaultArena,
-) derives CanEqual:
+):
   def specOf(kind: UnitKindId): Option[UnitSpec] = unitSpecs.get(kind.value)
 end GameRules
 

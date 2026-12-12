@@ -4,7 +4,7 @@ import bluesky.core.model.{ PlayerId, Tick }
 import bluesky.protocol.{ RoomCode, RoomSlot }
 
 /** Observable multiplayer connection & lockstep synchronization state for UI/HUD rendering. */
-enum NetworkStatus(val tag: Int) derives CanEqual:
+enum NetworkStatus(val tag: Int):
   case Connecting extends NetworkStatus(NetworkStatus.TagConnecting)
   case InLobby(roomCode: RoomCode, slots: Vector[RoomSlot])
       extends NetworkStatus(NetworkStatus.TagInLobby)
@@ -34,7 +34,7 @@ final case class MatchSessionInfo(
   playerIds: Vector[PlayerId],
   inputDelayTicks: Int,
   hashIntervalTicks: Int,
-) derives CanEqual
+)
 
 /** Typed exception raised by `NetworkCommandSource.commandsForTick` when the match terminates due to desync or disconnect. */
 final case class NetworkMatchTerminated(status: NetworkStatus) extends RuntimeException(s"Network match terminated: $status")
