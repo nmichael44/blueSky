@@ -38,8 +38,6 @@ object BinaryCodec:
   private inline val Step = 1
   private inline val TagNone = 0
   private inline val TagSome = 1
-  private inline val TagResourceMinerals = 1
-  private inline val TagResourceGas = 2
   private inline val InitialBufferBytes = 128
 
   /** Encodes a `ClientMessage` as payload bytes (without the 4-byte length prefix). */
@@ -365,7 +363,7 @@ object BinaryCodec:
 
       case CommandPayload.TagSpawnResourceNode =>
         val p: CommandPayload.SpawnResourceNode = payload.asInstanceOf[CommandPayload.SpawnResourceNode]
-        writeResourceKind(out, p.kind)
+        out.writeByte(p.kind.tag)
         writeVec2(out, p.position)
         out.writeInt(p.amount)
 
@@ -479,16 +477,10 @@ object BinaryCodec:
         Left(CodecError.UnknownTag("UnitOrder", other))
   end readUnitOrder
 
-  private def writeResourceKind(out: DataOutputStream, kind: ResourceKind): Unit =
-    kind match
-      case ResourceKind.Minerals => out.writeByte(TagResourceMinerals)
-      case ResourceKind.Gas => out.writeByte(TagResourceGas)
-  end writeResourceKind
-
   private def readResourceKind(in: DataInputStream): Either[CodecError, ResourceKind] =
-    in.readUnsignedByte() match
-      case TagResourceMinerals => Right(ResourceKind.Minerals)
-      case TagResourceGas => Right(ResourceKind.Gas)
+    (in.readUnsignedByte(): @switch) match
+      case ResourceKind.TagMinerals => Right(ResourceKind.Minerals)
+      case ResourceKind.TagGas => Right(ResourceKind.Gas)
       case other => Left(CodecError.UnknownTag("ResourceKind", other))
   end readResourceKind
 
@@ -538,7 +530,7 @@ object BinaryCodec:
   end readString
 
   private def readOptionLong(in: DataInputStream): Either[CodecError, Option[Long]] =
-    in.readUnsignedByte() match
+    (in.readUnsignedByte(): @switch) match
       case TagNone => Right(None)
       case TagSome => Right(Some(in.readLong()))
       case other => Left(CodecError.UnknownTag("Option[Long]", other))
