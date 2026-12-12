@@ -29,28 +29,53 @@ final case class RoomSlot(
 ) derives CanEqual
 
 /** Reason why a player disconnected from a match or lobby. */
-enum DisconnectReason derives CanEqual:
-  case ClientClosed
-  case TurnTimeout
-  case ProtocolError
-  case RoomClosed
+enum DisconnectReason(val tag: Int) derives CanEqual:
+  case ClientClosed extends DisconnectReason(DisconnectReason.TagClientClosed)
+  case TurnTimeout extends DisconnectReason(DisconnectReason.TagTurnTimeout)
+  case ProtocolError extends DisconnectReason(DisconnectReason.TagProtocolError)
+  case RoomClosed extends DisconnectReason(DisconnectReason.TagRoomClosed)
+end DisconnectReason
+
+object DisconnectReason:
+  inline val TagClientClosed = 1
+  inline val TagTurnTimeout = 2
+  inline val TagProtocolError = 3
+  inline val TagRoomClosed = 4
 end DisconnectReason
 
 /** Messages sent from a game client to the Lightweight Relay Server. */
-enum ClientMessage derives CanEqual:
+enum ClientMessage(val tag: Int) derives CanEqual:
   case Hello(protocolVersion: Int, playerName: String, rulesHash: Long)
+      extends ClientMessage(ClientMessage.TagHello)
   case CreateRoom(scenarioId: String, maxPlayers: Int)
+      extends ClientMessage(ClientMessage.TagCreateRoom)
   case JoinRoom(roomCode: RoomCode)
+      extends ClientMessage(ClientMessage.TagJoinRoom)
   case SetReady(ready: Boolean)
+      extends ClientMessage(ClientMessage.TagSetReady)
   case SubmitTurn(tick: Tick, commands: Vector[PlayerCommand], stateHash: Option[Long])
+      extends ClientMessage(ClientMessage.TagSubmitTurn)
   case Ping(nonce: Long)
+      extends ClientMessage(ClientMessage.TagPing)
+end ClientMessage
+
+object ClientMessage:
+  inline val TagHello = 1
+  inline val TagCreateRoom = 2
+  inline val TagJoinRoom = 3
+  inline val TagSetReady = 4
+  inline val TagSubmitTurn = 5
+  inline val TagPing = 6
 end ClientMessage
 
 /** Messages sent from the Lightweight Relay Server to a game client. */
-enum ServerMessage derives CanEqual:
+enum ServerMessage(val tag: Int) derives CanEqual:
   case Welcome(protocolVersion: Int)
+      extends ServerMessage(ServerMessage.TagWelcome)
   case RoomCreated(roomCode: RoomCode, assignedPlayerId: PlayerId)
+      extends ServerMessage(ServerMessage.TagRoomCreated)
   case RoomUpdated(roomCode: RoomCode, scenarioId: String, maxPlayers: Int, slots: Vector[RoomSlot])
+      extends ServerMessage(ServerMessage.TagRoomUpdated)
   case MatchStart(
     roomCode: RoomCode,
     scenarioId: String,
@@ -60,10 +85,27 @@ enum ServerMessage derives CanEqual:
     playerIds: Vector[PlayerId],
     inputDelayTicks: Int,
     hashIntervalTicks: Int,
-  )
+  ) extends ServerMessage(ServerMessage.TagMatchStart)
   case TurnBundle(tick: Tick, commands: Vector[PlayerCommand])
+      extends ServerMessage(ServerMessage.TagTurnBundle)
   case DesyncDetected(tick: Tick, hashesByPlayer: Vector[(PlayerId, Long)])
+      extends ServerMessage(ServerMessage.TagDesyncDetected)
   case PlayerDisconnected(playerId: PlayerId, reason: DisconnectReason)
+      extends ServerMessage(ServerMessage.TagPlayerDisconnected)
   case Pong(nonce: Long)
+      extends ServerMessage(ServerMessage.TagPong)
   case ProtocolError(code: Int, message: String)
+      extends ServerMessage(ServerMessage.TagProtocolError)
+end ServerMessage
+
+object ServerMessage:
+  inline val TagWelcome = 1
+  inline val TagRoomCreated = 2
+  inline val TagRoomUpdated = 3
+  inline val TagMatchStart = 4
+  inline val TagTurnBundle = 5
+  inline val TagDesyncDetected = 6
+  inline val TagPlayerDisconnected = 7
+  inline val TagPong = 8
+  inline val TagProtocolError = 9
 end ServerMessage

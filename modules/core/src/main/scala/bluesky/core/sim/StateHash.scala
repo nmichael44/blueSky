@@ -2,7 +2,8 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ StaticMap, TerrainKind, Tile }
+import bluesky.core.world.{ StaticMap, Tile }
+import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Pure, deterministic 64-bit hashing for `GameState` (desync detection) and `GameRules` (match handshake).
@@ -30,20 +31,6 @@ object StateHash:
   private inline val TagTrue = 1
   private inline val TagGround = 0
   private inline val TagAir = 1
-  private inline val TagMinerals = 0
-  private inline val TagGas = 1
-  private inline val TagWalkable = 0
-  private inline val TagUnbuildable = 1
-  private inline val TagBlocked = 2
-  private inline val TagOrderStop = 0
-  private inline val TagOrderMoveTo = 1
-  private inline val TagOrderAttack = 2
-  private inline val TagOrderAttackMove = 3
-  private inline val TagOrderGather = 4
-  private inline val TagOrderBuild = 5
-  private inline val TagHarvestMoving = 0
-  private inline val TagHarvestGathering = 1
-  private inline val TagHarvestReturning = 2
   private inline val SectionPlayers = 1
   private inline val SectionEntities = 2
   private inline val SectionVitals = 3
@@ -136,12 +123,13 @@ object StateHash:
           h.int(TagSome)
           h.resourceKind(k)
       h.int(hs.carryingAmount)
-      hs.stage match
-        case HarvestStage.MovingToResource => h.int(TagHarvestMoving)
-        case HarvestStage.Gathering(rem) =>
-          h.int(TagHarvestGathering)
-          h.int(rem)
-        case HarvestStage.ReturningToDropoff => h.int(TagHarvestReturning)
+      h.int(hs.stage.tag)
+      (hs.stage.tag: @switch) match
+        case HarvestStage.TagMovingToResource => ()
+        case HarvestStage.TagGathering =>
+          h.int(hs.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining)
+        case HarvestStage.TagReturningToDropoff => ()
+        case other => throw IllegalStateException(s"Unhandled HarvestStage tag: $other")
 
     h.int(SectionProducers)
     h.intMap(state.producers): (id, pq) =>
@@ -272,32 +260,26 @@ object StateHash:
           int(v)
     end optionInt
 
-    def resourceKind(kind: ResourceKind): Unit =
-      kind match
-        case ResourceKind.Minerals => int(TagMinerals)
-        case ResourceKind.Gas => int(TagGas)
-    end resourceKind
+    def resourceKind(kind: ResourceKind): Unit = int(kind.tag)
 
     def unitOrder(order: UnitOrder): Unit =
-      order match
-        case UnitOrder.Stop =>
-          int(TagOrderStop)
-        case UnitOrder.MoveTo(target) =>
-          int(TagOrderMoveTo)
-          vec2(target)
-        case UnitOrder.Attack(targetId) =>
-          int(TagOrderAttack)
-          int(targetId.value)
-        case UnitOrder.AttackMove(target) =>
-          int(TagOrderAttackMove)
-          vec2(target)
-        case UnitOrder.Gather(resourceId) =>
-          int(TagOrderGather)
-          int(resourceId.value)
-        case UnitOrder.Build(buildingKind, anchor) =>
-          int(TagOrderBuild)
-          int(buildingKind.value)
-          tileCoord(anchor)
+      int(order.tag)
+      (order.tag: @switch) match
+        case UnitOrder.TagStop => ()
+        case UnitOrder.TagMoveTo =>
+          vec2(order.asInstanceOf[UnitOrder.MoveTo].target)
+        case UnitOrder.TagAttack =>
+          int(order.asInstanceOf[UnitOrder.Attack].targetId.value)
+        case UnitOrder.TagAttackMove =>
+          vec2(order.asInstanceOf[UnitOrder.AttackMove].target)
+        case UnitOrder.TagGather =>
+          int(order.asInstanceOf[UnitOrder.Gather].resourceId.value)
+        case UnitOrder.TagBuild =>
+          val b: UnitOrder.Build = order.asInstanceOf[UnitOrder.Build]
+          int(b.buildingKind.value)
+          tileCoord(b.anchor)
+        case other =>
+          throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
     end unitOrder
 
     def intMap[A](table: IntMap[A])(f: (Int, A) => Unit): Unit =
@@ -318,11 +300,7 @@ object StateHash:
       val len: Int = map.tiles.length
       while i < len do
         val tile: Tile = map.tiles(i)
-        val terrainTag: Int = tile.terrain match
-          case TerrainKind.Walkable => TagWalkable
-          case TerrainKind.Unbuildable => TagUnbuildable
-          case TerrainKind.Blocked => TagBlocked
-        int(terrainTag)
+        int(tile.terrain.tag)
         int(tile.elevation)
         i += IndexStep
     end staticMap

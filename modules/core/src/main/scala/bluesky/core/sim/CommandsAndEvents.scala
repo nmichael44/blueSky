@@ -5,14 +5,27 @@ import bluesky.core.model.*
 import bluesky.core.world.{ SpatialGrid, VisionGrid }
 import scala.collection.immutable.IntMap
 
-enum CommandPayload derives CanEqual:
-  case SpawnUnit(kind: UnitKindId, position: Vec2)
+enum CommandPayload(val tag: Int) derives CanEqual:
+  case SpawnUnit(kind: UnitKindId, position: Vec2) extends CommandPayload(CommandPayload.TagSpawnUnit)
   case SpawnResourceNode(kind: ResourceKind, position: Vec2, amount: Int)
+      extends CommandPayload(CommandPayload.TagSpawnResourceNode)
   case IssueOrder(entityIds: Vector[EntityId], order: UnitOrder, queued: Boolean)
-  case StopUnits(entityIds: Vector[EntityId])
-  case TrainUnit(buildingId: EntityId, unitKind: UnitKindId)
+      extends CommandPayload(CommandPayload.TagIssueOrder)
+  case StopUnits(entityIds: Vector[EntityId]) extends CommandPayload(CommandPayload.TagStopUnits)
+  case TrainUnit(buildingId: EntityId, unitKind: UnitKindId) extends CommandPayload(CommandPayload.TagTrainUnit)
   case PlaceBuilding(workerId: EntityId, buildingKind: UnitKindId, anchor: TileCoord)
-  case DebugDealDamage(target: EntityId, amount: Fixed)
+      extends CommandPayload(CommandPayload.TagPlaceBuilding)
+  case DebugDealDamage(target: EntityId, amount: Fixed) extends CommandPayload(CommandPayload.TagDebugDealDamage)
+end CommandPayload
+
+object CommandPayload:
+  inline val TagSpawnUnit = 1
+  inline val TagSpawnResourceNode = 2
+  inline val TagIssueOrder = 3
+  inline val TagStopUnits = 4
+  inline val TagTrainUnit = 5
+  inline val TagPlaceBuilding = 6
+  inline val TagDebugDealDamage = 7
 end CommandPayload
 
 final case class PlayerCommand(
