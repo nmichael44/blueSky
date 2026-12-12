@@ -3,10 +3,16 @@ package bluesky.core.world
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.TileCoord
 
-enum TerrainKind derives CanEqual:
-  case Walkable
-  case Unbuildable
-  case Blocked
+enum TerrainKind(val tag: Int) derives CanEqual:
+  case Walkable extends TerrainKind(TerrainKind.TagWalkable)
+  case Unbuildable extends TerrainKind(TerrainKind.TagUnbuildable)
+  case Blocked extends TerrainKind(TerrainKind.TagBlocked)
+end TerrainKind
+
+object TerrainKind:
+  inline val TagWalkable = 0
+  inline val TagUnbuildable = 1
+  inline val TagBlocked = 2
 end TerrainKind
 
 final case class Tile(

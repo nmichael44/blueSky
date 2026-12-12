@@ -3,6 +3,7 @@ package bluesky.core.sim
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.world.StaticMap
+import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
 
 object Reducer:
@@ -35,43 +36,47 @@ object Reducer:
     delta: WorldDelta,
     rules: GameRules,
   ): (GameState, Vector[GameEvent]) =
-    delta match
-      case WorldDelta.SpawnEntity(kind, owner, position) =>
-        spawnEntity(state, kind, owner, position, rules)
+    (delta.tag: @switch) match
+      case WorldDelta.TagSpawnEntity =>
+        val d: WorldDelta.SpawnEntity = delta.asInstanceOf[WorldDelta.SpawnEntity]
+        spawnEntity(state, d.kind, d.owner, d.position, rules)
 
-      case WorldDelta.SpawnResource(kind, position, amount) =>
+      case WorldDelta.TagSpawnResource =>
+        val d: WorldDelta.SpawnResource = delta.asInstanceOf[WorldDelta.SpawnResource]
         val entityId: EntityId = state.nextEntityId
         val key: Int = entityId.value
         val base: EntityBase = EntityBase(
           kind = ResourceKindPlaceholder,
           owner = PlayerId.Neutral,
-          transform = Transform(position = position, facing = Fixed.Zero, radius = ResourceRadius),
+          transform = Transform(position = d.position, facing = Fixed.Zero, radius = ResourceRadius),
         )
         val nextState: GameState = state.copy(
           nextEntityId = entityId.next,
           entities = state.entities.updated(key, base),
-          resources = state.resources.updated(key, ResourceNode(kind, amount)),
+          resources = state.resources.updated(key, ResourceNode(d.kind, d.amount)),
         )
-        (nextState, Vector(GameEvent.EntitySpawned(entityId, ResourceKindPlaceholder, PlayerId.Neutral, position)))
+        (nextState, Vector(GameEvent.EntitySpawned(entityId, ResourceKindPlaceholder, PlayerId.Neutral, d.position)))
 
-      case WorldDelta.SetOrderQueue(entityId, queue) =>
-        if state.entities.contains(entityId.value) then
-          (state.copy(orders = state.orders.updated(entityId.value, queue)), Vector.empty)
+      case WorldDelta.TagSetOrderQueue =>
+        val d: WorldDelta.SetOrderQueue = delta.asInstanceOf[WorldDelta.SetOrderQueue]
+        if state.entities.contains(d.entityId.value) then
+          (state.copy(orders = state.orders.updated(d.entityId.value, d.queue)), Vector.empty)
         else (state, Vector.empty)
 
-      case WorldDelta.BatchUpdateMovement(transforms, velocities, orders) =>
+      case WorldDelta.TagBatchUpdateMovement =>
+        val d: WorldDelta.BatchUpdateMovement = delta.asInstanceOf[WorldDelta.BatchUpdateMovement]
         val updatedEntities =
-          transforms.foldLeft(state.entities):
+          d.transforms.foldLeft(state.entities):
             case (acc, (key, newTransform)) =>
               acc.get(key) match
                 case Some(base) => acc.updated(key, base.copy(transform = newTransform))
                 case None       => acc
         val updatedVelocities =
-          velocities.foldLeft(state.velocities):
+          d.velocities.foldLeft(state.velocities):
             case (acc, (key, newVel)) =>
               if state.entities.contains(key) then acc.updated(key, newVel) else acc
         val updatedOrders =
-          orders.foldLeft(state.orders):
+          d.orders.foldLeft(state.orders):
             case (acc, (key, newQueue)) =>
               if state.entities.contains(key) then acc.updated(key, newQueue) else acc
         (
@@ -83,22 +88,24 @@ object Reducer:
           Vector.empty,
         )
 
-      case WorldDelta.SetCombatState(entityId, combatState) =>
-        if state.entities.contains(entityId.value) then
-          (state.copy(combat = state.combat.updated(entityId.value, combatState)), Vector.empty)
+      case WorldDelta.TagSetCombatState =>
+        val d: WorldDelta.SetCombatState = delta.asInstanceOf[WorldDelta.SetCombatState]
+        if state.entities.contains(d.entityId.value) then
+          (state.copy(combat = state.combat.updated(d.entityId.value, d.state)), Vector.empty)
         else (state, Vector.empty)
 
-      case WorldDelta.SpawnProjectile(owner, startPos, targetPos, targetId, speed, damage, splashRadius) =>
+      case WorldDelta.TagSpawnProjectile =>
+        val d: WorldDelta.SpawnProjectile = delta.asInstanceOf[WorldDelta.SpawnProjectile]
         val projId: EntityId = state.nextEntityId
         val projectile: Projectile = Projectile(
           id = projId,
-          owner = owner,
-          position = startPos,
-          targetPos = targetPos,
-          targetId = targetId,
-          speed = speed,
-          damage = damage,
-          splashRadius = splashRadius,
+          owner = d.owner,
+          position = d.startPos,
+          targetPos = d.targetPos,
+          targetId = d.targetId,
+          speed = d.speed,
+          damage = d.damage,
+          splashRadius = d.splashRadius,
         )
         (
           state.copy(
@@ -108,44 +115,52 @@ object Reducer:
           Vector.empty,
         )
 
-      case WorldDelta.BatchUpdateProjectiles(updatedProjectiles) =>
-        (state.copy(projectiles = updatedProjectiles), Vector.empty)
+      case WorldDelta.TagBatchUpdateProjectiles =>
+        val d: WorldDelta.BatchUpdateProjectiles = delta.asInstanceOf[WorldDelta.BatchUpdateProjectiles]
+        (state.copy(projectiles = d.projectiles), Vector.empty)
 
-      case WorldDelta.SpendResources(playerId, minerals, gas) =>
-        (updatePlayer(state, playerId, _.addResources(-minerals, -gas)), Vector.empty)
+      case WorldDelta.TagSpendResources =>
+        val d: WorldDelta.SpendResources = delta.asInstanceOf[WorldDelta.SpendResources]
+        (updatePlayer(state, d.playerId, _.addResources(-d.minerals, -d.gas)), Vector.empty)
 
-      case WorldDelta.AddResources(playerId, minerals, gas) =>
-        (updatePlayer(state, playerId, _.addResources(minerals, gas)), Vector.empty)
+      case WorldDelta.TagAddResources =>
+        val d: WorldDelta.AddResources = delta.asInstanceOf[WorldDelta.AddResources]
+        (updatePlayer(state, d.playerId, _.addResources(d.minerals, d.gas)), Vector.empty)
 
-      case WorldDelta.StartBuilding(kind, owner, anchor, builderId) =>
-        startBuilding(state, kind, owner, anchor, builderId, rules)
+      case WorldDelta.TagStartBuilding =>
+        val d: WorldDelta.StartBuilding = delta.asInstanceOf[WorldDelta.StartBuilding]
+        startBuilding(state, d.kind, d.owner, d.anchor, d.builderId, rules)
 
-      case WorldDelta.SetConstructionState(buildingId, maybeConstruction) =>
-        val key: Int = buildingId.value
-        maybeConstruction match
+      case WorldDelta.TagSetConstructionState =>
+        val d: WorldDelta.SetConstructionState = delta.asInstanceOf[WorldDelta.SetConstructionState]
+        val key: Int = d.buildingId.value
+        d.state match
           case Some(construction) =>
             (state.copy(underConstruction = state.underConstruction.updated(key, construction)), Vector.empty)
           case None =>
-            completeBuilding(state, buildingId, rules)
+            completeBuilding(state, d.buildingId, rules)
 
-      case WorldDelta.SetProductionQueue(buildingId, queue) =>
-        if state.entities.contains(buildingId.value) then
-          (state.copy(producers = state.producers.updated(buildingId.value, queue)), Vector.empty)
+      case WorldDelta.TagSetProductionQueue =>
+        val d: WorldDelta.SetProductionQueue = delta.asInstanceOf[WorldDelta.SetProductionQueue]
+        if state.entities.contains(d.buildingId.value) then
+          (state.copy(producers = state.producers.updated(d.buildingId.value, d.queue)), Vector.empty)
         else (state, Vector.empty)
 
-      case WorldDelta.SetHarvesterState(workerId, maybeHarvester) =>
-        val key: Int = workerId.value
-        maybeHarvester match
+      case WorldDelta.TagSetHarvesterState =>
+        val d: WorldDelta.SetHarvesterState = delta.asInstanceOf[WorldDelta.SetHarvesterState]
+        val key: Int = d.workerId.value
+        d.state match
           case Some(harvester) if state.entities.contains(key) =>
             (state.copy(harvesters = state.harvesters.updated(key, harvester)), Vector.empty)
           case _ =>
             (state.copy(harvesters = state.harvesters - key), Vector.empty)
 
-      case WorldDelta.DepleteResource(resourceId, amount) =>
-        val key: Int = resourceId.value
+      case WorldDelta.TagDepleteResource =>
+        val d: WorldDelta.DepleteResource = delta.asInstanceOf[WorldDelta.DepleteResource]
+        val key: Int = d.resourceId.value
         state.resources.get(key) match
           case Some(node) =>
-            val (_, updatedNode) = node.extract(amount)
+            val (_, updatedNode) = node.extract(d.amount)
             if updatedNode.isDepleted then
               (state.copy(entities = state.entities - key, resources = state.resources - key), Vector.empty)
             else
@@ -153,29 +168,37 @@ object Reducer:
           case None =>
             (state, Vector.empty)
 
-      case WorldDelta.DealDamage(target, amount) =>
-        state.vitals.get(target.value) match
+      case WorldDelta.TagDealDamage =>
+        val d: WorldDelta.DealDamage = delta.asInstanceOf[WorldDelta.DealDamage]
+        state.vitals.get(d.target.value) match
           case Some(currentVitals) =>
-            val updated: Vitals = currentVitals.applyDamage(amount)
-            (state.copy(vitals = state.vitals.updated(target.value, updated)), Vector.empty)
+            val updated: Vitals = currentVitals.applyDamage(d.amount)
+            (state.copy(vitals = state.vitals.updated(d.target.value, updated)), Vector.empty)
           case None =>
             (state, Vector.empty)
 
-      case WorldDelta.DestroyEntity(entityId) =>
-        destroyEntity(state, entityId, rules)
+      case WorldDelta.TagDestroyEntity =>
+        val d: WorldDelta.DestroyEntity = delta.asInstanceOf[WorldDelta.DestroyEntity]
+        destroyEntity(state, d.entityId, rules)
 
-      case WorldDelta.SetSpatialGrid(grid) =>
-        (state.copy(spatialGrid = grid), Vector.empty)
+      case WorldDelta.TagSetSpatialGrid =>
+        val d: WorldDelta.SetSpatialGrid = delta.asInstanceOf[WorldDelta.SetSpatialGrid]
+        (state.copy(spatialGrid = d.grid), Vector.empty)
 
-      case WorldDelta.SetFogOfWar(grids) =>
-        (state.copy(fogOfWar = grids), Vector.empty)
+      case WorldDelta.TagSetFogOfWar =>
+        val d: WorldDelta.SetFogOfWar = delta.asInstanceOf[WorldDelta.SetFogOfWar]
+        (state.copy(fogOfWar = d.grids), Vector.empty)
 
-      case WorldDelta.SetWinner(winner) =>
-        if state.winner.isEmpty then (state.copy(winner = Some(winner)), Vector(GameEvent.MatchWon(winner)))
+      case WorldDelta.TagSetWinner =>
+        val d: WorldDelta.SetWinner = delta.asInstanceOf[WorldDelta.SetWinner]
+        if state.winner.isEmpty then (state.copy(winner = Some(d.winner)), Vector(GameEvent.MatchWon(d.winner)))
         else (state, Vector.empty)
 
-      case WorldDelta.AdvanceTick =>
+      case WorldDelta.TagAdvanceTick =>
         (state.copy(tick = state.tick.next), Vector.empty)
+
+      case other =>
+        throw IllegalStateException(s"Unhandled WorldDelta tag: $other")
   end applyDelta
 
   private def spawnEntity(

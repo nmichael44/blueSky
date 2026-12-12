@@ -2,9 +2,14 @@ package bluesky.core.model
 
 import bluesky.core.math.{ Fixed, Vec2 }
 
-enum MovementLayer derives CanEqual:
-  case Ground
-  case Air
+enum MovementLayer(val tag: Int) derives CanEqual:
+  case Ground extends MovementLayer(MovementLayer.TagGround)
+  case Air extends MovementLayer(MovementLayer.TagAir)
+end MovementLayer
+
+object MovementLayer:
+  inline val TagGround = 0
+  inline val TagAir = 1
 end MovementLayer
 
 final case class Transform(
@@ -32,13 +37,22 @@ final case class Vitals(
   end applyDamage
 end Vitals
 
-enum UnitOrder derives CanEqual:
-  case Stop
-  case MoveTo(target: Vec2)
-  case Attack(targetId: EntityId)
-  case AttackMove(target: Vec2)
-  case Gather(resourceId: EntityId)
-  case Build(buildingKind: UnitKindId, anchor: TileCoord)
+enum UnitOrder(val tag: Int) derives CanEqual:
+  case Stop extends UnitOrder(UnitOrder.TagStop)
+  case MoveTo(target: Vec2) extends UnitOrder(UnitOrder.TagMoveTo)
+  case Attack(targetId: EntityId) extends UnitOrder(UnitOrder.TagAttack)
+  case AttackMove(target: Vec2) extends UnitOrder(UnitOrder.TagAttackMove)
+  case Gather(resourceId: EntityId) extends UnitOrder(UnitOrder.TagGather)
+  case Build(buildingKind: UnitKindId, anchor: TileCoord) extends UnitOrder(UnitOrder.TagBuild)
+end UnitOrder
+
+object UnitOrder:
+  inline val TagStop = 0
+  inline val TagMoveTo = 1
+  inline val TagAttack = 2
+  inline val TagAttackMove = 3
+  inline val TagGather = 4
+  inline val TagBuild = 5
 end UnitOrder
 
 final case class WeaponSpec(
@@ -88,9 +102,14 @@ object OrderQueue:
   val Empty: OrderQueue = OrderQueue(Vector.empty)
 end OrderQueue
 
-enum ResourceKind derives CanEqual:
-  case Minerals
-  case Gas
+enum ResourceKind(val tag: Int) derives CanEqual:
+  case Minerals extends ResourceKind(ResourceKind.TagMinerals)
+  case Gas extends ResourceKind(ResourceKind.TagGas)
+end ResourceKind
+
+object ResourceKind:
+  inline val TagMinerals = 0
+  inline val TagGas = 1
 end ResourceKind
 
 final case class ResourceNode(
@@ -107,10 +126,16 @@ final case class ResourceNode(
   end extract
 end ResourceNode
 
-enum HarvestStage derives CanEqual:
-  case MovingToResource
-  case Gathering(ticksRemaining: Int)
-  case ReturningToDropoff
+enum HarvestStage(val tag: Int) derives CanEqual:
+  case MovingToResource extends HarvestStage(HarvestStage.TagMovingToResource)
+  case Gathering(ticksRemaining: Int) extends HarvestStage(HarvestStage.TagGathering)
+  case ReturningToDropoff extends HarvestStage(HarvestStage.TagReturningToDropoff)
+end HarvestStage
+
+object HarvestStage:
+  inline val TagMovingToResource = 0
+  inline val TagGathering = 1
+  inline val TagReturningToDropoff = 2
 end HarvestStage
 
 final case class HarvesterState(
