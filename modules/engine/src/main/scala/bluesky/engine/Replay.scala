@@ -12,7 +12,7 @@ final case class ReplayLog(
   seed: Long,
   totalTicks: Long,
   commandsByTick: Map[Tick, Vector[PlayerCommand]],
-) derives CanEqual:
+):
   private inline val OneTick = 1L
 
   def commandCount: Int = commandsByTick.valuesIterator.map(_.size).sum

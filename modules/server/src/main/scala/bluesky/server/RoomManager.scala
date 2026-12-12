@@ -35,14 +35,14 @@ final case class RecordedMatch(
   rulesHash: Long,
   playerIds: Vector[PlayerId],
   commandsByTick: Map[Tick, Vector[PlayerCommand]],
-) derives CanEqual
+)
 
 /** Configuration controlling Relay Server match parameters. */
 final case class RelaySettings(
   inputDelayTicks: Int = RelaySettings.DefaultInputDelayTicks,
   hashIntervalTicks: Int = RelaySettings.DefaultHashIntervalTicks,
   maxPlayersPerRoom: Int = RelaySettings.DefaultMaxPlayersPerRoom,
-) derives CanEqual
+)
 
 object RelaySettings:
   inline val DefaultInputDelayTicks = 3
@@ -56,8 +56,6 @@ opaque type ConnectionId = Long
 
 object ConnectionId:
   def apply(value: Long): ConnectionId = value
-
-  given CanEqual[ConnectionId, ConnectionId] = CanEqual.derived
 
   extension (id: ConnectionId)
     def value: Long = id

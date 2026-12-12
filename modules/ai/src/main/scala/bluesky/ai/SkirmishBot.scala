@@ -16,7 +16,7 @@ final case class BotConfig(
   targetWorkers: Int = BotConfig.DefaultTargetWorkers,
   attackWaveSize: Int = BotConfig.DefaultAttackWaveSize,
   thinkInterval: FiniteDuration = BotConfig.DefaultThinkInterval,
-) derives CanEqual
+)
 
 object BotConfig:
   inline val DefaultTargetWorkers = 6

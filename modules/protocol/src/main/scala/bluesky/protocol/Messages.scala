@@ -14,8 +14,6 @@ opaque type RoomCode = String
 object RoomCode:
   def apply(value: String): RoomCode = value
 
-  given CanEqual[RoomCode, RoomCode] = CanEqual.derived
-
   extension (code: RoomCode)
     def value: String = code
   end extension
@@ -26,10 +24,10 @@ final case class RoomSlot(
   playerId: PlayerId,
   playerName: String,
   ready: Boolean,
-) derives CanEqual
+)
 
 /** Reason why a player disconnected from a match or lobby. */
-enum DisconnectReason(val tag: Int) derives CanEqual:
+enum DisconnectReason(val tag: Int):
   case ClientClosed extends DisconnectReason(DisconnectReason.TagClientClosed)
   case TurnTimeout extends DisconnectReason(DisconnectReason.TagTurnTimeout)
   case ProtocolError extends DisconnectReason(DisconnectReason.TagProtocolError)
@@ -44,7 +42,7 @@ object DisconnectReason:
 end DisconnectReason
 
 /** Messages sent from a game client to the Lightweight Relay Server. */
-enum ClientMessage(val tag: Int) derives CanEqual:
+enum ClientMessage(val tag: Int):
   case Hello(protocolVersion: Int, playerName: String, rulesHash: Long)
       extends ClientMessage(ClientMessage.TagHello)
   case CreateRoom(scenarioId: String, maxPlayers: Int)
@@ -69,7 +67,7 @@ object ClientMessage:
 end ClientMessage
 
 /** Messages sent from the Lightweight Relay Server to a game client. */
-enum ServerMessage(val tag: Int) derives CanEqual:
+enum ServerMessage(val tag: Int):
   case Welcome(protocolVersion: Int)
       extends ServerMessage(ServerMessage.TagWelcome)
   case RoomCreated(roomCode: RoomCode, assignedPlayerId: PlayerId)

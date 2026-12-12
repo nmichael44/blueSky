@@ -15,7 +15,7 @@ final case class RelayServerConfig(
   host: Host = RelayServerConfig.DefaultHost,
   port: Port = RelayServerConfig.DefaultPort,
   settings: RelaySettings = RelaySettings(),
-) derives CanEqual
+)
 
 object RelayServerConfig:
   val DefaultHost: Host = host"0.0.0.0"

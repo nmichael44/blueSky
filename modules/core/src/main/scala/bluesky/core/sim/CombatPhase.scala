@@ -8,7 +8,7 @@ import scala.collection.immutable.IntMap
 final case class CombatShardResult(
   deltas: Vector[WorldDelta],
   events: Vector[GameEvent],
-) derives CanEqual
+)
 
 /** Pure, shardable combat, auto-targeting, projectile movement, and AoE splash system.
   *

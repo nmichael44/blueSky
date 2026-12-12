@@ -18,6 +18,7 @@ final class SimulationEngine[F[_]: { Temporal as temporal }] private (
   val snapshots: SignallingRef[F, RenderFrame],
   val events: Topic[F, GameEvent],
   tickDuration: FiniteDuration,
+  onStateAdvanced: GameState => F[Unit],
 ):
   import SimulationEngine.*
 
@@ -30,6 +31,7 @@ final class SimulationEngine[F[_]: { Temporal as temporal }] private (
       prev: GameState = frame.current
       commands <- commandSource.commandsForTick(prev.tick)
       (next, emitted) <- stepper.step(prev, commands, rules)
+      _ <- onStateAdvanced(next)
       now <- temporal.monotonic
       _ <- snapshots.set(RenderFrame(previous = prev, current = next, tickTimeNanos = now.toNanos))
       _ <- emitted.traverse_(events.publish1)
@@ -78,8 +80,10 @@ object SimulationEngine:
     commandSource: CommandSource[F],
     tickDuration: FiniteDuration = DefaultTickDuration,
     stepper: Option[SimulationStepper[F]] = None,
+    onStateAdvanced: Option[GameState => F[Unit]] = None,
   ): F[SimulationEngine[F]] =
     val resolvedStepper: SimulationStepper[F] = stepper.getOrElse(SequentialStepper[F]())
+    val stateHook: GameState => F[Unit] = onStateAdvanced.getOrElse(_ => temporal.unit)
     for
       now <- temporal.monotonic
       initialFrame: RenderFrame = RenderFrame(
@@ -89,7 +93,7 @@ object SimulationEngine:
       )
       snapshots <- SignallingRef.of[F, RenderFrame](initialFrame)
       events <- Topic[F, GameEvent]
-    yield SimulationEngine(rules, commandSource, resolvedStepper, snapshots, events, tickDuration)
+    yield SimulationEngine(rules, commandSource, resolvedStepper, snapshots, events, tickDuration, stateHook)
   end create
 
   /** Creates a `SimulationEngine` configured with multi-core `ParallelStepper` execution. */
@@ -99,6 +103,7 @@ object SimulationEngine:
     commandSource: CommandSource[F],
     tickDuration: FiniteDuration = DefaultTickDuration,
     shardSize: Int = ParallelStepper.DefaultShardSize,
+    onStateAdvanced: Option[GameState => F[Unit]] = None,
   ): F[SimulationEngine[F]] =
     create(
       initialState = initialState,
@@ -106,6 +111,7 @@ object SimulationEngine:
       commandSource = commandSource,
       tickDuration = tickDuration,
       stepper = Some(ParallelStepper[F](shardSize)),
+      onStateAdvanced = onStateAdvanced,
     )
   end createParallel
 

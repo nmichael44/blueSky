@@ -10,7 +10,7 @@ final case class MovementShardResult(
   transforms: Vector[(Int, Transform)],
   velocities: Vector[(Int, Vec2)],
   orders: Vector[(Int, OrderQueue)],
-) derives CanEqual
+)
 
 /** Pure, shardable movement, flow-field steering, and local boids separation phase.
   *

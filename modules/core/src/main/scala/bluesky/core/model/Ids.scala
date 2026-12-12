@@ -58,7 +58,6 @@ opaque type AbilityId = Int
 object AbilityId:
   def apply(value: Int): AbilityId = value
 
-  given CanEqual[AbilityId, AbilityId] = CanEqual.derived
   given Ordering[AbilityId] = Ordering.Int
 
   extension (id: AbilityId)

@@ -51,7 +51,6 @@ object VisionGrid:
   private inline val StepOne = 1
   private inline val HashPrime = 31
 
-  given CanEqual[VisionGrid, VisionGrid] = CanEqual.derived
 
   /** Updates a player's visibility grid: demotes prior `Visible` -> `Shroud`, then reveals friendly sight circles. */
   def update(

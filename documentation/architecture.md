@@ -350,7 +350,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - Add `fs2-io` TCP (`TCP_NODELAY`) server `IOApp` with Room-Code lobby management (`CreateRoom`, `JoinRoom`, `SetReady`, `MatchStart`).
   - Implement per-room lockstep turn aggregation, socket-bound `PlayerId` anti-spoofing, periodic `StateHash` desync detection, disconnect/timeout handling, and server-side `ReplayLog` capture.
   - Verify with automated loopback integration tests (multiple concurrent rooms, desync detection, disconnect handling).
-- [ ] **Phase 7c — Lockstep Client `NetworkCommandSource[F]` (`modules/engine`)**
+- [x] **Phase 7c — Lockstep Client `NetworkCommandSource[F]` (`modules/engine`)**
   - Implement `NetworkCommandSource[F]` over `fs2-io` TCP (`TCP_NODELAY`) with pre-seeded input-delay buffer, semantic fiber suspension on late turns, `SignallingRef[F, NetworkStatus]`, and periodic `StateHash` reporting in `SimulationEngine[F]`.
   - Verify with end-to-end 2-client loopback tests proving bit-identical final `GameState` across two independent `SimulationEngine` instances.
 - [ ] **Phase 7d — Multiplayer Client Wiring & HUD (`modules/app`, `modules/renderer`)**

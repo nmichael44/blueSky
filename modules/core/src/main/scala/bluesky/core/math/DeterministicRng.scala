@@ -4,7 +4,7 @@ package bluesky.core.math
   *
   * Every operation returns `(value, nextRng)` with zero side effects and bit-identical results across JVMs.
   */
-final case class DeterministicRng(state: Long) derives CanEqual:
+final case class DeterministicRng(state: Long):
   import DeterministicRng.*
 
   def nextLong: (Long, DeterministicRng) =

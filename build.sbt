@@ -61,15 +61,6 @@ lazy val protocol = project
     commonSettings,
   )
 
-lazy val engine = project
-  .in(file("modules/engine"))
-  .dependsOn(core, protocol)
-  .settings(
-    name := "bluesky-engine",
-    commonSettings,
-    effectSettings,
-  )
-
 lazy val server = project
   .in(file("modules/server"))
   .dependsOn(core, protocol)
@@ -79,6 +70,16 @@ lazy val server = project
     effectSettings,
     libraryDependencies += "co.fs2" %% "fs2-io" % fs2Version,
     Compile / run / fork := true,
+  )
+
+lazy val engine = project
+  .in(file("modules/engine"))
+  .dependsOn(core, protocol, server % "test->compile")
+  .settings(
+    name := "bluesky-engine",
+    commonSettings,
+    effectSettings,
+    libraryDependencies += "co.fs2" %% "fs2-io" % fs2Version,
   )
 
 lazy val ai = project
