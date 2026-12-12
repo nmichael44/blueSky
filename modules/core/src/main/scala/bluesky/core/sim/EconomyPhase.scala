@@ -15,9 +15,13 @@ object EconomyPhase:
   private inline val HarvestReachMarginDen = 4L
   private inline val SpawnOffsetMarginNum = 3L
   private inline val SpawnOffsetMarginDen = 4L
+  private inline val MaxSpawnSearchRings = 4
+  private inline val DefaultRallyOffsetTiles = 4
+  private inline val TileStep = 1
 
   private val HarvestReachMargin: Fixed = Fixed.fromRatio(HarvestReachMarginNum, HarvestReachMarginDen)
   private val SpawnOffsetMargin: Fixed = Fixed.fromRatio(SpawnOffsetMarginNum, SpawnOffsetMarginDen)
+  private val DefaultRallyOffset: Fixed = Fixed.fromInt(DefaultRallyOffsetTiles)
 
   def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
     val deltas = Vector.newBuilder[WorldDelta]
@@ -63,8 +67,8 @@ object EconomyPhase:
             rules.specOf(head.unitKind).foreach: unitSpec =>
               val hasSupply: Boolean = state.playerOf(building.owner).exists(_.hasSupplyFor(unitSpec.supplyCost))
               if hasSupply then
-                val spawnPos: Vec2 = computeSpawnPosition(building, unitSpec, queue.rallyPoint, rules)
-                deltas += WorldDelta.SpawnEntity(head.unitKind, building.owner, spawnPos)
+                val spawnPos: Vec2 = computeSpawnPosition(building, unitSpec, queue.rallyPoint, state, rules)
+                deltas += WorldDelta.SpawnEntity(head.unitKind, building.owner, spawnPos, OrderQueue(queue.rallyOrders))
                 deltas += WorldDelta.SetProductionQueue(buildingId, queue.copy(items = queue.items.tail))
               else
                 events += GameEvent.SupplyBlocked(building.owner)
@@ -200,16 +204,67 @@ object EconomyPhase:
     building: EntityBase,
     unitSpec: UnitSpec,
     rallyPoint: Option[Vec2],
+    state: GameState,
+    rules: GameRules,
+  ): Vec2 =
+    val targetPos: Vec2 = rallyPoint.getOrElse(
+      Vec2(building.transform.position.x, building.transform.position.y + DefaultRallyOffset),
+    )
+    if unitSpec.layer == MovementLayer.Ground then
+      val footprint: Int = rules.specOf(building.kind).map(_.footprintTiles).getOrElse(TileStep)
+      val anchor: TileCoord = Reducer.buildingAnchorFromCenter(building.transform.position, footprint)
+      findPerimeterSpawn(anchor, footprint, unitSpec.radius, targetPos, state, rules)
+        .getOrElse(radialFallbackSpawn(building, unitSpec, targetPos, rules))
+    else
+      radialFallbackSpawn(building, unitSpec, targetPos, rules)
+  end computeSpawnPosition
+
+  /** Searches expanding tile rings around a building's footprint for the passable spawn tile closest to `targetPos`. */
+  private def findPerimeterSpawn(
+    anchor: TileCoord,
+    footprint: Int,
+    unitRadius: Fixed,
+    targetPos: Vec2,
+    state: GameState,
+    rules: GameRules,
+  ): Option[Vec2] =
+    var ring: Int = TileStep
+    var best: Option[Vec2] = None
+    while ring <= MaxSpawnSearchRings && best.isEmpty do
+      val minTx: Int = anchor.x - ring
+      val maxTx: Int = anchor.x + footprint - TileStep + ring
+      val minTy: Int = anchor.y - ring
+      val maxTy: Int = anchor.y + footprint - TileStep + ring
+      var bestDistSq: Fixed = Fixed.Zero
+      var ty: Int = minTy
+      while ty <= maxTy do
+        var tx: Int = minTx
+        while tx <= maxTx do
+          val onRing: Boolean = tx == minTx || tx == maxTx || ty == minTy || ty == maxTy
+          if onRing && rules.map.inBounds(tx, ty) then
+            val candidate: Vec2 = rules.map.tileCenter(TileCoord(tx, ty))
+            if MovementPhase.canOccupy(candidate, unitRadius, rules.map, state.dynamicBlocked) then
+              val distSq: Fixed = candidate.distanceSquaredTo(targetPos)
+              if best.isEmpty || distSq < bestDistSq then
+                best = Some(candidate)
+                bestDistSq = distSq
+          tx += TileStep
+        ty += TileStep
+      ring += TileStep
+    best
+  end findPerimeterSpawn
+
+  private def radialFallbackSpawn(
+    building: EntityBase,
+    unitSpec: UnitSpec,
+    targetPos: Vec2,
     rules: GameRules,
   ): Vec2 =
     val offsetDist: Fixed = building.transform.radius + unitSpec.radius + SpawnOffsetMargin
-    val dir: Vec2 = rallyPoint match
-      case Some(rally) =>
-        val v: Vec2 = (rally - building.transform.position).normalized
-        if v.isZero then Vec2.UnitY else v
-      case None =>
-        Vec2.UnitY
+    val dir: Vec2 =
+      val v: Vec2 = (targetPos - building.transform.position).normalized
+      if v.isZero then Vec2.UnitY else v
     rules.map.clampToBounds(building.transform.position + (dir * offsetDist), unitSpec.radius)
-  end computeSpawnPosition
+  end radialFallbackSpawn
 
 end EconomyPhase

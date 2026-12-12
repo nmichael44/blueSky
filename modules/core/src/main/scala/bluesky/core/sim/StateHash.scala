@@ -142,6 +142,8 @@ object StateHash:
         case Some(pos) =>
           h.int(TagSome)
           h.vec2(pos)
+      h.int(pq.rallyOrders.size)
+      pq.rallyOrders.foreach(h.unitOrder)
 
     h.int(SectionConstruction)
     h.intMap(state.underConstruction): (id, cs) =>

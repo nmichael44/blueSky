@@ -74,8 +74,6 @@ object JavaFxClient:
   )
 
   private val BlockedColor: Color = Color.rgb(18, 22, 28)
-  private val UnexploredFogColor: Color = Color.rgb(8, 10, 14, 0.92)
-  private val ShroudFogColor: Color = Color.rgb(8, 10, 14, 0.52)
   private val Player1Color: Color = Color.rgb(64, 196, 255)
   private val Player2Color: Color = Color.rgb(255, 92, 92)
   private val NeutralColor: Color = Color.rgb(210, 210, 120)
@@ -85,6 +83,7 @@ object JavaFxClient:
   private val SelectionColor: Color = Color.rgb(80, 255, 120)
   private val SelectionBoxFill: Color = Color.rgb(80, 255, 120, 0.16)
   private val OrderLineColor: Color = Color.rgb(110, 255, 140, 0.65)
+  private val GatherRallyLineColor: Color = Color.rgb(115, 242, 255, 0.75)
   private val HudBgColor: Color = Color.rgb(10, 14, 20, 0.94)
   private val HudBorderColor: Color = Color.rgb(72, 92, 120, 0.9)
   private val HudTextColor: Color = Color.rgb(245, 249, 255)
@@ -219,6 +218,7 @@ object JavaFxClient:
       val lastHeadings = scala.collection.mutable.HashMap.empty[Int, Double]
       val spriteKinds: IntMap[SpriteKind] =
         IntMap.from(rules.unitSpecs.iterator.map((rawKind, spec) => rawKind -> SpriteKind.fromSpec(spec)))
+      val textures: MapTextureCache = MapTextureCache.createOnFxThread(rules.map)
       val startNanos: Long = System.nanoTime()
       var lastFrameNanos: Long = startNanos
       var smoothedFps: Double = InitialFps
@@ -610,6 +610,7 @@ object JavaFxClient:
             camera = camera,
             frame = frame,
             rules = rules,
+            textures = textures,
             spriteKinds = spriteKinds,
             lastHeadings = lastHeadings,
             controlledPlayer = controlledPlayer,
@@ -650,6 +651,7 @@ object JavaFxClient:
     camera: Camera,
     frame: RenderFrame,
     rules: GameRules,
+    textures: MapTextureCache,
     spriteKinds: IntMap[SpriteKind],
     lastHeadings: scala.collection.mutable.HashMap[Int, Double],
     controlledPlayer: PlayerId,
@@ -677,8 +679,9 @@ object JavaFxClient:
 
     val visionOpt: Option[VisionGrid] =
       if fogEnabled then frame.current.fogOfWar.get(controlledPlayer.value) else None
+    visionOpt.foreach(textures.updateFogIfNeeded(frame.current.tick.value, _))
 
-    drawMap(gc, width, height, camera, rules.map)
+    drawMap(gc, width, height, camera, rules.map, textures)
     drawResources(gc, camera, frame, timeSeconds)
     drawBuildings(gc, camera, frame, rules, spriteKinds, controlledPlayer, visionOpt, selected, timeSeconds)
     drawPlacementPreview(gc, camera, frame.current, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorScreen, timeSeconds)
@@ -686,7 +689,7 @@ object JavaFxClient:
     drawUnits(gc, camera, frame, rules, spriteKinds, lastHeadings, controlledPlayer, visionOpt, alpha, selected, timeSeconds, airLayer = false)
     drawUnits(gc, camera, frame, rules, spriteKinds, lastHeadings, controlledPlayer, visionOpt, alpha, selected, timeSeconds, airLayer = true)
     drawCombatVfx(gc, camera, frame.current, tracers, splashes, nowSys)
-    visionOpt.foreach(drawFogOfWar(gc, width, height, camera, _))
+    if visionOpt.isDefined then drawFogOfWar(gc, camera, rules.map, textures)
 
     dragBox.foreach:
       case ((x0, y0), (x1, y1)) =>
@@ -702,7 +705,7 @@ object JavaFxClient:
 
     drawHud(gc, width, frame.current, controlledPlayer, selected.size, fogEnabled, attackMoveArmed, pendingBuildKind.isDefined, fps, networkStatus, showWaitOverlay)
     val minimapRect: MinimapRect = Minimap.layoutFor(width, height, rules.map.width, rules.map.height)
-    Minimap.draw(gc, minimapRect, width, height, camera, frame.current, rules, controlledPlayer, visionOpt)
+    Minimap.draw(gc, minimapRect, width, height, camera, frame.current, rules, textures, controlledPlayer, visionOpt)
     ControlGroups.drawBar(gc, height, minimapRect.panelRight, controlGroups, selected)
     CommandCard.draw(gc, width, height, cardHeader, cardButtons, toastOpt)
     networkStatus.foreach(drawNetworkOverlay(gc, width, height, _, showWaitOverlay))
@@ -722,24 +725,31 @@ object JavaFxClient:
     height: Double,
     camera: Camera,
     map: StaticMap,
+    textures: MapTextureCache,
   ): Unit =
     val (minWx, minWy) = camera.screenToWorld(0.0, 0.0)
     val (maxWx, maxWy) = camera.screenToWorld(width, height)
-    val startX: Int = math.max(0, math.floor(minWx).toInt)
-    val endX: Int = math.min(map.width - 1, math.ceil(maxWx).toInt)
-    val startY: Int = math.max(0, math.floor(minWy).toInt)
-    val endY: Int = math.min(map.height - 1, math.ceil(maxWy).toInt)
-    val tilePx: Double = camera.pixelsPerTile
-
-    var ty: Int = startY
-    while ty <= endY do
-      var tx: Int = startX
-      while tx <= endX do
-        val tile = map.tiles(map.indexOf(tx, ty))
-        val (sx, sy) = camera.worldToScreen(tx.toDouble, ty.toDouble)
-        SpriteRenderer.drawTile(gc, tx, ty, sx, sy, tilePx, tile.terrain)
-        tx += 1
-      ty += 1
+    val wx0: Double = Math.clamp(minWx, 0.0, map.width.toDouble)
+    val wy0: Double = Math.clamp(minWy, 0.0, map.height.toDouble)
+    val wx1: Double = Math.clamp(maxWx, 0.0, map.width.toDouble)
+    val wy1: Double = Math.clamp(maxWy, 0.0, map.height.toDouble)
+    val srcW: Double = (wx1 - wx0) * MapTextureCache.BakedTilePx
+    val srcH: Double = (wy1 - wy0) * MapTextureCache.BakedTilePx
+    if srcW > 0.0 && srcH > 0.0 then
+      val (dstX, dstY) = camera.worldToScreen(wx0, wy0)
+      val dstW: Double = (wx1 - wx0) * camera.pixelsPerTile
+      val dstH: Double = (wy1 - wy0) * camera.pixelsPerTile
+      gc.drawImage(
+        textures.terrainImage,
+        wx0 * MapTextureCache.BakedTilePx,
+        wy0 * MapTextureCache.BakedTilePx,
+        srcW,
+        srcH,
+        dstX,
+        dstY,
+        dstW,
+        dstH,
+      )
   end drawMap
 
   private def drawOrderLines(
@@ -754,43 +764,54 @@ object JavaFxClient:
     gc.setLineWidth(OrderLineWidth)
 
     selected.foreach: id =>
-      for
-        base <- frame.current.entities.get(id.value)
-        queue <- frame.current.orders.get(id.value)
-        if !queue.isEmpty
-      do
-        val (startWx, startWy) = Interpolation.interpolatedPosition(id.value, base, frame, alpha)
-        var (prevSx, prevSy) = camera.worldToScreen(startWx, startWy)
-        queue.orders.foreach: order =>
-          (order.tag: @switch) match
-            case UnitOrder.TagMoveTo =>
-              val target: Vec2 = order.asInstanceOf[UnitOrder.MoveTo].target
-              gc.setStroke(OrderLineColor)
-              gc.setFill(OrderLineColor)
-              val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
-              gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
-              gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
-              prevSx = nextSx
-              prevSy = nextSy
-            case UnitOrder.TagAttackMove =>
-              val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
-              gc.setStroke(AttackOrderLineColor)
-              gc.setFill(AttackOrderLineColor)
-              val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
-              gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
-              gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
-              prevSx = nextSx
-              prevSy = nextSy
-            case UnitOrder.TagAttack =>
-              val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
-              frame.current.entityOf(targetId).foreach: targetBase =>
-                gc.setStroke(AttackOrderLineColor)
-                val (nextSx, nextSy) = camera.worldToScreen(targetBase.transform.position.x.toDouble, targetBase.transform.position.y.toDouble)
+      frame.current.entities.get(id.value).foreach: base =>
+        val ordersToDraw: Vector[UnitOrder] =
+          frame.current.producers.get(id.value) match
+            case Some(prodQueue) => prodQueue.rallyOrders
+            case None            => frame.current.orders.get(id.value).map(_.orders).getOrElse(Vector.empty)
+        if ordersToDraw.nonEmpty then
+          val (startWx, startWy) = Interpolation.interpolatedPosition(id.value, base, frame, alpha)
+          var (prevSx, prevSy) = camera.worldToScreen(startWx, startWy)
+          ordersToDraw.foreach: order =>
+            (order.tag: @switch) match
+              case UnitOrder.TagMoveTo =>
+                val target: Vec2 = order.asInstanceOf[UnitOrder.MoveTo].target
+                gc.setStroke(OrderLineColor)
+                gc.setFill(OrderLineColor)
+                val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
                 gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
+                gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
                 prevSx = nextSx
                 prevSy = nextSy
-            case UnitOrder.TagStop | UnitOrder.TagGather | UnitOrder.TagBuild => ()
-            case other => throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
+              case UnitOrder.TagAttackMove =>
+                val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
+                gc.setStroke(AttackOrderLineColor)
+                gc.setFill(AttackOrderLineColor)
+                val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
+                gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
+                gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
+                prevSx = nextSx
+                prevSy = nextSy
+              case UnitOrder.TagAttack =>
+                val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
+                frame.current.entityOf(targetId).foreach: targetBase =>
+                  gc.setStroke(AttackOrderLineColor)
+                  val (nextSx, nextSy) = camera.worldToScreen(targetBase.transform.position.x.toDouble, targetBase.transform.position.y.toDouble)
+                  gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
+                  prevSx = nextSx
+                  prevSy = nextSy
+              case UnitOrder.TagGather =>
+                val resourceId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
+                frame.current.entityOf(resourceId).foreach: resBase =>
+                  gc.setStroke(GatherRallyLineColor)
+                  gc.setFill(GatherRallyLineColor)
+                  val (nextSx, nextSy) = camera.worldToScreen(resBase.transform.position.x.toDouble, resBase.transform.position.y.toDouble)
+                  gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
+                  gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
+                  prevSx = nextSx
+                  prevSy = nextSy
+              case UnitOrder.TagStop | UnitOrder.TagBuild => ()
+              case other => throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
   end drawOrderLines
 
   private def teamColorFor(owner: PlayerId): Color =
@@ -993,30 +1014,17 @@ object JavaFxClient:
 
   private def drawFogOfWar(
     gc: GraphicsContext,
-    width: Double,
-    height: Double,
     camera: Camera,
-    vision: VisionGrid,
+    map: StaticMap,
+    textures: MapTextureCache,
   ): Unit =
-    val (minWx, minWy) = camera.screenToWorld(0.0, 0.0)
-    val (maxWx, maxWy) = camera.screenToWorld(width, height)
-    val startX: Int = math.max(0, math.floor(minWx).toInt)
-    val endX: Int = math.min(vision.width - 1, math.ceil(maxWx).toInt)
-    val startY: Int = math.max(0, math.floor(minWy).toInt)
-    val endY: Int = math.min(vision.height - 1, math.ceil(maxWy).toInt)
-    val tilePx: Double = camera.pixelsPerTile
-
-    var ty: Int = startY
-    while ty <= endY do
-      var tx: Int = startX
-      while tx <= endX do
-        val vis: Byte = vision.visibilityAt(tx, ty)
-        if vis != VisionGrid.Visible then
-          val (sx, sy) = camera.worldToScreen(tx.toDouble, ty.toDouble)
-          gc.setFill(if vis == VisionGrid.Unexplored then UnexploredFogColor else ShroudFogColor)
-          gc.fillRect(sx, sy, tilePx, tilePx)
-        tx += 1
-      ty += 1
+    val (dstX, dstY) = camera.worldToScreen(0.0, 0.0)
+    val dstW: Double = map.width.toDouble * camera.pixelsPerTile
+    val dstH: Double = map.height.toDouble * camera.pixelsPerTile
+    gc.save()
+    gc.setImageSmoothing(true)
+    gc.drawImage(textures.fogImage, dstX, dstY, dstW, dstH)
+    gc.restore()
   end drawFogOfWar
 
   private def drawProgressBar(

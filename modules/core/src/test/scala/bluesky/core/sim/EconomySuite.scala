@@ -211,4 +211,90 @@ final class EconomySuite extends FunSuite:
     assertEquals(okState.playerOf(player1).map(_.minerals), Some(100 - MarineCost))
     assertEquals(okState.playerOf(player1).map(_.supplyUsed), Some(1))
 
+  test("newly trained units immediately march to a building's rally point and follow chained waypoints"):
+    val barracksId: EntityId = EntityId(1)
+    val marineId: EntityId = EntityId(2)
+    val rally1: Vec2 = Vec2.fromInts(14, 8)
+    val rally2: Vec2 = Vec2.fromInts(14, 15)
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(6, 8)))),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rally1), queued = false)),
+        PlayerCommand(Tick(1L), player1, CommandPayload.TrainUnit(barracksId, marineKind)),
+      ),
+      Tick(2L) -> Vector(
+        PlayerCommand(Tick(2L), player1, CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rally2), queued = true)),
+      ),
+    )
+
+    // Right after training finishes, rally point is stored on producer and marine starts moving
+    val (spawnState, _) = Simulation.runScript(initialMatch(minerals = 100, supplyCap = 5), rules, script, TrainTicks.toLong + 2L)
+    assertEquals(spawnState.producers(barracksId.value).rallyPoint, Some(rally1))
+    assertEquals(spawnState.producers(barracksId.value).rallyOrders.size, 2)
+    assert(spawnState.orders(barracksId.value).isEmpty)
+
+    // Give enough ticks for the marine to walk through rally1 and arrive at rally2
+    val (finalState, _) = Simulation.runScript(initialMatch(minerals = 100, supplyCap = 5), rules, script, 140L)
+    val marinePos: Vec2 = finalState.entityOf(marineId).get.transform.position
+    assert(
+      marinePos.distanceSquaredTo(rally2) <= Fixed.One.squared,
+      s"Expected marine to reach final rally point $rally2, got (${marinePos.x.toDouble}, ${marinePos.y.toDouble})",
+    )
+
+  test("Command Base rallied to a mineral patch sends newly trained workers to harvest automatically"):
+    val mineralId: EntityId = EntityId(1)
+    val baseId: EntityId = EntityId(2)
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(4, 10), MineralPatchAmount)),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(baseId), UnitOrder.Gather(mineralId), queued = false)),
+        PlayerCommand(Tick(1L), player1, CommandPayload.TrainUnit(baseId, workerKind)),
+      ),
+    )
+
+    val (finalState, _) = Simulation.runScript(initialMatch(minerals = WorkerCost, supplyCap = 0), rules, script, HarvestLoopTicks + TrainTicks.toLong)
+    val deposited: Int = finalState.playerOf(player1).map(_.minerals).getOrElse(0)
+    assert(deposited >= 5, s"Expected rallied worker to harvest and deposit minerals, got $deposited")
+
+  test("StopUnits clears a building's rally point"):
+    val barracksId: EntityId = EntityId(1)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(8, 8)))),
+      Tick(1L) -> Vector(PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(Vec2.fromInts(16, 8)), queued = false))),
+      Tick(2L) -> Vector(PlayerCommand(Tick(2L), player1, CommandPayload.StopUnits(Vector(barracksId)))),
+    )
+
+    val (finalState, _) = Simulation.runScript(initialMatch(minerals = 100, supplyCap = 5), rules, script, 4L)
+    assertEquals(finalState.producers(barracksId.value).rallyPoint, None)
+    assert(finalState.producers(barracksId.value).rallyOrders.isEmpty)
+
+  test("marines spawned from a 3x3 Barracks reach diagonal rally points in all four quadrants"):
+    val barracksId: EntityId = EntityId(1)
+    val marineId: EntityId = EntityId(2)
+    val diagonals: Vector[Vec2] = Vector(
+      Vec2.fromInts(16, 18), // south-east (exact diagonal from bug report)
+      Vec2.fromInts(3, 18),  // south-west
+      Vec2.fromInts(16, 3),  // north-east
+      Vec2.fromInts(3, 3),   // north-west
+    )
+    diagonals.foreach: rallyTarget =>
+      val script: Map[Tick, Vector[PlayerCommand]] = Map(
+        Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10)))),
+        Tick(1L) -> Vector(
+          PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rallyTarget), queued = false)),
+          PlayerCommand(Tick(1L), player1, CommandPayload.TrainUnit(barracksId, marineKind)),
+        ),
+      )
+      val (finalState, _) = Simulation.runScript(initialMatch(minerals = 100, supplyCap = 5), rules, script, 120L)
+      val pos: Vec2 = finalState.entityOf(marineId).get.transform.position
+      assert(
+        pos.distanceSquaredTo(rallyTarget) <= Fixed.One.squared,
+        s"Marine stuck before reaching diagonal rally $rallyTarget; stopped at (${pos.x.toDouble}, ${pos.y.toDouble})",
+      )
+
 end EconomySuite

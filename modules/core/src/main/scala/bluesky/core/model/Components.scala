@@ -155,13 +155,16 @@ final case class ProductionItem(
 final case class ProductionQueue(
   items: Vector[ProductionItem],
   rallyPoint: Option[Vec2],
+  rallyOrders: Vector[UnitOrder] = Vector.empty,
 ):
   def isEmpty: Boolean = items.isEmpty
   def enqueue(item: ProductionItem): ProductionQueue = copy(items = items :+ item)
+  def withRally(point: Option[Vec2], orders: Vector[UnitOrder]): ProductionQueue =
+    copy(rallyPoint = point, rallyOrders = orders)
 end ProductionQueue
 
 object ProductionQueue:
-  val Empty: ProductionQueue = ProductionQueue(Vector.empty, None)
+  val Empty: ProductionQueue = ProductionQueue(Vector.empty, None, Vector.empty)
 end ProductionQueue
 
 final case class ConstructionState(

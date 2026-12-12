@@ -79,7 +79,7 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
           (outcome.tag: @switch) match
             case WaitOutcome.TagReady =>
               val cmds: Vector[PlayerCommand] = outcome.asInstanceOf[WaitOutcome.Ready].commands
-              status.set(NetworkStatus.Running).as(cmds)
+              setNonTerminalStatus(NetworkStatus.Running).as(cmds)
             case WaitOutcome.TagFailed =>
               val term: NetworkStatus = outcome.asInstanceOf[WaitOutcome.Failed].status
               async.raiseError(NetworkMatchTerminated(term))
@@ -87,10 +87,10 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
               val d: Deferred[F, Either[NetworkStatus, Vector[PlayerCommand]]] =
                 outcome.asInstanceOf[WaitOutcome.Suspend[F]].deferred
               for
-                _ <- status.set(NetworkStatus.WaitingForTurn(tick))
+                _ <- setNonTerminalStatus(NetworkStatus.WaitingForTurn(tick))
                 res <- d.get
                 cmds <- res match
-                  case Right(c)   => status.set(NetworkStatus.Running).as(c)
+                  case Right(c)   => setNonTerminalStatus(NetworkStatus.Running).as(c)
                   case Left(term) => async.raiseError[Vector[PlayerCommand]](NetworkMatchTerminated(term))
               yield cmds
             case other =>
@@ -122,6 +122,12 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
       case other =>
         terminate(NetworkStatus.Disconnected(s"Unexpected ServerMessage tag: $other")).as(false)
   end handleServerMessage
+
+  private def setNonTerminalStatus(next: NetworkStatus): F[Unit] =
+    status.update: current =>
+      if current.tag == NetworkStatus.TagDesynced || current.tag == NetworkStatus.TagDisconnected then current
+      else next
+  end setNonTerminalStatus
 
   private[engine] def terminate(termStatus: NetworkStatus): F[Unit] =
     for

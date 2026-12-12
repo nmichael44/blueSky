@@ -36,8 +36,12 @@ final case class PlayerCommand(
 
 /** Internal simulation state mutations produced by phases and applied only by `Reducer`. */
 enum WorldDelta(val tag: Int):
-  case SpawnEntity(kind: UnitKindId, owner: PlayerId, position: Vec2)
-      extends WorldDelta(WorldDelta.TagSpawnEntity)
+  case SpawnEntity(
+    kind: UnitKindId,
+    owner: PlayerId,
+    position: Vec2,
+    initialOrders: OrderQueue = OrderQueue.Empty,
+  ) extends WorldDelta(WorldDelta.TagSpawnEntity)
   case SpawnResource(kind: ResourceKind, position: Vec2, amount: Int)
       extends WorldDelta(WorldDelta.TagSpawnResource)
   case SetOrderQueue(entityId: EntityId, queue: OrderQueue)
@@ -70,6 +74,14 @@ enum WorldDelta(val tag: Int):
       extends WorldDelta(WorldDelta.TagSetConstructionState)
   case SetProductionQueue(buildingId: EntityId, queue: ProductionQueue)
       extends WorldDelta(WorldDelta.TagSetProductionQueue)
+  case EnqueueProduction(buildingId: EntityId, item: ProductionItem)
+      extends WorldDelta(WorldDelta.TagEnqueueProduction)
+  case SetRallyPoint(
+    buildingId: EntityId,
+    rallyPoint: Option[Vec2],
+    orders: Vector[UnitOrder],
+    queued: Boolean,
+  ) extends WorldDelta(WorldDelta.TagSetRallyPoint)
   case SetHarvesterState(workerId: EntityId, state: Option[HarvesterState])
       extends WorldDelta(WorldDelta.TagSetHarvesterState)
   case DepleteResource(resourceId: EntityId, amount: Int)
@@ -101,14 +113,16 @@ object WorldDelta:
   inline val TagStartBuilding = 9
   inline val TagSetConstructionState = 10
   inline val TagSetProductionQueue = 11
-  inline val TagSetHarvesterState = 12
-  inline val TagDepleteResource = 13
-  inline val TagDealDamage = 14
-  inline val TagDestroyEntity = 15
-  inline val TagSetSpatialGrid = 16
-  inline val TagSetFogOfWar = 17
-  inline val TagSetWinner = 18
-  inline val TagAdvanceTick = 19
+  inline val TagEnqueueProduction = 12
+  inline val TagSetRallyPoint = 13
+  inline val TagSetHarvesterState = 14
+  inline val TagDepleteResource = 15
+  inline val TagDealDamage = 16
+  inline val TagDestroyEntity = 17
+  inline val TagSetSpatialGrid = 18
+  inline val TagSetFogOfWar = 19
+  inline val TagSetWinner = 20
+  inline val TagAdvanceTick = 21
 end WorldDelta
 
 /** External domain notifications emitted during a tick for UI, audio, VFX, and telemetry. */
