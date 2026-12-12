@@ -529,6 +529,14 @@ object JavaFxClient:
           if pressedKeys.contains(KeyCode.D) || pressedKeys.contains(KeyCode.RIGHT) then
             camera = camera.panByTiles(panStep, 0.0)
 
+          camera = camera.clampedToMap(
+            rules.map.width,
+            rules.map.height,
+            canvas.getWidth,
+            canvas.getHeight,
+            HudBarHeight,
+          )
+
           val nowSys: Long = System.nanoTime()
           val timeSeconds: Double = (nowSys - startNanos).toDouble / NanosPerSecond
           val alpha: Double = Interpolation.computeAlpha(nowSys, frame.tickTimeNanos, tickDurationNanos)

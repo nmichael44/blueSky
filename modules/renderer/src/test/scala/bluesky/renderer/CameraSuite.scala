@@ -49,4 +49,10 @@ final class CameraSuite extends FunSuite:
     val (rightLargePx, _) = p2Large.worldToScreen(100.0, 0.0)
     assertEqualsDouble(rightLargePx, 1200.0, Tolerance)
 
+  test("clampedToMap adjusts right-aligned camera when window is widened so no void appears"):
+    val initialP2: Camera = Camera.centeredOn(70.0, 28.0, 80, 56, 1200.0, 820.0, topInsetPx = 40.0)
+    val widened: Camera = initialP2.clampedToMap(80, 56, 1920.0, 1080.0, topInsetPx = 40.0)
+    val (rightEdgePx, _) = widened.worldToScreen(80.0, 0.0)
+    assertEqualsDouble(rightEdgePx, 1920.0, Tolerance)
+
 end CameraSuite

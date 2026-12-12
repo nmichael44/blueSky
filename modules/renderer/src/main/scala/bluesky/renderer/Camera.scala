@@ -36,6 +36,31 @@ final case class Camera(
     Camera(newOriginX, newOriginY, clampedScale)
   end zoomAt
 
+  /** Clamps camera origin inside map bounds for the current viewport size (centering the map if it fits completely). */
+  def clampedToMap(
+    mapWidth: Int,
+    mapHeight: Int,
+    viewportWidth: Double,
+    viewportHeight: Double,
+    topInsetPx: Double = Camera.ZeroOrigin,
+  ): Camera =
+    val viewTilesW: Double = viewportWidth / pixelsPerTile
+    val usableHeightPx: Double = math.max(Camera.ZeroOrigin, viewportHeight - topInsetPx)
+    val viewTilesH: Double = usableHeightPx / pixelsPerTile
+    val topInsetTiles: Double = topInsetPx / pixelsPerTile
+
+    val clampedX: Double =
+      if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / Camera.Half
+      else Math.clamp(originX, Camera.ZeroOrigin, mapWidth.toDouble - viewTilesW)
+
+    val rawY: Double = originY + topInsetTiles
+    val clampedRawY: Double =
+      if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / Camera.Half
+      else Math.clamp(rawY, Camera.ZeroOrigin, mapHeight.toDouble - viewTilesH)
+
+    copy(originX = clampedX, originY = clampedRawY - topInsetTiles)
+  end clampedToMap
+
 end Camera
 
 object Camera:
