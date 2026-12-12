@@ -50,7 +50,8 @@ Instead, we maximize multi-core CPU utilization through **two complementary laye
 | **Entity Identity** | `opaque type EntityId = Int` (monotonic counter, never reused). Ownership is **not** bit-packed into `EntityId`. | Keeps identity stable across ownership changes (mind control, capturing neutral structures) so attack orders, homing projectiles, and control groups never break. |
 | **Deterministic Ordering** | Use `scala.collection.immutable.IntMap[A]` for all entity component tables. | `IntMap` iterates in strict ascending `Int` key order (unlike `HashMap`), eliminating hash-order nondeterminism across runs/JVMs. |
 | **State Transitions** | **Phase + Delta/Event Reducer** pattern (`Read -> Emit WorldDelta/GameEvent -> Pure Reducer`). | Eliminates nested `state.copy` spaghetti, guarantees fair simultaneous combat (no ID-order bias), handles chained reactions cleanly, and makes systems trivially unit-testable. |
-| **Command Pipeline** | Lockstep-ready `CommandSource[F]` abstraction from Phase 1. | Local play (`inputDelay = 0`), deterministic replay playback, and future lockstep multiplayer all plug into the exact same interface without touching `core` or the sim loop. |
+| **Command Pipeline** | Lockstep-ready `CommandSource[F]` abstraction from Phase 1. | Local play (`inputDelay = 0`), deterministic replay playback, and network lockstep multiplayer all plug into the exact same interface without touching `core` or the sim loop. |
+| **Multiplayer Topology** | **Lightweight Relay Server** (`modules/server`) + deterministic lockstep over `fs2-io` **TCP (`TCP_NODELAY`)** with Room-Code lobbies and periodic `StateHash` desync checks. | Each client runs the full `core` simulation locally; the server only validates `PlayerId`, aggregates tiny `PlayerCommand` turns, checks `StateHash`, and handles NAT/firewalls cleanly (matching SC2 / AoE2:DE). Wire protocol lives in pure `modules/protocol` so transport is swappable later. |
 | **Visual Renderer** | **JavaFX (OpenJFX)** hardware-accelerated 2D `Canvas` + HUD in a pluggable `renderer` module (Phase 3). | Modern, hardware-accelerated JVM UI with VSync `AnimationTimer` and easy HUD layouts. Swappable later for LibGDX, LWJGL, or a web frontend via `SignallingRef[IO, RenderFrame]`. |
 | **Multi-Core Parallelism** | **Cats Effect 3 `Parallel[F]` (`parTraverse`)** for intra-tick deterministic fork-join + coarse subsystem fibers. | Exploits multi-core CPUs to the max (parallel flow fields, sharded steering/combat, per-player fog of war, concurrent AI & rendering) while keeping `core` 100% pure and preserving bit-identical determinism via deterministic merge order. |
 | **Testing Stack** | `munit` + `munit-cats-effect` + `cats-effect-testkit` (`TestControl`) + `munit-scalacheck`. | Idiomatic Typelevel/CE3 testing: native `IO` suites, instant virtual-time simulation loop tests via `TestControl`, and property-based tests for math & determinism invariants. |
@@ -207,7 +208,64 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 
 ---
 
-## 7. Multi-Module Project Structure
+## 7. Multiplayer Architecture (Lightweight Relay Server)
+
+BlueSky is designed as a **deterministic lockstep multiplayer RTS** backed by a standalone, headless **Lightweight Relay Server**.
+
+### 7.1 Topology & Responsibilities
+- **Clients run the full simulation:** Each player's machine runs the exact same pure `core` simulation at 20 Hz from an identical `(scenarioId, seed, rulesHash)` starting state. Unit positions, HP, projectiles, and map state are **never** streamed over the network—only compact `PlayerCommand`s are exchanged.
+- **What the Relay Server (`modules/server`) DOES:**
+  1. **Room-Code Lobbies:** Hosts multiple concurrent matches in isolated Cats Effect 3 `Supervisor` scopes. Players create a room (receiving a room code) or join an existing room code and ready up.
+  2. **Match Initialization:** Assigns `PlayerId`s (`1..N`), generates the match `seed: Long`, verifies `rulesHash: Long` across clients, sets `inputDelayTicks` and `hashIntervalTicks`, and broadcasts `MatchStart`.
+  3. **Canonical Turn Aggregation & Anti-Spoofing:** Collects `SubmitTurn(tick, commands, stateHashOpt)` from every connected player for turn `T`, enforces that every command's `playerId` matches the authenticated socket (preventing opponent command spoofing), sorts deterministically, and broadcasts `TurnBundle(tick, allCommands)` to all participants.
+  4. **Desync Detection:** Compares periodic `StateHash` values submitted by clients (e.g., every 20 ticks / 1 second). On mismatch, broadcasts `DesyncDetected(tick, hashes)` and saves the match's `ReplayLog` for post-mortem debugging.
+  5. **Disconnect & Timeout Handling:** Detects dropped connections (`EOF`) or stalled turns past a grace timeout and notifies remaining players (`PlayerDisconnected`).
+  6. **Server-Side Replay Recording:** Because the server sees every `TurnBundle`, it can persist a complete `ReplayLog` automatically.
+- **What the Relay Server DOES NOT DO:**
+  - It **never** executes `Simulation.step`, pathfinding, combat, AI, or rendering—keeping per-match CPU and memory footprint minimal and allowing zero JavaFX dependencies on the server.
+
+### 7.2 Transport & Wire Framing (`modules/protocol`)
+- **Transport (v1):** `fs2-io` **TCP with `TCP_NODELAY = true`** (disabling Nagle's algorithm so small turn packets flush immediately). Because lockstep requires every turn in strict order, TCP provides kernel-managed reliability, ordering, NAT/firewall traversal, and clean disconnect detection (matching StarCraft 2 and Age of Empires II: DE).
+- **Binary Framing:** Length-prefixed big-endian binary frames `[4-byte length][1-byte tag][payload]`, with a `ProtocolVersion` check during the initial handshake.
+- **Transport-Agnostic Codecs:** All wire message ADTs (`ClientMessage`, `ServerMessage`) and pure binary codecs live in `modules/protocol` (depending only on `core`), keeping the transport cleanly swappable (e.g., to a redundant-UDP transport later) without changing `core`, `engine`, or room/turn logic.
+
+### 7.3 Lockstep Turn Flow & Input Delay
+
+```mermaid
+sequenceDiagram
+    participant C1 as Client 1 (Player 1)
+    participant S as Lightweight Relay Server
+    participant C2 as Client 2 (Player 2)
+
+    C1->>S: CreateRoom(name, scenarioId)
+    S-->>C1: RoomCreated(roomCode, playerId=1)
+    C2->>S: JoinRoom(roomCode, name)
+    S-->>C1: RoomUpdated(players)
+    S-->>C2: RoomUpdated(players)
+    C1->>S: SetReady(true)
+    C2->>S: SetReady(true)
+    S-->>C1: MatchStart(seed, scenarioId, rulesHash, playerId=1, inputDelay=3)
+    S-->>C2: MatchStart(seed, scenarioId, rulesHash, playerId=2, inputDelay=3)
+
+    Note over C1,C2: Pre-seed empty turns 0..2 and start 20 Hz simulation immediately
+
+    C1->>S: SubmitTurn(tick=3, cmds, stateHashOpt)
+    C2->>S: SubmitTurn(tick=3, cmds, stateHashOpt)
+    Note over S: Validate playerId per socket, sort deterministically,<br/>verify stateHash if present, record ReplayLog
+    S-->>C1: TurnBundle(tick=3, allCommands)
+    S-->>C2: TurnBundle(tick=3, allCommands)
+```
+
+- **Input Delay Buffer:** At match start, `NetworkCommandSource[F]` pre-populates empty turns for ticks `0 .. inputDelay - 1` (default `inputDelay = 3` ticks = `150 ms`). Commands issued locally during tick `T` are stamped for target tick `T + inputDelay` and sent immediately. As long as one-way latency is below `inputDelay * 50 ms`, the simulation runs smoothly at 20 Hz with zero stalls.
+- **Natural Lockstep Stalls:** Because `SimulationEngine[F]` calls `commandSource.commandsForTick(prev.tick)` every tick, if `TurnBundle(T)` has not yet arrived (e.g., due to a TCP retransmit or lagging peer), `NetworkCommandSource[F]` semantically suspends the simulation fiber until `TurnBundle(T)` arrives—never skipping tick `T`—while JavaFX keeps rendering at 60+ FPS and displays the current `NetworkStatus` (`Connected`, `WaitingForTurn`, `Desynced`, `Disconnected`).
+
+### 7.4 Deterministic `StateHash` (`modules/core`)
+- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (e.g., FNV-1a / SplitMix-mixed) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `winner`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
+- Clients report `stateHash` every `hashIntervalTicks` (default `20` ticks = 1 second) inside `SubmitTurn`.
+
+---
+
+## 8. Multi-Module Project Structure
 
 Enforcing architectural boundaries at compile time via `build.sbt`:
 
@@ -217,21 +275,27 @@ blueSky/
 ├── documentation/
 │   └── architecture.md        # This document
 └── modules/
-    ├── core/                  # Pure Scala 3 ONLY (NO cats-effect, NO JavaFX).
-    │                          # Fixed math, Vec2, RNG, GameState, Rules, Phases, Reducer, Pathfinding.
-    ├── engine/                # Depends on: core. Cats Effect 3 + fs2.
-    │                          # CommandSource[F], Fixed-timestep loop, SignallingRef, Topic, Replays.
+    ├── core/                  # Pure Scala 3 ONLY (NO cats-effect, NO JavaFX, NO networking).
+    │                          # Fixed math, Vec2, RNG, GameState, StateHash, Rules, Phases, Reducer, Pathfinding.
+    ├── protocol/              # Pure Scala 3, depends on: core.
+    │                          # Wire message ADTs (ClientMessage, ServerMessage) & versioned binary codecs.
+    ├── engine/                # Depends on: core, protocol. Cats Effect 3 + fs2-io.
+    │                          # CommandSource[F] (Local, Scripted, NetworkCommandSource), Fixed-timestep loop,
+    │                          # SignallingRef, Topic, ParallelStepper, Replays.
+    ├── server/                # Depends on: core, protocol. Cats Effect 3 + fs2-io (NO JavaFX).
+    │                          # Standalone headless Lightweight Relay Server (IOApp): rooms, turn aggregation,
+    │                          # anti-spoofing, StateHash desync detection, server-side ReplayLog.
     ├── ai/                    # Depends on: core, engine.
     │                          # Asynchronous CE3 AI bot fibers reading fog-filtered snapshots.
     ├── renderer/              # Depends on: core, engine. OpenJFX (JavaFX).
-    │                          # Interpolated 2D Canvas, camera pan/zoom, box-select, HUD.
-    └── app/                   # Depends on: all modules.
-                               # IOApp entry point wiring MatchConfig, Engine, AI, and JavaFX.
+    │                          # Interpolated 2D Canvas, camera pan/zoom, box-select, HUD, NetworkStatus overlay.
+    └── app/                   # Depends on: core, engine, ai, renderer, protocol.
+                               # IOApp entry point wiring local skirmish or networked multiplayer client.
 ```
 
 ---
 
-## 8. First Vertical Slice & Phased Roadmap
+## 9. First Vertical Slice & Phased Roadmap
 
 ### Vertical Slice Goal
 Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena that exercises every core RTS engine mechanic, leaving faction themes and gameplay innovations easy to iterate on once playable:
@@ -277,23 +341,38 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - `FogView.forPlayer` (prevents AI maphacking) and asynchronous `SkirmishBot[F]` fiber controlling Red (mining, training, base defense, coordinated `AttackMove` counterattacks) in `Main.scala`.
   - **Test status:** All **17 test suites** across `core`, `engine`, `ai`, and `renderer` passing with zero compiler warnings under `sbt z x`.
 
+### Active Roadmap: Phase 7 — Lightweight Relay Server & Deterministic Lockstep Multiplayer
+
+- [ ] **Phase 7a — Deterministic `StateHash` & Wire Protocol (`modules/core`, `modules/protocol`)**
+  - Add pure `StateHash.compute(state: GameState): Long` and `ScenarioId` / `RulesHash` helpers in `core`.
+  - Create `modules/protocol` with `ClientMessage` / `ServerMessage` ADTs, `ProtocolVersion`, and length-prefixed binary framing/codecs, verified with ScalaCheck round-trip property tests.
+- [ ] **Phase 7b — Headless Lightweight Relay Server (`modules/server`)**
+  - Add `fs2-io` TCP (`TCP_NODELAY`) server `IOApp` with Room-Code lobby management (`CreateRoom`, `JoinRoom`, `SetReady`, `MatchStart`).
+  - Implement per-room lockstep turn aggregation, socket-bound `PlayerId` anti-spoofing, periodic `StateHash` desync detection, disconnect/timeout handling, and server-side `ReplayLog` capture.
+  - Verify with automated loopback integration tests (multiple concurrent rooms, desync detection, disconnect handling).
+- [ ] **Phase 7c — Lockstep Client `NetworkCommandSource[F]` (`modules/engine`)**
+  - Implement `NetworkCommandSource[F]` over `fs2-io` TCP (`TCP_NODELAY`) with pre-seeded input-delay buffer, semantic fiber suspension on late turns, `SignallingRef[F, NetworkStatus]`, and periodic `StateHash` reporting in `SimulationEngine[F]`.
+  - Verify with end-to-end 2-client loopback tests proving bit-identical final `GameState` across two independent `SimulationEngine` instances.
+- [ ] **Phase 7d — Multiplayer Client Wiring & HUD (`modules/app`, `modules/renderer`)**
+  - Add client connection/lobby CLI flags (`--server host:port`, `--create`, `--join <code>`) and local player perspective wiring (Player 1 vs. Player 2 Fog of War & command ownership).
+  - Surface `NetworkStatus` in the JavaFX HUD (`Waiting for opponent...`, `Desync detected`, `Opponent disconnected`).
+
 ---
 
-## 9. Next Directions (Post-Phase 6 Roadmap)
+## 10. Other Future Directions (Post-Phase 7)
 
-Now that the complete pure-functional, multi-core Cats Effect 3 RTS foundation is playable end-to-end, future sessions can pick from four major directions:
+Once networked 1v1 multiplayer is playable end-to-end, future sessions can pick from:
 
 1. **RTS UX & Playability Polish (`modules/renderer`):**
    - Click-to-place buildings from Workers with green/red tile footprint previews (`Supply Depot`, `Barracks`, `Factory`).
    - Interactive **Minimap** (click/drag to jump camera, showing Fog of War & unit blips).
    - Control Groups (`Ctrl+1..9` / `1..9`) and a bottom **Command Card** HUD.
+   - Persistent replay file save/load + **JavaFX Replay Viewer** (pause, 2x/4x speed, scrubbing).
 2. **Gameplay Innovation & Asymmetric Factions (`modules/core`):**
    - Active abilities & timed buffs (`ActiveBuff`s: cloaking/detection, shields, dash/blink, area denial, or original BlueSky mechanics).
    - A truly asymmetric 2nd faction with distinct economy/building mechanics.
    - High-ground vision & combat advantage, capturable neutral objectives/watchtowers.
-3. **Multiplayer & Replay Playback (`modules/engine` & `modules/renderer`):**
-   - **Deterministic Lockstep Multiplayer** over `fs2-io` TCP/UDP (`NetworkCommandSource[IO]` + periodic state-hash desync detection).
-   - Persistent replay file save/load + **JavaFX Replay Viewer** (pause, 2x/4x speed, scrubbing).
-4. **Scale & AI Depth (`modules/core` & `modules/ai`):**
+3. **Scale, Transport & AI Depth (`modules/core`, `modules/ai`, `modules/server`):**
    - Flow-Field LRU cache keyed by `(goalTile, obstacleVersion)` + 500-unit multi-core performance benchmarks.
    - Smarter AI bots (expanding to natural bases, constructing buildings, scouting, microing damaged units).
+   - Optional redundant-UDP transport behind `modules/protocol` if lower packet-loss recovery latency is needed on lossy Wi-Fi.
