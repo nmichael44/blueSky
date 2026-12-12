@@ -31,6 +31,8 @@ object StateHash:
   private inline val TagTrue = 1
   private inline val TagGround = 0
   private inline val TagAir = 1
+  private inline val TagMinerals = 0
+  private inline val TagGas = 1
   private inline val SectionPlayers = 1
   private inline val SectionEntities = 2
   private inline val SectionVitals = 3
@@ -260,7 +262,11 @@ object StateHash:
           int(v)
     end optionInt
 
-    def resourceKind(kind: ResourceKind): Unit = int(kind.tag)
+    def resourceKind(kind: ResourceKind): Unit =
+      kind match
+        case ResourceKind.Minerals => int(TagMinerals)
+        case ResourceKind.Gas => int(TagGas)
+    end resourceKind
 
     def unitOrder(order: UnitOrder): Unit =
       int(order.tag)

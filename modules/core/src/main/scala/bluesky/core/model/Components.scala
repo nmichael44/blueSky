@@ -97,14 +97,9 @@ object OrderQueue:
   val Empty: OrderQueue = OrderQueue(Vector.empty)
 end OrderQueue
 
-enum ResourceKind(val tag: Int) derives CanEqual:
-  case Minerals extends ResourceKind(ResourceKind.TagMinerals)
-  case Gas extends ResourceKind(ResourceKind.TagGas)
-end ResourceKind
-
-object ResourceKind:
-  inline val TagMinerals = 1
-  inline val TagGas = 2
+enum ResourceKind derives CanEqual:
+  case Minerals
+  case Gas
 end ResourceKind
 
 final case class ResourceNode(
