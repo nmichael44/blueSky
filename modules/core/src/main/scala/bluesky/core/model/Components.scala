@@ -2,9 +2,14 @@ package bluesky.core.model
 
 import bluesky.core.math.{ Fixed, Vec2 }
 
-enum MovementLayer derives CanEqual:
-  case Ground
-  case Air
+enum MovementLayer(val tag: Int) derives CanEqual:
+  case Ground extends MovementLayer(MovementLayer.TagGround)
+  case Air extends MovementLayer(MovementLayer.TagAir)
+end MovementLayer
+
+object MovementLayer:
+  inline val TagGround = 1
+  inline val TagAir = 2
 end MovementLayer
 
 final case class Transform(

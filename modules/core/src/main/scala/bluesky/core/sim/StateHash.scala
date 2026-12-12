@@ -29,8 +29,6 @@ object StateHash:
   private inline val TagSome = 1
   private inline val TagFalse = 0
   private inline val TagTrue = 1
-  private inline val TagGround = 0
-  private inline val TagAir = 1
   private inline val SectionPlayers = 1
   private inline val SectionEntities = 2
   private inline val SectionVitals = 3
@@ -171,7 +169,7 @@ object StateHash:
       h.fixed(spec.moveSpeed)
       h.fixed(spec.radius)
       h.int(spec.supplyCost)
-      h.int(if spec.layer == MovementLayer.Ground then TagGround else TagAir)
+      h.int(spec.layer.tag)
       h.int(spec.mineralCost)
       h.int(spec.gasCost)
       h.int(spec.buildTicks)

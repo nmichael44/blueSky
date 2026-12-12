@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
 final case class CombatShardResult(
@@ -142,14 +143,21 @@ object CombatPhase:
   ): Option[(EntityId, EntityBase)] =
     val currentOrder: Option[UnitOrder] = state.orders.get(attackerId.value).flatMap(_.current)
     currentOrder match
-      case Some(UnitOrder.Attack(targetId)) =>
-        state.entityOf(targetId)
-          .filter(other => isHostileLivingTarget(attackerBase.owner, targetId, other, state))
-          .map(targetId -> _)
-      case Some(UnitOrder.MoveTo(_)) | Some(UnitOrder.Gather(_)) | Some(UnitOrder.Build(_, _)) =>
-        None
-      case Some(UnitOrder.AttackMove(_)) | Some(UnitOrder.Stop) | None =>
+      case None =>
         findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
+      case Some(order) =>
+        (order.tag: @switch) match
+          case UnitOrder.TagAttack =>
+            val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
+            state.entityOf(targetId)
+              .filter(other => isHostileLivingTarget(attackerBase.owner, targetId, other, state))
+              .map(targetId -> _)
+          case UnitOrder.TagMoveTo | UnitOrder.TagGather | UnitOrder.TagBuild =>
+            None
+          case UnitOrder.TagAttackMove | UnitOrder.TagStop =>
+            findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
+          case other =>
+            throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
   end resolveTarget
 
   private def isHostileLivingTarget(

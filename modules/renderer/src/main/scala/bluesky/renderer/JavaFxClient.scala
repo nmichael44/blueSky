@@ -20,6 +20,7 @@ import javafx.scene.layout.StackPane
 import javafx.scene.paint.Color
 import javafx.scene.text.Font
 import javafx.stage.Stage
+import scala.annotation.switch
 
 /** Hardware-accelerated JavaFX 2D RTS client reading lock-free `RenderFrame` snapshots from CE3. */
 object JavaFxClient:
@@ -406,10 +407,11 @@ object JavaFxClient:
       while tx <= endX do
         val tile = map.tiles(map.indexOf(tx, ty))
         val (sx, sy) = camera.worldToScreen(tx.toDouble, ty.toDouble)
-        val fill: Color = tile.terrain match
-          case TerrainKind.Walkable    => WalkableColor
-          case TerrainKind.Unbuildable => UnbuildableColor
-          case TerrainKind.Blocked     => BlockedColor
+        val fill: Color = (tile.terrain.tag: @switch) match
+          case TerrainKind.TagWalkable    => WalkableColor
+          case TerrainKind.TagUnbuildable => UnbuildableColor
+          case TerrainKind.TagBlocked     => BlockedColor
+          case other                      => throw IllegalStateException(s"Unhandled TerrainKind tag: $other")
         gc.setFill(fill)
         gc.fillRect(sx, sy, tilePx, tilePx)
         gc.setStroke(GridLineColor)
@@ -499,9 +501,10 @@ object JavaFxClient:
 
         frame.current.resources.get(rawId) match
           case Some(resNode) =>
-            val resColor: Color = resNode.kind match
-              case ResourceKind.Minerals => MineralColor
-              case ResourceKind.Gas      => GasColor
+            val resColor: Color = (resNode.kind.tag: @switch) match
+              case ResourceKind.TagMinerals => MineralColor
+              case ResourceKind.TagGas      => GasColor
+              case other                    => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
             gc.setFill(resColor)
             val xs: Array[Double] = Array(sx, sx + radiusPx, sx, sx - radiusPx)
             val ys: Array[Double] = Array(sy - radiusPx, sy, sy + radiusPx, sy)

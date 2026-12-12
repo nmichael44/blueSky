@@ -8,18 +8,36 @@ import java.nio.charset.StandardCharsets
 import scala.annotation.switch
 
 /** Structured failure returned when decoding a malformed or unsupported wire frame. */
-enum CodecError(val message: String) derives CanEqual:
-  case EmptyFrame extends CodecError("Frame payload is empty")
+enum CodecError(val tag: Int, val message: String) derives CanEqual:
+  case EmptyFrame extends CodecError(CodecError.TagEmptyFrame, "Frame payload is empty")
   case FrameTooLarge(size: Int, maxAllowed: Int)
-      extends CodecError(s"Frame size $size exceeds maximum allowed $maxAllowed bytes")
-  case NegativeLength(length: Int) extends CodecError(s"Negative length prefix: $length")
+      extends CodecError(CodecError.TagFrameTooLarge, s"Frame size $size exceeds maximum allowed $maxAllowed bytes")
+  case NegativeLength(length: Int)
+      extends CodecError(CodecError.TagNegativeLength, s"Negative length prefix: $length")
   case FrameLengthMismatch(expected: Int, actual: Int)
-      extends CodecError(s"Frame length header $expected does not match payload size $actual")
+      extends CodecError(
+        CodecError.TagFrameLengthMismatch,
+        s"Frame length header $expected does not match payload size $actual",
+      )
   case CollectionTooLarge(size: Int, maxAllowed: Int)
-      extends CodecError(s"Collection size $size exceeds maximum allowed $maxAllowed")
-  case UnknownTag(context: String, tag: Int) extends CodecError(s"Unknown $context tag: $tag")
-  case UnexpectedEof(context: String) extends CodecError(s"Unexpected end of input while reading $context")
-  case TrailingBytes(remaining: Int) extends CodecError(s"Unexpected $remaining trailing bytes in frame")
+      extends CodecError(CodecError.TagCollectionTooLarge, s"Collection size $size exceeds maximum allowed $maxAllowed")
+  case UnknownTag(context: String, unknownTag: Int)
+      extends CodecError(CodecError.TagUnknownTag, s"Unknown $context tag: $unknownTag")
+  case UnexpectedEof(context: String)
+      extends CodecError(CodecError.TagUnexpectedEof, s"Unexpected end of input while reading $context")
+  case TrailingBytes(remaining: Int)
+      extends CodecError(CodecError.TagTrailingBytes, s"Unexpected $remaining trailing bytes in frame")
+end CodecError
+
+object CodecError:
+  inline val TagEmptyFrame = 1
+  inline val TagFrameTooLarge = 2
+  inline val TagNegativeLength = 3
+  inline val TagFrameLengthMismatch = 4
+  inline val TagCollectionTooLarge = 5
+  inline val TagUnknownTag = 6
+  inline val TagUnexpectedEof = 7
+  inline val TagTrailingBytes = 8
 end CodecError
 
 /** Pure, deterministic, length-prefixed big-endian binary codec for BlueSky wire messages.

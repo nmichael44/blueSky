@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.model.*
 import bluesky.core.world.{ SpatialGrid, VisionGrid }
+import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
 object Simulation:
@@ -84,44 +85,47 @@ object CommandPhase:
     val events = Vector.newBuilder[GameEvent]
 
     ordered.foreach: cmd =>
-      cmd.payload match
-        case CommandPayload.SpawnUnit(kind, pos) =>
-          deltas += WorldDelta.SpawnEntity(kind, cmd.playerId, pos)
+      (cmd.payload.tag: @switch) match
+        case CommandPayload.TagSpawnUnit =>
+          val p: CommandPayload.SpawnUnit = cmd.payload.asInstanceOf[CommandPayload.SpawnUnit]
+          deltas += WorldDelta.SpawnEntity(p.kind, cmd.playerId, p.position)
 
-        case CommandPayload.SpawnResourceNode(kind, pos, amount) =>
-          deltas += WorldDelta.SpawnResource(kind, pos, amount)
+        case CommandPayload.TagSpawnResourceNode =>
+          val p: CommandPayload.SpawnResourceNode = cmd.payload.asInstanceOf[CommandPayload.SpawnResourceNode]
+          deltas += WorldDelta.SpawnResource(p.kind, p.position, p.amount)
 
-        case CommandPayload.IssueOrder(entityIds, order, queued) =>
-          entityIds.foreach: entityId =>
+        case CommandPayload.TagIssueOrder =>
+          val p: CommandPayload.IssueOrder = cmd.payload.asInstanceOf[CommandPayload.IssueOrder]
+          p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId =>
-                order match
-                  case UnitOrder.Gather(resourceId) =>
-                    if rules.specOf(base.kind).exists(_.isWorker) && state.resources.contains(resourceId.value) then
-                      val harvester: HarvesterState = HarvesterState(
-                        resourceId = resourceId,
-                        dropoffId = None,
-                        carryingKind = None,
-                        carryingAmount = 0,
-                        stage = HarvestStage.MovingToResource,
-                      )
-                      deltas += WorldDelta.SetHarvesterState(entityId, Some(harvester))
-                      events += GameEvent.OrderIssued(entityId, order, queued = false)
-                    else
-                      events += GameEvent.CommandRejected(cmd.playerId, s"Cannot gather with entity ${entityId.value}")
-
-                  case _ =>
-                    if !queued && state.harvesters.contains(entityId.value) then
-                      deltas += WorldDelta.SetHarvesterState(entityId, None)
-                    val existing: OrderQueue = state.orders.getOrElse(entityId.value, OrderQueue.Empty)
-                    val updated: OrderQueue = if queued then existing.enqueue(order) else existing.replace(order)
-                    deltas += WorldDelta.SetOrderQueue(entityId, updated)
-                    events += GameEvent.OrderIssued(entityId, order, queued)
+                if p.order.tag == UnitOrder.TagGather then
+                  val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
+                  if rules.specOf(base.kind).exists(_.isWorker) && state.resources.contains(gather.resourceId.value) then
+                    val harvester: HarvesterState = HarvesterState(
+                      resourceId = gather.resourceId,
+                      dropoffId = None,
+                      carryingKind = None,
+                      carryingAmount = 0,
+                      stage = HarvestStage.MovingToResource,
+                    )
+                    deltas += WorldDelta.SetHarvesterState(entityId, Some(harvester))
+                    events += GameEvent.OrderIssued(entityId, p.order, queued = false)
+                  else
+                    events += GameEvent.CommandRejected(cmd.playerId, s"Cannot gather with entity ${entityId.value}")
+                else
+                  if !p.queued && state.harvesters.contains(entityId.value) then
+                    deltas += WorldDelta.SetHarvesterState(entityId, None)
+                  val existing: OrderQueue = state.orders.getOrElse(entityId.value, OrderQueue.Empty)
+                  val updated: OrderQueue = if p.queued then existing.enqueue(p.order) else existing.replace(p.order)
+                  deltas += WorldDelta.SetOrderQueue(entityId, updated)
+                  events += GameEvent.OrderIssued(entityId, p.order, p.queued)
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot order entity ${entityId.value}")
 
-        case CommandPayload.StopUnits(entityIds) =>
-          entityIds.foreach: entityId =>
+        case CommandPayload.TagStopUnits =>
+          val p: CommandPayload.StopUnits = cmd.payload.asInstanceOf[CommandPayload.StopUnits]
+          p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId =>
                 if state.harvesters.contains(entityId.value) then
@@ -131,14 +135,20 @@ object CommandPhase:
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot stop entity ${entityId.value}")
 
-        case CommandPayload.TrainUnit(buildingId, unitKind) =>
-          handleTrainUnit(state, cmd.playerId, buildingId, unitKind, rules, deltas, events)
+        case CommandPayload.TagTrainUnit =>
+          val p: CommandPayload.TrainUnit = cmd.payload.asInstanceOf[CommandPayload.TrainUnit]
+          handleTrainUnit(state, cmd.playerId, p.buildingId, p.unitKind, rules, deltas, events)
 
-        case CommandPayload.PlaceBuilding(workerId, buildingKind, anchor) =>
-          handlePlaceBuilding(state, cmd.playerId, workerId, buildingKind, anchor, rules, deltas, events)
+        case CommandPayload.TagPlaceBuilding =>
+          val p: CommandPayload.PlaceBuilding = cmd.payload.asInstanceOf[CommandPayload.PlaceBuilding]
+          handlePlaceBuilding(state, cmd.playerId, p.workerId, p.buildingKind, p.anchor, rules, deltas, events)
 
-        case CommandPayload.DebugDealDamage(target, amount) =>
-          deltas += WorldDelta.DealDamage(target, amount)
+        case CommandPayload.TagDebugDealDamage =>
+          val p: CommandPayload.DebugDealDamage = cmd.payload.asInstanceOf[CommandPayload.DebugDealDamage]
+          deltas += WorldDelta.DealDamage(p.target, p.amount)
+
+        case other =>
+          throw IllegalStateException(s"Unhandled CommandPayload tag: $other")
 
     (deltas.result(), events.result())
   end run

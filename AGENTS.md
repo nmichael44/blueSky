@@ -3,7 +3,7 @@
 > **Start of Session:** Always read `documentation/architecture.md` before designing or implementing new subsystems so every change aligns with BlueSky's core architecture, invariants, and phased roadmap.
 
 ## Project Structure & Module Boundaries
-- **Multi-Module Layout:** `core`, `engine`, `ai`, `renderer`, `app`.
+- **Multi-Module Layout:** `core`, `protocol`, `engine`, `server`, `ai`, `renderer`, `app`.
 - **Strict Purity in `core`:** `modules/core` must remain **100% pure Scala 3** with **zero** `cats-effect` / `IO`, graphics, networking, wall-clock time, or `scala.util.Random` dependencies.
 - **Deterministic Math & Ordering:**
   - Use `Fixed` (`opaque type Fixed = Long`, 48.16 fixed-point) for all simulation coordinates, velocities, ranges, and physics—never `Float` or `Double` in `core`.
@@ -33,6 +33,7 @@
 - **No Magic Constants (`private inline val`):** Never hardcode literal values (e.g., `65536`, `20`, `128`, `50`) directly inside logical expressions or physics formulas. Define them as well-named, descriptive constants at the top of the enclosing object or class, using `private inline val` (without a widened type ascription, as Scala 3 requires a literal singleton type) for all compile-time primitive/String constants so the compiler inlines them directly into bytecode (e.g., `private inline val TicksPerSecond = 20`). Use `private val` with an explicit type ascription for non-constant expressions (e.g., `BigInt`, `FiniteDuration`).
 - **Explicit Type Ascriptions:** Always use explicit type ascriptions for all class, trait, and object members (both public and private constants, variables, and helper definitions), except `inline val` compile-time constants where Scala 3 requires omitting the widened type (e.g., `private inline val FractionalBits = 16`).
 - **Prefer `val` Over `def` for Reusable Effect Values (`F[A]`):** Because Cats Effect `F[A]` values are referentially transparent descriptions of effects, define parameterless, reusable effect actions as `val` rather than `def` (e.g., `private val sleepOneTick: F[Unit] = temporal.sleep(TickDuration)`).
+- **O(1) `@switch` Dispatch on Enums (`val tag: Int`):** Because Scala compiles pattern matches on parameterized ADTs to linear `if`/`else` chains, give all `enum`s an explicit `val tag: Int` parameter backed by companion `inline val Tag*` constants, and dispatch via `(value.tag: @switch) match` followed by `.asInstanceOf[...]` so the compiler emits an O(1) JVM `tableswitch` jump table.
 
 ## Testing Guidelines
 - **Testing Stack:** Use `munit`, `munit-cats-effect` (`CatsEffectSuite`), `cats-effect-testkit` (`TestControl` for virtual-time loop tests), and `munit-scalacheck` (property-based tests for `Fixed` math, RNG, and replay determinism).

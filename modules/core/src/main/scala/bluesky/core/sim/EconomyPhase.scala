@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import scala.annotation.switch
 
 /** Pure economy phase: construction progress, unit production queues, and worker harvesting FSM. */
 object EconomyPhase:
@@ -80,8 +81,8 @@ object EconomyPhase:
         val workerId: EntityId = EntityId(rawId)
         val workerPos: Vec2 = worker.transform.position
 
-        harvester.stage match
-          case HarvestStage.MovingToResource =>
+        (harvester.stage.tag: @switch) match
+          case HarvestStage.TagMovingToResource =>
             (state.entityOf(harvester.resourceId), state.resources.get(harvester.resourceId.value)) match
               case (Some(resBase), Some(resNode)) if !resNode.isDepleted =>
                 val reach: Fixed = worker.transform.radius + resBase.transform.radius + HarvestReachMargin
@@ -97,7 +98,8 @@ object EconomyPhase:
                 deltas += WorldDelta.SetHarvesterState(workerId, None)
                 deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
 
-          case HarvestStage.Gathering(ticksRemaining) =>
+          case HarvestStage.TagGathering =>
+            val ticksRemaining: Int = harvester.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining
             state.resources.get(harvester.resourceId.value) match
               case Some(resNode) if !resNode.isDepleted =>
                 if ticksRemaining > CompleteThreshold then
@@ -128,7 +130,7 @@ object EconomyPhase:
               case _ =>
                 deltas += WorldDelta.SetHarvesterState(workerId, None)
 
-          case HarvestStage.ReturningToDropoff =>
+          case HarvestStage.TagReturningToDropoff =>
             val dropoffOpt: Option[(EntityId, EntityBase)] =
               harvester.dropoffId
                 .flatMap(id => state.entityOf(id).filter(b => b.owner == worker.owner && !state.underConstruction.contains(id.value)).map(id -> _))
@@ -140,9 +142,10 @@ object EconomyPhase:
                 if workerPos.distanceSquaredTo(dropoffBase.transform.position) <= reach.squared then
                   harvester.carryingKind.foreach: kind =>
                     if harvester.carryingAmount > ZeroAmount then
-                      val (m, g) = kind match
-                        case ResourceKind.Minerals => (harvester.carryingAmount, ZeroAmount)
-                        case ResourceKind.Gas      => (ZeroAmount, harvester.carryingAmount)
+                      val (m, g) = (kind.tag: @switch) match
+                        case ResourceKind.TagMinerals => (harvester.carryingAmount, ZeroAmount)
+                        case ResourceKind.TagGas      => (ZeroAmount, harvester.carryingAmount)
+                        case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
                       deltas += WorldDelta.AddResources(worker.owner, m, g)
                       events += GameEvent.ResourcesDeposited(worker.owner, kind, harvester.carryingAmount)
                   val updatedHarvester: HarvesterState = harvester.copy(
@@ -158,6 +161,9 @@ object EconomyPhase:
                   ensureMovingToward(workerId, dropoffBase.transform.position, state, deltas)
               case None =>
                 deltas += WorldDelta.SetHarvesterState(workerId, None)
+
+          case other =>
+            throw IllegalStateException(s"Unhandled HarvestStage tag: $other")
   end stepHarvesters
 
   private def ensureMovingToward(

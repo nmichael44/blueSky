@@ -3,6 +3,7 @@ package bluesky.core.sim
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.world.{ FlowField, StaticMap }
+import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
 
 final case class MovementShardResult(
@@ -44,11 +45,12 @@ object MovementPhase:
     val builder = Vector.newBuilder[TileCoord]
 
     state.orders.foreach: (rawId, queue) =>
-      val targetOpt: Option[Vec2] = queue.current match
-        case Some(UnitOrder.MoveTo(target))     => Some(target)
-        case Some(UnitOrder.AttackMove(target)) => Some(target)
-        case Some(UnitOrder.Attack(targetId))   => state.entityOf(targetId).map(_.transform.position)
-        case _                                  => None
+      val targetOpt: Option[Vec2] = queue.current.flatMap: order =>
+        (order.tag: @switch) match
+          case UnitOrder.TagMoveTo     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
+          case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
+          case UnitOrder.TagAttack     => state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
+          case _                       => None
       targetOpt.foreach: target =>
         state.entities.get(rawId).foreach: base =>
           val isGround: Boolean = rules.specOf(base.kind).exists(_.layer == MovementLayer.Ground)
@@ -89,11 +91,14 @@ object MovementPhase:
         val queue: OrderQueue = state.orders.getOrElse(rawId, OrderQueue.Empty)
         val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state, rules)
 
-        queue.current match
-          case Some(UnitOrder.MoveTo(target)) =>
+        val activeTag: Int = queue.current.map(_.tag).getOrElse(UnitOrder.TagStop)
+        (activeTag: @switch) match
+          case UnitOrder.TagMoveTo =>
+            val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.MoveTo].target
             stepToward(rawId, base, spec, target, queue, popOnArrival = true, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
 
-          case Some(UnitOrder.AttackMove(target)) =>
+          case UnitOrder.TagAttackMove =>
+            val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.AttackMove].target
             val engagedEnemy: Option[(EntityId, EntityBase)] =
               spec.weapon.flatMap(w => CombatPhase.findNearestEnemy(base, w.acquisitionRange, state))
             engagedEnemy match
@@ -106,7 +111,8 @@ object MovementPhase:
               case None =>
                 stepToward(rawId, base, spec, target, queue, popOnArrival = true, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
 
-          case Some(UnitOrder.Attack(targetId)) =>
+          case UnitOrder.TagAttack =>
+            val targetId: EntityId = queue.current.get.asInstanceOf[UnitOrder.Attack].targetId
             state.entityOf(targetId) match
               case Some(targetBase) if state.vitals.get(targetId.value).exists(_.isAlive) =>
                 val weaponRange: Fixed = spec.weapon.map(_.range).getOrElse(Fixed.Zero) + base.transform.radius + targetBase.transform.radius
@@ -204,10 +210,10 @@ object MovementPhase:
     map: StaticMap,
     flowFields: Map[TileCoord, FlowField],
   ): Vec2 =
-    layer match
-      case MovementLayer.Air =>
+    (layer.tag: @switch) match
+      case MovementLayer.TagAir =>
         (target - pos).normalized
-      case MovementLayer.Ground =>
+      case MovementLayer.TagGround =>
         val currentTile: TileCoord = map.worldToTile(pos)
         val goalTile: TileCoord = map.worldToTile(target)
         if currentTile == goalTile then (target - pos).normalized
@@ -219,6 +225,8 @@ object MovementPhase:
                 case None           => (target - pos).normalized
             case None =>
               (target - pos).normalized
+      case other =>
+        throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end computeMoveDirection
 
   private def computeSeparation(
@@ -274,10 +282,10 @@ object MovementPhase:
     dynamicBlocked: BitSet,
   ): Vec2 =
     val fullTarget: Vec2 = map.clampToBounds(origin + delta, radius)
-    layer match
-      case MovementLayer.Air =>
+    (layer.tag: @switch) match
+      case MovementLayer.TagAir =>
         fullTarget
-      case MovementLayer.Ground =>
+      case MovementLayer.TagGround =>
         if canOccupy(fullTarget, radius, map, dynamicBlocked) then fullTarget
         else
           val slideX: Vec2 = map.clampToBounds(Vec2(origin.x + delta.x, origin.y), radius)
@@ -286,6 +294,8 @@ object MovementPhase:
             val slideY: Vec2 = map.clampToBounds(Vec2(origin.x, origin.y + delta.y), radius)
             if !delta.y.isZero && canOccupy(slideY, radius, map, dynamicBlocked) then slideY
             else origin
+      case other =>
+        throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end resolveMove
 
   private def canOccupy(
