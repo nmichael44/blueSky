@@ -53,9 +53,17 @@ lazy val core = project
     commonSettings,
   )
 
+lazy val protocol = project
+  .in(file("modules/protocol"))
+  .dependsOn(core)
+  .settings(
+    name := "bluesky-protocol",
+    commonSettings,
+  )
+
 lazy val engine = project
   .in(file("modules/engine"))
-  .dependsOn(core)
+  .dependsOn(core, protocol)
   .settings(
     name := "bluesky-engine",
     commonSettings,
@@ -83,7 +91,7 @@ lazy val renderer = project
 
 lazy val app = project
   .in(file("modules/app"))
-  .dependsOn(core, engine, ai, renderer)
+  .dependsOn(core, protocol, engine, ai, renderer)
   .settings(
     name := "bluesky-app",
     commonSettings,
@@ -98,7 +106,7 @@ lazy val app = project
 
 lazy val root = project
   .in(file("."))
-  .aggregate(core, engine, ai, renderer, app)
+  .aggregate(core, protocol, engine, ai, renderer, app)
   .settings(
     name := "blueSky",
     publish / skip := true,
