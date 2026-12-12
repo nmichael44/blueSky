@@ -19,13 +19,13 @@ enum CommandPayload(val tag: Int) derives CanEqual:
 end CommandPayload
 
 object CommandPayload:
-  inline val TagSpawnUnit = 1
-  inline val TagSpawnResourceNode = 2
-  inline val TagIssueOrder = 3
-  inline val TagStopUnits = 4
-  inline val TagTrainUnit = 5
-  inline val TagPlaceBuilding = 6
-  inline val TagDebugDealDamage = 7
+  inline val TagSpawnUnit = 0
+  inline val TagSpawnResourceNode = 1
+  inline val TagIssueOrder = 2
+  inline val TagStopUnits = 3
+  inline val TagTrainUnit = 4
+  inline val TagPlaceBuilding = 5
+  inline val TagDebugDealDamage = 6
 end CommandPayload
 
 final case class PlayerCommand(
@@ -89,26 +89,26 @@ enum WorldDelta(val tag: Int) derives CanEqual:
 end WorldDelta
 
 object WorldDelta:
-  inline val TagSpawnEntity = 1
-  inline val TagSpawnResource = 2
-  inline val TagSetOrderQueue = 3
-  inline val TagBatchUpdateMovement = 4
-  inline val TagSetCombatState = 5
-  inline val TagSpawnProjectile = 6
-  inline val TagBatchUpdateProjectiles = 7
-  inline val TagSpendResources = 8
-  inline val TagAddResources = 9
-  inline val TagStartBuilding = 10
-  inline val TagSetConstructionState = 11
-  inline val TagSetProductionQueue = 12
-  inline val TagSetHarvesterState = 13
-  inline val TagDepleteResource = 14
-  inline val TagDealDamage = 15
-  inline val TagDestroyEntity = 16
-  inline val TagSetSpatialGrid = 17
-  inline val TagSetFogOfWar = 18
-  inline val TagSetWinner = 19
-  inline val TagAdvanceTick = 20
+  inline val TagSpawnEntity = 0
+  inline val TagSpawnResource = 1
+  inline val TagSetOrderQueue = 2
+  inline val TagBatchUpdateMovement = 3
+  inline val TagSetCombatState = 4
+  inline val TagSpawnProjectile = 5
+  inline val TagBatchUpdateProjectiles = 6
+  inline val TagSpendResources = 7
+  inline val TagAddResources = 8
+  inline val TagStartBuilding = 9
+  inline val TagSetConstructionState = 10
+  inline val TagSetProductionQueue = 11
+  inline val TagSetHarvesterState = 12
+  inline val TagDepleteResource = 13
+  inline val TagDealDamage = 14
+  inline val TagDestroyEntity = 15
+  inline val TagSetSpatialGrid = 16
+  inline val TagSetFogOfWar = 17
+  inline val TagSetWinner = 18
+  inline val TagAdvanceTick = 19
 end WorldDelta
 
 /** External domain notifications emitted during a tick for UI, audio, VFX, and telemetry. */
@@ -144,18 +144,18 @@ enum GameEvent(val tag: Int) derives CanEqual:
 end GameEvent
 
 object GameEvent:
-  inline val TagEntitySpawned = 1
-  inline val TagOrderIssued = 2
-  inline val TagEntityDestroyed = 3
-  inline val TagWeaponFired = 4
-  inline val TagProjectileImpacted = 5
-  inline val TagBuildingStarted = 6
-  inline val TagBuildingCompleted = 7
-  inline val TagResourcesDeposited = 8
-  inline val TagInsufficientResources = 9
-  inline val TagSupplyBlocked = 10
-  inline val TagTechPrerequisiteMissing = 11
-  inline val TagPlacementBlocked = 12
-  inline val TagMatchWon = 13
-  inline val TagCommandRejected = 14
+  inline val TagEntitySpawned = 0
+  inline val TagOrderIssued = 1
+  inline val TagEntityDestroyed = 2
+  inline val TagWeaponFired = 3
+  inline val TagProjectileImpacted = 4
+  inline val TagBuildingStarted = 5
+  inline val TagBuildingCompleted = 6
+  inline val TagResourcesDeposited = 7
+  inline val TagInsufficientResources = 8
+  inline val TagSupplyBlocked = 9
+  inline val TagTechPrerequisiteMissing = 10
+  inline val TagPlacementBlocked = 11
+  inline val TagMatchWon = 12
+  inline val TagCommandRejected = 13
 end GameEvent

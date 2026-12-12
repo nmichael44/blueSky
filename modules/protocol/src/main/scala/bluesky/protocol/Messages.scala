@@ -37,10 +37,10 @@ enum DisconnectReason(val tag: Int) derives CanEqual:
 end DisconnectReason
 
 object DisconnectReason:
-  inline val TagClientClosed = 1
-  inline val TagTurnTimeout = 2
-  inline val TagProtocolError = 3
-  inline val TagRoomClosed = 4
+  inline val TagClientClosed = 0
+  inline val TagTurnTimeout = 1
+  inline val TagProtocolError = 2
+  inline val TagRoomClosed = 3
 end DisconnectReason
 
 /** Messages sent from a game client to the Lightweight Relay Server. */
@@ -60,12 +60,12 @@ enum ClientMessage(val tag: Int) derives CanEqual:
 end ClientMessage
 
 object ClientMessage:
-  inline val TagHello = 1
-  inline val TagCreateRoom = 2
-  inline val TagJoinRoom = 3
-  inline val TagSetReady = 4
-  inline val TagSubmitTurn = 5
-  inline val TagPing = 6
+  inline val TagHello = 0
+  inline val TagCreateRoom = 1
+  inline val TagJoinRoom = 2
+  inline val TagSetReady = 3
+  inline val TagSubmitTurn = 4
+  inline val TagPing = 5
 end ClientMessage
 
 /** Messages sent from the Lightweight Relay Server to a game client. */
@@ -99,13 +99,13 @@ enum ServerMessage(val tag: Int) derives CanEqual:
 end ServerMessage
 
 object ServerMessage:
-  inline val TagWelcome = 1
-  inline val TagRoomCreated = 2
-  inline val TagRoomUpdated = 3
-  inline val TagMatchStart = 4
-  inline val TagTurnBundle = 5
-  inline val TagDesyncDetected = 6
-  inline val TagPlayerDisconnected = 7
-  inline val TagPong = 8
-  inline val TagProtocolError = 9
+  inline val TagWelcome = 0
+  inline val TagRoomCreated = 1
+  inline val TagRoomUpdated = 2
+  inline val TagMatchStart = 3
+  inline val TagTurnBundle = 4
+  inline val TagDesyncDetected = 5
+  inline val TagPlayerDisconnected = 6
+  inline val TagPong = 7
+  inline val TagProtocolError = 8
 end ServerMessage

@@ -30,14 +30,14 @@ enum CodecError(val tag: Int, val message: String) derives CanEqual:
 end CodecError
 
 object CodecError:
-  inline val TagEmptyFrame = 1
-  inline val TagFrameTooLarge = 2
-  inline val TagNegativeLength = 3
-  inline val TagFrameLengthMismatch = 4
-  inline val TagCollectionTooLarge = 5
-  inline val TagUnknownTag = 6
-  inline val TagUnexpectedEof = 7
-  inline val TagTrailingBytes = 8
+  inline val TagEmptyFrame = 0
+  inline val TagFrameTooLarge = 1
+  inline val TagNegativeLength = 2
+  inline val TagFrameLengthMismatch = 3
+  inline val TagCollectionTooLarge = 4
+  inline val TagUnknownTag = 5
+  inline val TagUnexpectedEof = 6
+  inline val TagTrailingBytes = 7
 end CodecError
 
 /** Pure, deterministic, length-prefixed big-endian binary codec for BlueSky wire messages.

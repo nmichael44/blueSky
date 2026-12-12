@@ -8,8 +8,8 @@ enum MovementLayer(val tag: Int) derives CanEqual:
 end MovementLayer
 
 object MovementLayer:
-  inline val TagGround = 1
-  inline val TagAir = 2
+  inline val TagGround = 0
+  inline val TagAir = 1
 end MovementLayer
 
 final case class Transform(
@@ -47,12 +47,12 @@ enum UnitOrder(val tag: Int) derives CanEqual:
 end UnitOrder
 
 object UnitOrder:
-  inline val TagStop = 1
-  inline val TagMoveTo = 2
-  inline val TagAttack = 3
-  inline val TagAttackMove = 4
-  inline val TagGather = 5
-  inline val TagBuild = 6
+  inline val TagStop = 0
+  inline val TagMoveTo = 1
+  inline val TagAttack = 2
+  inline val TagAttackMove = 3
+  inline val TagGather = 4
+  inline val TagBuild = 5
 end UnitOrder
 
 final case class WeaponSpec(
@@ -108,8 +108,8 @@ enum ResourceKind(val tag: Int) derives CanEqual:
 end ResourceKind
 
 object ResourceKind:
-  inline val TagMinerals = 1
-  inline val TagGas = 2
+  inline val TagMinerals = 0
+  inline val TagGas = 1
 end ResourceKind
 
 final case class ResourceNode(
@@ -133,9 +133,9 @@ enum HarvestStage(val tag: Int) derives CanEqual:
 end HarvestStage
 
 object HarvestStage:
-  inline val TagMovingToResource = 1
-  inline val TagGathering = 2
-  inline val TagReturningToDropoff = 3
+  inline val TagMovingToResource = 0
+  inline val TagGathering = 1
+  inline val TagReturningToDropoff = 2
 end HarvestStage
 
 final case class HarvesterState(

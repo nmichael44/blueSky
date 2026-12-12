@@ -10,9 +10,9 @@ enum TerrainKind(val tag: Int) derives CanEqual:
 end TerrainKind
 
 object TerrainKind:
-  inline val TagWalkable = 1
-  inline val TagUnbuildable = 2
-  inline val TagBlocked = 3
+  inline val TagWalkable = 0
+  inline val TagUnbuildable = 1
+  inline val TagBlocked = 2
 end TerrainKind
 
 final case class Tile(
