@@ -18,16 +18,25 @@ import scala.annotation.switch
   * Join 1v1 room:  `sbt "app/run --server 127.0.0.1:7777 --join <CODE> --name Bob"`
   */
 object Main extends IOApp:
-  private inline val ScenarioId = "skirmish-40x28"
+  private inline val ScenarioId = "skirmish-80x56"
   private inline val MatchSeed = 2026L
   private inline val TwoPlayers = 2
-  private inline val ArenaWidth = 40
-  private inline val ArenaHeight = 28
-  private inline val CenterWallX = 20
-  private inline val TopGapStartY = 6
-  private inline val TopGapEndY = 9
-  private inline val BottomGapStartY = 18
-  private inline val BottomGapEndY = 21
+  private inline val ArenaWidth = 80
+  private inline val ArenaHeight = 56
+  private inline val CenterWallStartX = 39
+  private inline val CenterWallEndX = 40
+  private inline val NorthGapStartY = 8
+  private inline val NorthGapEndY = 13
+  private inline val MidGapStartY = 25
+  private inline val MidGapEndY = 30
+  private inline val SouthGapStartY = 42
+  private inline val SouthGapEndY = 47
+  private inline val LeftRidgeX = 23
+  private inline val RightRidgeX = 56
+  private inline val BaseRidgeStartY = 17
+  private inline val BaseRidgeEndY = 38
+  private inline val BaseRampStartY = 25
+  private inline val BaseRampEndY = 30
   private inline val WorkerHp = 45
   private inline val MarineHp = 45
   private inline val ScoutHp = 75
@@ -77,10 +86,10 @@ object Main extends IOApp:
   private inline val InitialGas = 75
   private inline val InitialSupplyCap = 0
   private inline val Zero = 0
-  private inline val P1BaseX = 8.0
-  private inline val P1BaseY = 10.0
-  private inline val P2BaseX = 32.0
-  private inline val P2BaseY = 10.0
+  private inline val P1BaseX = 10.0
+  private inline val P1BaseY = 28.0
+  private inline val P2BaseX = 70.0
+  private inline val P2BaseY = 28.0
 
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
@@ -95,10 +104,20 @@ object Main extends IOApp:
 
   private val demoMap: StaticMap =
     StaticMap.fromBuilder(ArenaWidth, ArenaHeight): (x, y) =>
-      val inTopGap: Boolean = y >= TopGapStartY && y <= TopGapEndY
-      val inBottomGap: Boolean = y >= BottomGapStartY && y <= BottomGapEndY
-      if x == CenterWallX && !inTopGap && !inBottomGap then Tile.Wall
-      else if x == CenterWallX then Tile.Ramp
+      val inCenterWall: Boolean = x >= CenterWallStartX && x <= CenterWallEndX
+      val inNorthGap: Boolean = y >= NorthGapStartY && y <= NorthGapEndY
+      val inMidGap: Boolean = y >= MidGapStartY && y <= MidGapEndY
+      val inSouthGap: Boolean = y >= SouthGapStartY && y <= SouthGapEndY
+      val inBaseRidgeX: Boolean = x == LeftRidgeX || x == RightRidgeX
+      val inBaseRidgeY: Boolean = y >= BaseRidgeStartY && y <= BaseRidgeEndY
+      val inBaseRamp: Boolean = y >= BaseRampStartY && y <= BaseRampEndY
+
+      if inCenterWall then
+        if inNorthGap || inMidGap || inSouthGap then Tile.Ramp
+        else Tile.Wall
+      else if inBaseRidgeX && inBaseRidgeY then
+        if inBaseRamp then Tile.Ramp
+        else Tile.Wall
       else Tile.Open
 
   private val demoRules: GameRules = GameRules.fromSpecs(
@@ -219,71 +238,99 @@ object Main extends IOApp:
   private val demoRulesHash: Long = StateHash.rulesHash(demoRules)
 
   private val initialSpawns: Vector[PlayerCommand] =
+    // Main base resources (Player 1 left, Player 2 right)
     val p1Minerals: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6 + i * 2), MineralPatchAmount))
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(3, 24 + i * 2), MineralPatchAmount))
     .toVector
 
     val p1Gas: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(4, 4), GasGeyserAmount)),
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(4, 16), GasGeyserAmount)),
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(5, 22), GasGeyserAmount)),
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(5, 34), GasGeyserAmount)),
     )
 
     val p2Minerals: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(38, 6 + i * 2), MineralPatchAmount))
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(77, 24 + i * 2), MineralPatchAmount))
     .toVector
 
     val p2Gas: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(36, 4), GasGeyserAmount)),
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(36, 16), GasGeyserAmount)),
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(75, 22), GasGeyserAmount)),
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(75, 34), GasGeyserAmount)),
     )
 
+    // Natural & third expansion mineral/gas sites (north & south on both halves)
+    val p1Expansions: Vector[PlayerCommand] =
+      val northMin: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
+        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(11 + i * 2, 3), MineralPatchAmount))
+      .toVector
+      val southMin: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
+        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(11 + i * 2, 52), MineralPatchAmount))
+      .toVector
+      val expGas: Vector[PlayerCommand] = Vector(
+        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(8, 5), GasGeyserAmount)),
+        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(8, 50), GasGeyserAmount)),
+      )
+      northMin ++ southMin ++ expGas
+
+    val p2Expansions: Vector[PlayerCommand] =
+      val northMin: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
+        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(61 + i * 2, 3), MineralPatchAmount))
+      .toVector
+      val southMin: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
+        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(61 + i * 2, 52), MineralPatchAmount))
+      .toVector
+      val expGas: Vector[PlayerCommand] = Vector(
+        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(72, 5), GasGeyserAmount)),
+        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(72, 50), GasGeyserAmount)),
+      )
+      northMin ++ southMin ++ expGas
+
     val p1Buildings: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(8, 10))),
-      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(13, 15))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 28))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(16, 33))),
     )
 
     val p1Workers: Vector[PlayerCommand] = (Zero until InitialWorkers).map: i =>
-      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(5, 8 + i)))
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(6, 26 + i)))
     .toVector
 
     val p1Marines: Vector[PlayerCommand] = (Zero until InitialMarines).map: i =>
-      val x: Int = 11 + (i % SquadCols)
-      val y: Int = 6 + (i / SquadCols)
+      val x: Int = 14 + (i % SquadCols)
+      val y: Int = 22 + (i / SquadCols)
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
     .toVector
 
     val p1Scouts: Vector[PlayerCommand] = (Zero until InitialScouts).map: i =>
-      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(6 + i, 20)))
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(8 + i, 37)))
     .toVector
 
     val p1Tanks: Vector[PlayerCommand] = (Zero until InitialTanks).map: i =>
-      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(14, 9 + i * 3)))
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(18, 26 + i * 3)))
     .toVector
 
     val p2Buildings: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(32, 10))),
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(27, 15))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(70, 28))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(64, 33))),
     )
 
     val p2Workers: Vector[PlayerCommand] = (Zero until InitialWorkers).map: i =>
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(35, 8 + i)))
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(74, 26 + i)))
     .toVector
 
     val p2Marines: Vector[PlayerCommand] = (Zero until InitialMarines).map: i =>
-      val x: Int = 25 + (i % SquadCols)
-      val y: Int = 6 + (i / SquadCols)
+      val x: Int = 62 + (i % SquadCols)
+      val y: Int = 22 + (i / SquadCols)
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
     .toVector
 
     val p2Scouts: Vector[PlayerCommand] = (Zero until InitialScouts).map: i =>
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(31 + i, 20)))
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(69 + i, 37)))
     .toVector
 
     val p2Tanks: Vector[PlayerCommand] = (Zero until InitialTanks).map: i =>
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(26, 9 + i * 3)))
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(62, 26 + i * 3)))
     .toVector
 
-    p1Minerals ++ p1Gas ++ p2Minerals ++ p2Gas ++
+    p1Minerals ++ p1Gas ++ p2Minerals ++ p2Gas ++ p1Expansions ++ p2Expansions ++
       p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++
       p2Buildings ++ p2Workers ++ p2Marines ++ p2Scouts ++ p2Tanks
 
@@ -307,7 +354,7 @@ object Main extends IOApp:
 
   private val redBotConfig: BotConfig = BotConfig(
     playerId = player2,
-    attackTargetFallback = Vec2.fromInts(8, 10),
+    attackTargetFallback = Vec2.fromInts(10, 28),
   )
 
   private def cameraForPlayer(playerId: PlayerId): Camera =

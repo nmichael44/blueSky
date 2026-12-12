@@ -33,7 +33,8 @@ object JavaFxClient:
   private inline val ClickSelectPaddingTiles = 0.25
   private inline val ZoomInFactor = 1.12
   private inline val ZoomOutFactor = 0.89
-  private inline val KeyboardPanSpeedTiles = 0.35
+  private inline val KeyboardPanTilesPerSec = 26.0
+  private inline val MaxFrameDtSec = 0.05
   inline val HudBarHeight = 40.0
   private inline val HudFontSize = 16.0
   private inline val HudHintFontSize = 13.0
@@ -516,14 +517,17 @@ object JavaFxClient:
           val (cardHeader, cardButtons) =
             CommandCard.buttonsFor(frame.current, rules, controlledPlayer, selected, pendingBuildKind)
 
+          val dtSec: Double = Math.clamp(dtNanos.toDouble / NanosPerSecond, 0.0, MaxFrameDtSec)
+          val panStep: Double = KeyboardPanTilesPerSec * dtSec
+
           if (pressedKeys.contains(KeyCode.W) && !cardButtons.exists(_.hotkey == KeyCode.W)) || pressedKeys.contains(KeyCode.UP) then
-            camera = camera.panByTiles(0.0, -KeyboardPanSpeedTiles)
+            camera = camera.panByTiles(0.0, -panStep)
           if (pressedKeys.contains(KeyCode.S) && selected.isEmpty) || pressedKeys.contains(KeyCode.DOWN) then
-            camera = camera.panByTiles(0.0, KeyboardPanSpeedTiles)
+            camera = camera.panByTiles(0.0, panStep)
           if (pressedKeys.contains(KeyCode.A) && selected.isEmpty) || pressedKeys.contains(KeyCode.LEFT) then
-            camera = camera.panByTiles(-KeyboardPanSpeedTiles, 0.0)
+            camera = camera.panByTiles(-panStep, 0.0)
           if pressedKeys.contains(KeyCode.D) || pressedKeys.contains(KeyCode.RIGHT) then
-            camera = camera.panByTiles(KeyboardPanSpeedTiles, 0.0)
+            camera = camera.panByTiles(panStep, 0.0)
 
           val nowSys: Long = System.nanoTime()
           val timeSeconds: Double = (nowSys - startNanos).toDouble / NanosPerSecond
