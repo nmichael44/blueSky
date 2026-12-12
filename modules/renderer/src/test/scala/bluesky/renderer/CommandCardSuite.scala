@@ -1,0 +1,116 @@
+package bluesky.renderer
+
+import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.model.*
+import bluesky.core.sim.{ CommandPayload, PlayerCommand, Simulation }
+import bluesky.core.world.StaticMap
+import javafx.scene.input.KeyCode
+import munit.FunSuite
+
+final class CommandCardSuite extends FunSuite:
+  private val player1: PlayerId = PlayerId(1)
+  private val workerKind: UnitKindId = UnitKindId(1)
+  private val marineKind: UnitKindId = UnitKindId(2)
+  private val scoutKind: UnitKindId = UnitKindId(3)
+  private val tankKind: UnitKindId = UnitKindId(4)
+  private val depotKind: UnitKindId = UnitKindId(12)
+  private val barracksKind: UnitKindId = UnitKindId(11)
+  private val factoryKind: UnitKindId = UnitKindId(13)
+
+  private val rules: GameRules = GameRules.fromSpecs(
+    Seq(
+      UnitSpec(workerKind, "Worker", Fixed.fromInt(45), Fixed.fromInt(4), Fixed.Half, 1, MovementLayer.Ground, mineralCost = 50, buildTicks = 60, isWorker = true),
+      UnitSpec(marineKind, "Marine", Fixed.fromInt(45), Fixed.fromInt(4), Fixed.Half, 1, MovementLayer.Ground, mineralCost = 50, buildTicks = 80),
+      UnitSpec(scoutKind, "Scout", Fixed.fromInt(75), Fixed.fromInt(6), Fixed.Half, 2, MovementLayer.Air, mineralCost = 100, gasCost = 25, buildTicks = 100),
+      UnitSpec(tankKind, "Artillery Tank", Fixed.fromInt(160), Fixed.fromInt(3), Fixed.One, 3, MovementLayer.Ground, mineralCost = 150, gasCost = 75, buildTicks = 140),
+      UnitSpec(depotKind, "Supply Depot", Fixed.fromInt(250), Fixed.Zero, Fixed.One, 0, MovementLayer.Ground, mineralCost = 100, buildTicks = 80, supplyProvided = 12, footprintTiles = 2),
+      UnitSpec(barracksKind, "Barracks", Fixed.fromInt(350), Fixed.Zero, Fixed.fromInt(2), 0, MovementLayer.Ground, mineralCost = 150, buildTicks = 120, footprintTiles = 3, trainableKinds = Vector(marineKind)),
+      UnitSpec(
+        factoryKind,
+        "Factory",
+        Fixed.fromInt(420),
+        Fixed.Zero,
+        Fixed.fromInt(2),
+        0,
+        MovementLayer.Ground,
+        mineralCost = 150,
+        gasCost = 50,
+        buildTicks = 160,
+        footprintTiles = 3,
+        prerequisites = Vector(barracksKind),
+        trainableKinds = Vector(tankKind, scoutKind),
+      ),
+    ),
+    StaticMap.open(24, 24),
+  )
+
+  test("selecting a Worker shows build buttons and gates Factory on Barracks tech prerequisite"):
+    val empty: GameState = GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 100, supplyUsed = 0, supplyCap = 20)))
+    val (stateNoBarracks, _) = Simulation.step(
+      empty,
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 4)))),
+      rules,
+    )
+
+    val (header, btnsWithoutTech) = CommandCard.buttonsFor(stateNoBarracks, rules, player1, Set(EntityId(1)), None)
+    assertEquals(header, "Worker (Build)")
+    val depotBtn: CardButton = btnsWithoutTech.find(_.title == "Depot").get
+    val barracksBtn: CardButton = btnsWithoutTech.find(_.title == "Barracks").get
+    val factoryBtn: CardButton = btnsWithoutTech.find(_.title == "Factory").get
+    assert(depotBtn.enabled)
+    assert(barracksBtn.enabled)
+    assert(!factoryBtn.enabled)
+    assertEquals(factoryBtn.statusNote, Some("Need Barracks"))
+
+    // Once Barracks exists, Factory unlocks
+    val (stateWithBarracks, _) = Simulation.step(
+      stateNoBarracks,
+      Vector(PlayerCommand(stateNoBarracks.tick, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10)))),
+      rules,
+    )
+    val (_, btnsWithTech) = CommandCard.buttonsFor(stateWithBarracks, rules, player1, Set(EntityId(1)), None)
+    val unlockedFactory: CardButton = btnsWithTech.find(_.title == "Factory").get
+    assert(unlockedFactory.enabled)
+    assertEquals(unlockedFactory.hotkey, KeyCode.E)
+
+  test("selecting a Factory exposes Tank [Q] and Scout [W] training buttons with resource checks"):
+    val empty: GameState = GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 40, supplyUsed = 0, supplyCap = 20)))
+    val (state, _) = Simulation.step(
+      empty,
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(factoryKind, Vec2.fromInts(8, 8)))),
+      rules,
+    )
+    val (header, btns) = CommandCard.buttonsFor(state, rules, player1, Set(EntityId(1)), None)
+    assertEquals(header, "Factory (Train)")
+    assertEquals(btns.size, 2)
+    val tankBtn: CardButton = btns(0)
+    val scoutBtn: CardButton = btns(1)
+    assertEquals(tankBtn.title, "Tank")
+    assertEquals(tankBtn.hotkey, KeyCode.Q)
+    assert(!tankBtn.enabled)
+    assertEquals(tankBtn.statusNote, Some("Need Gas"))
+    assertEquals(scoutBtn.title, "Scout")
+    assertEquals(scoutBtn.hotkey, KeyCode.W)
+    assert(scoutBtn.enabled)
+
+  test("placementAnchorFor centers footprints under cursor and hitTest locates Command Card buttons"):
+    assertEquals(CommandCard.placementAnchorFor(10.4, 10.4, 2), TileCoord(9, 9))
+    assertEquals(CommandCard.placementAnchorFor(10.5, 10.5, 3), TileCoord(9, 9))
+
+    val buttons: Vector[CardButton] = Vector(
+      CardButton(KeyCode.Q, "Q", "Depot", "100M", None, enabled = true, CardAction.EnterBuildMode(depotKind)),
+      CardButton(KeyCode.W, "W", "Barracks", "150M", None, enabled = true, CardAction.EnterBuildMode(barracksKind)),
+    )
+    val w: Double = 1200.0
+    val h: Double = 820.0
+    val panelX: Double = w - CommandCard.PanelWidth - CommandCard.PanelMargin
+    val panelY: Double = h - CommandCard.PanelHeight - CommandCard.PanelMargin
+    val btn0X: Double = panelX + CommandCard.PanelPadding + 20.0
+    val btn0Y: Double = panelY + CommandCard.PanelPadding + CommandCard.HeaderHeight + 20.0
+    val btn1X: Double = btn0X + CommandCard.ButtonWidth + CommandCard.ButtonGap
+
+    assertEquals(CommandCard.hitTest(btn0X, btn0Y, w, h, buttons).map(_.title), Some("Depot"))
+    assertEquals(CommandCard.hitTest(btn1X, btn0Y, w, h, buttons).map(_.title), Some("Barracks"))
+    assertEquals(CommandCard.hitTest(50.0, 50.0, w, h, buttons), None)
+
+end CommandCardSuite
