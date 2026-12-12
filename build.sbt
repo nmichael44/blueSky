@@ -70,6 +70,17 @@ lazy val engine = project
     effectSettings,
   )
 
+lazy val server = project
+  .in(file("modules/server"))
+  .dependsOn(core, protocol)
+  .settings(
+    name := "bluesky-server",
+    commonSettings,
+    effectSettings,
+    libraryDependencies += "co.fs2" %% "fs2-io" % fs2Version,
+    Compile / run / fork := true,
+  )
+
 lazy val ai = project
   .in(file("modules/ai"))
   .dependsOn(core, engine)
@@ -106,7 +117,7 @@ lazy val app = project
 
 lazy val root = project
   .in(file("."))
-  .aggregate(core, protocol, engine, ai, renderer, app)
+  .aggregate(core, protocol, engine, server, ai, renderer, app)
   .settings(
     name := "blueSky",
     publish / skip := true,

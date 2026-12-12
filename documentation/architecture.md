@@ -346,7 +346,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - [x] **Phase 7a — Deterministic `StateHash` & Wire Protocol (`modules/core`, `modules/protocol`)**
   - Add pure `StateHash.compute(state: GameState): Long` and `ScenarioId` / `RulesHash` helpers in `core`.
   - Create `modules/protocol` with `ClientMessage` / `ServerMessage` ADTs, `ProtocolVersion`, and length-prefixed binary framing/codecs, verified with ScalaCheck round-trip property tests.
-- [ ] **Phase 7b — Headless Lightweight Relay Server (`modules/server`)**
+- [x] **Phase 7b — Headless Lightweight Relay Server (`modules/server`)**
   - Add `fs2-io` TCP (`TCP_NODELAY`) server `IOApp` with Room-Code lobby management (`CreateRoom`, `JoinRoom`, `SetReady`, `MatchStart`).
   - Implement per-room lockstep turn aggregation, socket-bound `PlayerId` anti-spoofing, periodic `StateHash` desync detection, disconnect/timeout handling, and server-side `ReplayLog` capture.
   - Verify with automated loopback integration tests (multiple concurrent rooms, desync detection, disconnect handling).
