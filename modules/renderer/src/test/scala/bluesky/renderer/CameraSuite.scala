@@ -49,10 +49,18 @@ final class CameraSuite extends FunSuite:
     val (rightLargePx, _) = p2Large.worldToScreen(100.0, 0.0)
     assertEqualsDouble(rightLargePx, 1200.0, Tolerance)
 
-  test("clampedToMap adjusts right-aligned camera when window is widened so no void appears"):
+  test("clampedToMap adjusts right-aligned camera and auto-scales on ultrawide maximize so no void appears"):
     val initialP2: Camera = Camera.centeredOn(70.0, 28.0, 80, 56, 1200.0, 820.0, topInsetPx = 40.0)
     val widened: Camera = initialP2.clampedToMap(80, 56, 1920.0, 1080.0, topInsetPx = 40.0)
     val (rightEdgePx, _) = widened.worldToScreen(80.0, 0.0)
     assertEqualsDouble(rightEdgePx, 1920.0, Tolerance)
+
+    // Ultrawide / 2560x1440 monitor wider than 80*28=2240px scales pixelsPerTile up so map fills edge-to-edge
+    val ultrawide: Camera = initialP2.clampedToMap(80, 56, 2560.0, 1440.0, topInsetPx = 40.0)
+    val (leftUwPx, _) = ultrawide.worldToScreen(0.0, 0.0)
+    val (rightUwPx, _) = ultrawide.worldToScreen(80.0, 0.0)
+    assertEqualsDouble(leftUwPx, 0.0, Tolerance)
+    assertEqualsDouble(rightUwPx, 2560.0, Tolerance)
+    assert(ultrawide.pixelsPerTile >= 32.0 - Tolerance)
 
 end CameraSuite

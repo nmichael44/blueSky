@@ -55,6 +55,7 @@ object JavaFxClient:
   private inline val TracerLifetimeNanos = 140_000_000L
   private inline val SplashLifetimeNanos = 320_000_000L
   private inline val ToastLifetimeNanos = 2_400_000_000L
+  private inline val WaitOverlayGraceNanos = 500_000_000L
   private inline val BannerFontSize = 32.0
   private inline val OverlayFontSize = 22.0
   private inline val OverlayBannerHalfH = 34.0
@@ -209,6 +210,7 @@ object JavaFxClient:
       var tracers: Vector[VisualTracer] = Vector.empty
       var splashes: Vector[VisualSplash] = Vector.empty
       var toastState: Option[(String, Long)] = None
+      var waitingSinceTick: Option[(Long, Long)] = None
       var cursorScreen: (Double, Double) = (InitialWidth / 2.0, InitialHeight / 2.0)
       var dragStartScreen: Option[(Double, Double)] = None
       var dragCurrentScreen: Option[(Double, Double)] = None
@@ -588,6 +590,18 @@ object JavaFxClient:
           lastHeadings.filterInPlace((id, _) => frame.current.entities.contains(id))
 
           val netStatusOpt: Option[NetworkStatus] = latestNetRef.get().nn
+          val showWaitOverlay: Boolean = netStatusOpt match
+            case Some(st) if st.tag == NetworkStatus.TagWaitingForTurn =>
+              val waitTick: Long = st.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
+              val since: Long = waitingSinceTick match
+                case Some((prevTick, prevSince)) if prevTick == waitTick => prevSince
+                case _ =>
+                  waitingSinceTick = Some((waitTick, nowSys))
+                  nowSys
+              (nowSys - since) >= WaitOverlayGraceNanos
+            case _ =>
+              waitingSinceTick = None
+              false
           val gc: GraphicsContext = canvas.getGraphicsContext2D.nn
           renderScene(
             gc = gc,
@@ -616,6 +630,7 @@ object JavaFxClient:
             attackMoveArmed = attackMoveArmed,
             fps = smoothedFps,
             networkStatus = netStatusOpt,
+            showWaitOverlay = showWaitOverlay,
           )
         end handle
 
@@ -655,6 +670,7 @@ object JavaFxClient:
     attackMoveArmed: Boolean,
     fps: Double,
     networkStatus: Option[NetworkStatus],
+    showWaitOverlay: Boolean,
   ): Unit =
     gc.setFill(BlockedColor)
     gc.fillRect(0.0, 0.0, width, height)
@@ -684,12 +700,12 @@ object JavaFxClient:
         gc.setLineWidth(OrderLineWidth)
         gc.strokeRect(minX, minY, boxW, boxH)
 
-    drawHud(gc, width, frame.current, controlledPlayer, selected.size, fogEnabled, attackMoveArmed, pendingBuildKind.isDefined, fps, networkStatus)
+    drawHud(gc, width, frame.current, controlledPlayer, selected.size, fogEnabled, attackMoveArmed, pendingBuildKind.isDefined, fps, networkStatus, showWaitOverlay)
     val minimapRect: MinimapRect = Minimap.layoutFor(width, height, rules.map.width, rules.map.height)
     Minimap.draw(gc, minimapRect, width, height, camera, frame.current, rules, controlledPlayer, visionOpt)
     ControlGroups.drawBar(gc, height, minimapRect.panelRight, controlGroups, selected)
     CommandCard.draw(gc, width, height, cardHeader, cardButtons, toastOpt)
-    networkStatus.foreach(drawNetworkOverlay(gc, width, height, _))
+    networkStatus.foreach(drawNetworkOverlay(gc, width, height, _, showWaitOverlay))
 
     frame.current.winner.foreach: winner =>
       gc.setFill(HudBgColor)
@@ -1055,6 +1071,7 @@ object JavaFxClient:
     placingBuilding: Boolean,
     fps: Double,
     networkStatus: Option[NetworkStatus],
+    showWaitOverlay: Boolean,
   ): Unit =
     gc.setFill(HudBgColor)
     gc.fillRect(0.0, 0.0, width, HudBarHeight)
@@ -1088,12 +1105,15 @@ object JavaFxClient:
     drawSegment(s"Tick: ${state.tick.value}  FPS: ${fps.toInt}  Sel: $selectedCount$modeTag  $fogTag", HudTextColor)
 
     networkStatus.foreach: st =>
-      val badgeColor: Color = (st.tag: @switch) match
+      val effectiveStatus: NetworkStatus =
+        if st.tag == NetworkStatus.TagWaitingForTurn && !showWaitOverlay then NetworkStatus.Running
+        else st
+      val badgeColor: Color = (effectiveStatus.tag: @switch) match
         case NetworkStatus.TagRunning        => SelectionColor
         case NetworkStatus.TagWaitingForTurn => WarningColor
         case NetworkStatus.TagDesynced | NetworkStatus.TagDisconnected => Player2Color
         case _                               => HudHintColor
-      drawSegment(formatNetBadge(st), badgeColor)
+      drawSegment(formatNetBadge(effectiveStatus), badgeColor)
 
     val hints: String = "Q/W/E/R: Card  A+LMB: A-Move  RMB: Act  F: Fog"
     val hintsW: Double = hints.length * (HudHintFontSize * 0.62)
@@ -1120,11 +1140,14 @@ object JavaFxClient:
     width: Double,
     height: Double,
     status: NetworkStatus,
+    showWaitOverlay: Boolean,
   ): Unit =
     val overlayOpt: Option[(String, Color)] = (status.tag: @switch) match
       case NetworkStatus.TagWaitingForTurn =>
-        val waitTick: Long = status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
-        Some((s"Waiting for opponent (tick $waitTick)...", WarningColor))
+        if showWaitOverlay then
+          val waitTick: Long = status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
+          Some((s"Waiting for opponent (tick $waitTick)...", WarningColor))
+        else None
       case NetworkStatus.TagDesynced =>
         val desyncTick: Long = status.asInstanceOf[NetworkStatus.Desynced].tick.value
         Some((s"DESYNC DETECTED at tick $desyncTick", Player2Color))

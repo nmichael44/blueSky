@@ -36,7 +36,7 @@ final case class Camera(
     Camera(newOriginX, newOriginY, clampedScale)
   end zoomAt
 
-  /** Clamps camera origin inside map bounds for the current viewport size (centering the map if it fits completely). */
+  /** Clamps zoom and origin so the map always fills the viewport with zero empty edge void. */
   def clampedToMap(
     mapWidth: Int,
     mapHeight: Int,
@@ -44,21 +44,25 @@ final case class Camera(
     viewportHeight: Double,
     topInsetPx: Double = Camera.ZeroOrigin,
   ): Camera =
-    val viewTilesW: Double = viewportWidth / pixelsPerTile
-    val usableHeightPx: Double = math.max(Camera.ZeroOrigin, viewportHeight - topInsetPx)
-    val viewTilesH: Double = usableHeightPx / pixelsPerTile
-    val topInsetTiles: Double = topInsetPx / pixelsPerTile
+    val usableHeightPx: Double = math.max(Camera.One, viewportHeight - topInsetPx)
+    val safeViewportW: Double = math.max(Camera.One, viewportWidth)
+    val minFillScale: Double = math.max(safeViewportW / mapWidth.toDouble, usableHeightPx / mapHeight.toDouble)
+    val effectiveScale: Double = Math.clamp(math.max(pixelsPerTile, minFillScale), Camera.MinPixelsPerTile, Camera.MaxPixelsPerTile)
+
+    val viewTilesW: Double = safeViewportW / effectiveScale
+    val viewTilesH: Double = usableHeightPx / effectiveScale
+    val topInsetTiles: Double = topInsetPx / effectiveScale
 
     val clampedX: Double =
       if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / Camera.Half
       else Math.clamp(originX, Camera.ZeroOrigin, mapWidth.toDouble - viewTilesW)
 
-    val rawY: Double = originY + topInsetTiles
+    val rawY: Double = originY + (topInsetPx / pixelsPerTile)
     val clampedRawY: Double =
       if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / Camera.Half
       else Math.clamp(rawY, Camera.ZeroOrigin, mapHeight.toDouble - viewTilesH)
 
-    copy(originX = clampedX, originY = clampedRawY - topInsetTiles)
+    Camera(originX = clampedX, originY = clampedRawY - topInsetTiles, pixelsPerTile = effectiveScale)
   end clampedToMap
 
 end Camera
@@ -68,6 +72,7 @@ object Camera:
   inline val MinPixelsPerTile = 10.0
   inline val MaxPixelsPerTile = 96.0
   private inline val ZeroOrigin = 0.0
+  private inline val One = 1.0
   private inline val Half = 2.0
 
   val Initial: Camera = Camera(ZeroOrigin, ZeroOrigin, DefaultPixelsPerTile)
