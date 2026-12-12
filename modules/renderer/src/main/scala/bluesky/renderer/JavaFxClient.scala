@@ -3,7 +3,7 @@ package bluesky.renderer
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand }
-import bluesky.core.world.{ StaticMap, TerrainKind, VisionGrid }
+import bluesky.core.world.{ StaticMap, VisionGrid }
 import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
 import cats.effect.{ Async, Deferred }
 import cats.effect.std.Dispatcher
@@ -46,42 +46,36 @@ object JavaFxClient:
   private inline val WaypointRadiusPx = 3.0
   private inline val SelectionStrokeWidth = 2.0
   private inline val OrderLineWidth = 1.5
-  private inline val GridLineWidth = 0.5
   private inline val FixedScaleDouble = 65536.0
-  private inline val DiamondVertices = 4
   private inline val EventTopicBuffer = 256
   private inline val TracerLifetimeNanos = 140_000_000L
   private inline val SplashLifetimeNanos = 320_000_000L
-  private inline val ProjectileRadiusPx = 4.5
   private inline val BannerFontSize = 32.0
   private inline val OverlayFontSize = 22.0
   private inline val OverlayBannerHalfH = 34.0
   private inline val OverlayBannerH = 68.0
   private inline val OverlayTextOffsetX = 240.0
   private inline val OverlayTextOffsetY = 8.0
+  private inline val VelocityHeadingEps = 1e-4
 
   private final case class VisualTracer(fromX: Double, fromY: Double, toX: Double, toY: Double, expiresAt: Long)
-  private final case class VisualSplash(x: Double, y: Double, radiusTiles: Double, expiresAt: Long)
+  private final case class VisualSplash(
+    x: Double,
+    y: Double,
+    radiusTiles: Double,
+    startedAt: Long,
+    expiresAt: Long,
+  )
 
-  private val WalkableColor: Color = Color.rgb(34, 41, 52)
-  private val UnbuildableColor: Color = Color.rgb(66, 62, 52)
   private val BlockedColor: Color = Color.rgb(18, 22, 28)
-  private val GridLineColor: Color = Color.rgb(48, 56, 68, 0.35)
   private val UnexploredFogColor: Color = Color.rgb(8, 10, 14, 0.92)
   private val ShroudFogColor: Color = Color.rgb(8, 10, 14, 0.52)
   private val Player1Color: Color = Color.rgb(64, 196, 255)
   private val Player2Color: Color = Color.rgb(255, 92, 92)
   private val NeutralColor: Color = Color.rgb(210, 210, 120)
-  private val MineralColor: Color = Color.rgb(80, 235, 255)
-  private val GasColor: Color = Color.rgb(90, 240, 140)
-  private val CargoColor: Color = Color.rgb(255, 220, 80)
-  private val TracerColor: Color = Color.rgb(255, 240, 120, 0.9)
-  private val ProjectileColor: Color = Color.rgb(255, 140, 40)
-  private val SplashColor: Color = Color.rgb(255, 110, 40, 0.55)
   private val AttackOrderLineColor: Color = Color.rgb(255, 90, 90, 0.75)
   private val ConstructionBarColor: Color = Color.rgb(255, 196, 64)
   private val ProductionBarColor: Color = Color.rgb(80, 210, 255)
-  private val BuildingStrokeColor: Color = Color.rgb(220, 230, 245, 0.7)
   private val SelectionColor: Color = Color.rgb(80, 255, 120)
   private val SelectionBoxFill: Color = Color.rgb(80, 255, 120, 0.16)
   private val OrderLineColor: Color = Color.rgb(110, 255, 140, 0.65)
@@ -196,7 +190,11 @@ object JavaFxClient:
       var dragCurrentScreen: Option[(Double, Double)] = None
       var panLastScreen: Option[(Double, Double)] = None
       val pressedKeys = scala.collection.mutable.HashSet.empty[KeyCode]
-      var lastFrameNanos: Long = System.nanoTime()
+      val lastHeadings = scala.collection.mutable.HashMap.empty[Int, Double]
+      val spriteKinds: Map[Int, SpriteKind] =
+        rules.unitSpecs.iterator.map((rawKind, spec) => rawKind -> SpriteKind.fromSpec(spec)).toMap
+      val startNanos: Long = System.nanoTime()
+      var lastFrameNanos: Long = startNanos
       var smoothedFps: Double = InitialFps
 
       scene.setOnKeyPressed: event =>
@@ -322,17 +320,35 @@ object JavaFxClient:
           val frame: RenderFrame = latestFrameRef.get().nn
           selected = selected.filter(id => frame.current.entities.contains(id.value))
           val nowSys: Long = System.nanoTime()
+          val timeSeconds: Double = (nowSys - startNanos).toDouble / NanosPerSecond
           val alpha: Double = Interpolation.computeAlpha(nowSys, frame.tickTimeNanos, tickDurationNanos)
 
-          Iterator.continually(Option(vfxEvents.poll())).takeWhile(_.isDefined).flatten.foreach:
-            case GameEvent.WeaponFired(_, _, from, to) =>
-              tracers = tracers :+ VisualTracer(from.x.toDouble, from.y.toDouble, to.x.toDouble, to.y.toDouble, nowSys + TracerLifetimeNanos)
-            case GameEvent.ProjectileImpacted(pos, splashRadius) if splashRadius.isPositive =>
-              splashes = splashes :+ VisualSplash(pos.x.toDouble, pos.y.toDouble, splashRadius.toDouble, nowSys + SplashLifetimeNanos)
-            case _ => ()
+          Iterator.continually(Option(vfxEvents.poll())).takeWhile(_.isDefined).flatten.foreach: evt =>
+            (evt.tag: @switch) match
+              case GameEvent.TagWeaponFired =>
+                val wf: GameEvent.WeaponFired = evt.asInstanceOf[GameEvent.WeaponFired]
+                tracers = tracers :+ VisualTracer(
+                  wf.from.x.toDouble,
+                  wf.from.y.toDouble,
+                  wf.to.x.toDouble,
+                  wf.to.y.toDouble,
+                  nowSys + TracerLifetimeNanos,
+                )
+              case GameEvent.TagProjectileImpacted =>
+                val pi: GameEvent.ProjectileImpacted = evt.asInstanceOf[GameEvent.ProjectileImpacted]
+                if pi.splashRadius.isPositive then
+                  splashes = splashes :+ VisualSplash(
+                    pi.position.x.toDouble,
+                    pi.position.y.toDouble,
+                    pi.splashRadius.toDouble,
+                    nowSys,
+                    nowSys + SplashLifetimeNanos,
+                  )
+              case _ => ()
 
           tracers = tracers.filter(_.expiresAt > nowSys)
           splashes = splashes.filter(_.expiresAt > nowSys)
+          lastHeadings.filterInPlace((id, _) => frame.current.entities.contains(id))
 
           val netStatusOpt: Option[NetworkStatus] = latestNetRef.get().nn
           val gc: GraphicsContext = canvas.getGraphicsContext2D.nn
@@ -343,8 +359,12 @@ object JavaFxClient:
             camera = camera,
             frame = frame,
             rules = rules,
+            spriteKinds = spriteKinds,
+            lastHeadings = lastHeadings,
             controlledPlayer = controlledPlayer,
             alpha = alpha,
+            nowSys = nowSys,
+            timeSeconds = timeSeconds,
             selected = selected,
             dragBox = dragStartScreen.zip(dragCurrentScreen),
             tracers = tracers,
@@ -372,8 +392,12 @@ object JavaFxClient:
     camera: Camera,
     frame: RenderFrame,
     rules: GameRules,
+    spriteKinds: Map[Int, SpriteKind],
+    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
     controlledPlayer: PlayerId,
     alpha: Double,
+    nowSys: Long,
+    timeSeconds: Double,
     selected: Set[EntityId],
     dragBox: Option[((Double, Double), (Double, Double))],
     tracers: Vector[VisualTracer],
@@ -390,9 +414,12 @@ object JavaFxClient:
       if fogEnabled then frame.current.fogOfWar.get(controlledPlayer.value) else None
 
     drawMap(gc, width, height, camera, rules.map)
+    drawResources(gc, camera, frame, timeSeconds)
+    drawBuildings(gc, camera, frame, rules, spriteKinds, controlledPlayer, visionOpt, selected, timeSeconds)
     drawOrderLines(gc, camera, frame, alpha, selected)
-    drawEntities(gc, camera, frame, rules, controlledPlayer, visionOpt, alpha, selected)
-    drawCombatVfx(gc, camera, frame.current, tracers, splashes)
+    drawUnits(gc, camera, frame, rules, spriteKinds, lastHeadings, controlledPlayer, visionOpt, alpha, selected, timeSeconds, airLayer = false)
+    drawUnits(gc, camera, frame, rules, spriteKinds, lastHeadings, controlledPlayer, visionOpt, alpha, selected, timeSeconds, airLayer = true)
+    drawCombatVfx(gc, camera, frame.current, tracers, splashes, nowSys)
     visionOpt.foreach(drawFogOfWar(gc, width, height, camera, _))
 
     dragBox.foreach:
@@ -440,16 +467,7 @@ object JavaFxClient:
       while tx <= endX do
         val tile = map.tiles(map.indexOf(tx, ty))
         val (sx, sy) = camera.worldToScreen(tx.toDouble, ty.toDouble)
-        val fill: Color = (tile.terrain.tag: @switch) match
-          case TerrainKind.TagWalkable    => WalkableColor
-          case TerrainKind.TagUnbuildable => UnbuildableColor
-          case TerrainKind.TagBlocked     => BlockedColor
-          case other                      => throw IllegalStateException(s"Unhandled TerrainKind tag: $other")
-        gc.setFill(fill)
-        gc.fillRect(sx, sy, tilePx, tilePx)
-        gc.setStroke(GridLineColor)
-        gc.setLineWidth(GridLineWidth)
-        gc.strokeRect(sx, sy, tilePx, tilePx)
+        SpriteRenderer.drawTile(gc, tx, ty, sx, sy, tilePx, tile.terrain)
         tx += 1
       ty += 1
   end drawMap
@@ -473,127 +491,180 @@ object JavaFxClient:
       do
         val (startWx, startWy) = Interpolation.interpolatedPosition(id.value, base, frame, alpha)
         var (prevSx, prevSy) = camera.worldToScreen(startWx, startWy)
-        queue.orders.foreach:
-          case UnitOrder.MoveTo(target) =>
-            gc.setStroke(OrderLineColor)
-            gc.setFill(OrderLineColor)
-            val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
-            gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
-            gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
-            prevSx = nextSx
-            prevSy = nextSy
-          case UnitOrder.AttackMove(target) =>
-            gc.setStroke(AttackOrderLineColor)
-            gc.setFill(AttackOrderLineColor)
-            val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
-            gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
-            gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
-            prevSx = nextSx
-            prevSy = nextSy
-          case UnitOrder.Attack(targetId) =>
-            frame.current.entityOf(targetId).foreach: targetBase =>
-              gc.setStroke(AttackOrderLineColor)
-              val (nextSx, nextSy) = camera.worldToScreen(targetBase.transform.position.x.toDouble, targetBase.transform.position.y.toDouble)
+        queue.orders.foreach: order =>
+          (order.tag: @switch) match
+            case UnitOrder.TagMoveTo =>
+              val target: Vec2 = order.asInstanceOf[UnitOrder.MoveTo].target
+              gc.setStroke(OrderLineColor)
+              gc.setFill(OrderLineColor)
+              val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
               gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
+              gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
               prevSx = nextSx
               prevSy = nextSy
-          case UnitOrder.Stop | UnitOrder.Gather(_) | UnitOrder.Build(_, _) => ()
+            case UnitOrder.TagAttackMove =>
+              val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
+              gc.setStroke(AttackOrderLineColor)
+              gc.setFill(AttackOrderLineColor)
+              val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
+              gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
+              gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
+              prevSx = nextSx
+              prevSy = nextSy
+            case UnitOrder.TagAttack =>
+              val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
+              frame.current.entityOf(targetId).foreach: targetBase =>
+                gc.setStroke(AttackOrderLineColor)
+                val (nextSx, nextSy) = camera.worldToScreen(targetBase.transform.position.x.toDouble, targetBase.transform.position.y.toDouble)
+                gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
+                prevSx = nextSx
+                prevSy = nextSy
+            case UnitOrder.TagStop | UnitOrder.TagGather | UnitOrder.TagBuild => ()
+            case other => throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
   end drawOrderLines
 
-  private def drawEntities(
+  private def teamColorFor(owner: PlayerId): Color =
+    owner.value match
+      case 1 => Player1Color
+      case 2 => Player2Color
+      case _ => NeutralColor
+  end teamColorFor
+
+  private def isVisibleTo(base: EntityBase, controlledPlayer: PlayerId, visionOpt: Option[VisionGrid]): Boolean =
+    val isHostile: Boolean = !base.owner.isNeutral && base.owner != controlledPlayer
+    !isHostile || visionOpt.forall(v => v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
+  end isVisibleTo
+
+  private def drawResources(
+    gc: GraphicsContext,
+    camera: Camera,
+    frame: RenderFrame,
+    timeSeconds: Double,
+  ): Unit =
+    frame.current.resources.foreach: (rawId, resNode) =>
+      frame.current.entities.get(rawId).foreach: base =>
+        val (sx, sy) = camera.worldToScreen(base.transform.position.x.toDouble, base.transform.position.y.toDouble)
+        val radiusPx: Double = base.transform.radius.toDouble * camera.pixelsPerTile
+        SpriteRenderer.drawResource(gc, resNode.kind, resNode.remaining, sx, sy, radiusPx, timeSeconds)
+  end drawResources
+
+  private def drawBuildings(
     gc: GraphicsContext,
     camera: Camera,
     frame: RenderFrame,
     rules: GameRules,
+    spriteKinds: Map[Int, SpriteKind],
+    controlledPlayer: PlayerId,
+    visionOpt: Option[VisionGrid],
+    selected: Set[EntityId],
+    timeSeconds: Double,
+  ): Unit =
+    frame.current.entities.foreach: (rawId, base) =>
+      if !frame.current.resources.contains(rawId) && isVisibleTo(base, controlledPlayer, visionOpt) then
+        rules.specOf(base.kind).foreach: spec =>
+          if spec.isBuilding then
+            val entityId: EntityId = EntityId(rawId)
+            val (sx, sy) = camera.worldToScreen(base.transform.position.x.toDouble, base.transform.position.y.toDouble)
+            val sidePx: Double = spec.footprintTiles.toDouble * camera.pixelsPerTile
+            val halfSide: Double = sidePx / 2.0
+            val isSelected: Boolean = selected.contains(entityId)
+            val underBuild: Boolean = frame.current.underConstruction.contains(rawId)
+            val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericBuilding)
+
+            SpriteRenderer.drawBuilding(gc, spriteKind, sx, sy, sidePx, teamColorFor(base.owner), underBuild, timeSeconds)
+
+            if isSelected then
+              gc.setStroke(SelectionColor)
+              gc.setLineWidth(SelectionStrokeWidth)
+              gc.strokeRect(sx - halfSide - 2.0, sy - halfSide - 2.0, sidePx + 4.0, sidePx + 4.0)
+
+            frame.current.vitals.get(rawId).foreach: vitals =>
+              if vitals.hp < vitals.maxHp || isSelected then
+                val ratio: Double = if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
+                drawProgressBar(gc, sx - halfSide, sy - halfSide - HpBarOffsetPx, sidePx, ratio, HpFgColor)
+
+            frame.current.underConstruction.get(rawId).foreach: c =>
+              val pct: Double = if c.totalTicks > 0 then 1.0 - (c.ticksRemaining.toDouble / c.totalTicks.toDouble) else 1.0
+              drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ConstructionBarColor)
+
+            frame.current.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
+              val pct: Double = if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
+              drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ProductionBarColor)
+  end drawBuildings
+
+  private def resolveHeading(
+    rawId: Int,
+    base: EntityBase,
+    state: GameState,
+    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
+  ): Double =
+    val targetHeadingOpt: Option[Double] =
+      state.combat.get(rawId).flatMap(_.targetId).flatMap(state.entityOf).map: targetBase =>
+        math.atan2(
+          targetBase.transform.position.y.toDouble - base.transform.position.y.toDouble,
+          targetBase.transform.position.x.toDouble - base.transform.position.x.toDouble,
+        )
+    val velocityHeadingOpt: Option[Double] =
+      state.velocities.get(rawId).flatMap: vel =>
+        val vx: Double = vel.x.toDouble
+        val vy: Double = vel.y.toDouble
+        if vx * vx + vy * vy > VelocityHeadingEps then Some(math.atan2(vy, vx)) else None
+
+    val heading: Double = targetHeadingOpt
+      .orElse(velocityHeadingOpt)
+      .orElse(lastHeadings.get(rawId))
+      .getOrElse(if base.owner.value == 2 then math.Pi else 0.0)
+    lastHeadings.update(rawId, heading)
+    heading
+  end resolveHeading
+
+  private def drawUnits(
+    gc: GraphicsContext,
+    camera: Camera,
+    frame: RenderFrame,
+    rules: GameRules,
+    spriteKinds: Map[Int, SpriteKind],
+    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
     alpha: Double,
     selected: Set[EntityId],
+    timeSeconds: Double,
+    airLayer: Boolean,
   ): Unit =
     frame.current.entities.foreach: (rawId, base) =>
-      val isHostile: Boolean = !base.owner.isNeutral && base.owner != controlledPlayer
-      val visibleToPlayer: Boolean =
-        !isHostile || visionOpt.forall(v => v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
-      if visibleToPlayer then
-        val entityId: EntityId = EntityId(rawId)
-        val (wx, wy) = Interpolation.interpolatedPosition(rawId, base, frame, alpha)
-        val (sx, sy) = camera.worldToScreen(wx, wy)
-        val radiusPx: Double = base.transform.radius.toDouble * camera.pixelsPerTile
-        val isSelected: Boolean = selected.contains(entityId)
+      if !frame.current.resources.contains(rawId) && isVisibleTo(base, controlledPlayer, visionOpt) then
+        rules.specOf(base.kind).foreach: spec =>
+          val isAir: Boolean = spec.layer == MovementLayer.Air
+          if !spec.isBuilding && isAir == airLayer then
+            val entityId: EntityId = EntityId(rawId)
+            val (wx, wy) = Interpolation.interpolatedPosition(rawId, base, frame, alpha)
+            val (sx, sy) = camera.worldToScreen(wx, wy)
+            val radiusPx: Double = base.transform.radius.toDouble * camera.pixelsPerTile
+            val isSelected: Boolean = selected.contains(entityId)
 
-        if isSelected then
-          val ringR: Double = radiusPx + SelectionRingExpandPx
-          gc.setStroke(SelectionColor)
-          gc.setLineWidth(SelectionStrokeWidth)
-          gc.strokeOval(sx - ringR, sy - ringR, ringR * 2.0, ringR * 2.0)
+            if isSelected then
+              val ringR: Double = radiusPx + SelectionRingExpandPx
+              gc.setStroke(SelectionColor)
+              gc.setLineWidth(SelectionStrokeWidth)
+              gc.strokeOval(sx - ringR, sy - ringR, ringR * 2.0, ringR * 2.0)
 
-        val unitColor: Color = base.owner.value match
-          case 1 => Player1Color
-          case 2 => Player2Color
-          case _ => NeutralColor
+            val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericUnit)
+            val heading: Double = resolveHeading(rawId, base, frame.current, lastHeadings)
+            val cargoKind: Option[ResourceKind] =
+              frame.current.harvesters.get(rawId).filter(_.carryingAmount > 0).flatMap(_.carryingKind)
 
-        frame.current.resources.get(rawId) match
-          case Some(resNode) =>
-            val resColor: Color = (resNode.kind.tag: @switch) match
-              case ResourceKind.TagMinerals => MineralColor
-              case ResourceKind.TagGas      => GasColor
-              case other                    => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
-            gc.setFill(resColor)
-            val xs: Array[Double] = Array(sx, sx + radiusPx, sx, sx - radiusPx)
-            val ys: Array[Double] = Array(sy - radiusPx, sy, sy + radiusPx, sy)
-            gc.fillPolygon(xs, ys, DiamondVertices)
+            SpriteRenderer.drawUnit(gc, spriteKind, sx, sy, radiusPx, heading, teamColorFor(base.owner), cargoKind, timeSeconds)
 
-          case None =>
-            val specOpt: Option[UnitSpec] = rules.specOf(base.kind)
-            val isBuilding: Boolean = specOpt.exists(_.isBuilding)
-            val isAir: Boolean = specOpt.exists(_.layer == MovementLayer.Air)
-
-            if isBuilding then
-              val sidePx: Double = specOpt.map(_.footprintTiles.toDouble * camera.pixelsPerTile).getOrElse(radiusPx * 2.0)
-              val halfSide: Double = sidePx / 2.0
-              val underBuild: Boolean = frame.current.underConstruction.contains(rawId)
-              gc.setFill(if underBuild then unitColor.deriveColor(0.0, 1.0, 0.55, 0.7) else unitColor.deriveColor(0.0, 0.8, 0.7, 1.0))
-              gc.fillRect(sx - halfSide, sy - halfSide, sidePx, sidePx)
-              gc.setStroke(if isSelected then SelectionColor else BuildingStrokeColor)
-              gc.setLineWidth(if isSelected then SelectionStrokeWidth else OrderLineWidth)
-              gc.strokeRect(sx - halfSide, sy - halfSide, sidePx, sidePx)
-
-              frame.current.vitals.get(rawId).foreach: vitals =>
-                if vitals.hp < vitals.maxHp || isSelected then
-                  val ratio: Double = if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
-                  drawProgressBar(gc, sx - halfSide, sy - halfSide - HpBarOffsetPx, sidePx, ratio, HpFgColor)
-
-              frame.current.underConstruction.get(rawId).foreach: c =>
-                val pct: Double = if c.totalTicks > 0 then 1.0 - (c.ticksRemaining.toDouble / c.totalTicks.toDouble) else 1.0
-                drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ConstructionBarColor)
-
-              frame.current.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
-                val pct: Double = if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
-                drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ProductionBarColor)
-            else
-              gc.setFill(unitColor)
-              if isAir then
-                val xs: Array[Double] = Array(sx, sx + radiusPx, sx, sx - radiusPx)
-                val ys: Array[Double] = Array(sy - radiusPx, sy, sy + radiusPx, sy)
-                gc.fillPolygon(xs, ys, DiamondVertices)
-              else
-                gc.fillOval(sx - radiusPx, sy - radiusPx, radiusPx * 2.0, radiusPx * 2.0)
-
-              frame.current.harvesters.get(rawId).foreach: h =>
-                if h.carryingAmount > 0 then
-                  val dotR: Double = radiusPx * 0.45
-                  gc.setFill(CargoColor)
-                  gc.fillOval(sx - dotR, sy - dotR, dotR * 2.0, dotR * 2.0)
-
-              frame.current.vitals.get(rawId).foreach: vitals =>
-                if isSelected || vitals.hp < vitals.maxHp then
-                  val ratio: Double =
-                    if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
-                  val barW: Double = radiusPx * 2.2
-                  val barX: Double = sx - (barW / 2.0)
-                  val barY: Double = sy - radiusPx - HpBarOffsetPx
-                  drawProgressBar(gc, barX, barY, barW, ratio, HpFgColor)
-  end drawEntities
+            frame.current.vitals.get(rawId).foreach: vitals =>
+              if isSelected || vitals.hp < vitals.maxHp then
+                val ratio: Double =
+                  if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
+                val barW: Double = radiusPx * 2.2
+                val barX: Double = sx - (barW / 2.0)
+                val barY: Double = sy - radiusPx - HpBarOffsetPx
+                drawProgressBar(gc, barX, barY, barW, ratio, HpFgColor)
+  end drawUnits
 
   private def drawCombatVfx(
     gc: GraphicsContext,
@@ -601,25 +672,24 @@ object JavaFxClient:
     state: GameState,
     tracers: Vector[VisualTracer],
     splashes: Vector[VisualSplash],
+    nowSys: Long,
   ): Unit =
-    gc.setStroke(TracerColor)
-    gc.setLineWidth(OrderLineWidth)
     tracers.foreach: t =>
       val (x0, y0) = camera.worldToScreen(t.fromX, t.fromY)
       val (x1, y1) = camera.worldToScreen(t.toX, t.toY)
-      gc.strokeLine(x0, y0, x1, y1)
+      SpriteRenderer.drawTracer(gc, x0, y0, x1, y1)
 
-    gc.setFill(ProjectileColor)
     state.projectiles.values.foreach: proj =>
       val (sx, sy) = camera.worldToScreen(proj.position.x.toDouble, proj.position.y.toDouble)
-      gc.fillOval(sx - ProjectileRadiusPx, sy - ProjectileRadiusPx, ProjectileRadiusPx * 2.0, ProjectileRadiusPx * 2.0)
+      val (tx, ty) = camera.worldToScreen(proj.targetPos.x.toDouble, proj.targetPos.y.toDouble)
+      SpriteRenderer.drawProjectile(gc, sx, sy, tx, ty, camera.pixelsPerTile)
 
-    gc.setStroke(SplashColor)
-    gc.setLineWidth(SelectionStrokeWidth)
     splashes.foreach: s =>
       val (sx, sy) = camera.worldToScreen(s.x, s.y)
       val rPx: Double = s.radiusTiles * camera.pixelsPerTile
-      gc.strokeOval(sx - rPx, sy - rPx, rPx * 2.0, rPx * 2.0)
+      val duration: Double = math.max(1.0, (s.expiresAt - s.startedAt).toDouble)
+      val progress: Double = (nowSys - s.startedAt).toDouble / duration
+      SpriteRenderer.drawSplash(gc, sx, sy, rPx, progress)
   end drawCombatVfx
 
   private def drawFogOfWar(
