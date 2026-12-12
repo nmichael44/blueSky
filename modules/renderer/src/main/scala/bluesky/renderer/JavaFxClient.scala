@@ -199,6 +199,9 @@ object JavaFxClient:
 
       var camera: Camera = initialCamera
       var selected: Set[EntityId] = Set.empty
+      var controlGroups: ControlGroups = ControlGroups.Empty
+      var lastGroupTap: Option[(Int, Long)] = None
+      var minimapDragging: Boolean = false
       var attackMoveArmed: Boolean = false
       var pendingBuildKind: Option[UnitKindId] = None
       var fogEnabled: Boolean = true
@@ -253,6 +256,29 @@ object JavaFxClient:
             throw IllegalStateException(s"Unhandled CardAction tag: $other")
       end executeCardAction
 
+      def recallControlGroup(slot: Int, state: GameState, forceCenter: Boolean): Unit =
+        controlGroups.recall(slot).foreach: ids =>
+          selected = ids
+          pendingBuildKind = None
+          attackMoveArmed = false
+          val nowNs: Long = System.nanoTime()
+          val isDoubleTap: Boolean = forceCenter || lastGroupTap.exists: (prevSlot, prevNs) =>
+            prevSlot == slot && (nowNs - prevNs) <= ControlGroups.DoubleTapWindowNanos
+          lastGroupTap = Some((slot, nowNs))
+          if isDoubleTap then
+            controlGroups.centroidOf(slot, state).foreach: (cx, cy) =>
+              camera = Camera.centeredOn(
+                focusX = cx,
+                focusY = cy,
+                mapWidth = rules.map.width,
+                mapHeight = rules.map.height,
+                viewportWidth = canvas.getWidth,
+                viewportHeight = canvas.getHeight,
+                topInsetPx = HudBarHeight,
+                pixelsPerTile = camera.pixelsPerTile,
+              )
+      end recallControlGroup
+
       scene.setOnKeyPressed: event =>
         Option(event.getCode).foreach: key =>
           pressedKeys += key
@@ -263,21 +289,32 @@ object JavaFxClient:
             attackMoveArmed = false
             pendingBuildKind = None
           else
-            val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
-            cardButtons.find(_.hotkey == key) match
-              case Some(btn) =>
-                if btn.enabled then executeCardAction(btn.action, state)
-                else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
-              case None if key == KeyCode.T && selected.nonEmpty =>
-                selected.foreach: id =>
-                  for
-                    base <- state.entityOf(id)
-                    spec <- rules.specOf(base.kind)
-                    unitKind <- spec.trainableKinds.headOption
-                    if base.owner == controlledPlayer
-                  do
-                    submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)))
-              case None => ()
+            ControlGroups.slotForKey(key) match
+              case Some(slot) =>
+                if event.isControlDown then
+                  controlGroups = controlGroups.assign(slot, selected)
+                  if selected.nonEmpty then showToast(s"Control Group $slot set (${selected.size})")
+                  else showToast(s"Control Group $slot cleared")
+                else if event.isShiftDown then
+                  controlGroups = controlGroups.add(slot, selected)
+                else
+                  recallControlGroup(slot, state, forceCenter = false)
+              case None =>
+                val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+                cardButtons.find(_.hotkey == key) match
+                  case Some(btn) =>
+                    if btn.enabled then executeCardAction(btn.action, state)
+                    else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
+                  case None if key == KeyCode.T && selected.nonEmpty =>
+                    selected.foreach: id =>
+                      for
+                        base <- state.entityOf(id)
+                        spec <- rules.specOf(base.kind)
+                        unitKind <- spec.trainableKinds.headOption
+                        if base.owner == controlledPlayer
+                      do
+                        submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)))
+                  case None => ()
 
       scene.setOnKeyReleased: event =>
         Option(event.getCode).foreach(pressedKeys -= _)
@@ -291,57 +328,89 @@ object JavaFxClient:
 
       canvas.setOnMousePressed: (event: MouseEvent) =>
         cursorScreen = (event.getX, event.getY)
+        val minimapRect: MinimapRect =
+          Minimap.layoutFor(canvas.getWidth, canvas.getHeight, rules.map.width, rules.map.height)
         event.getButton match
           case MouseButton.PRIMARY =>
             val frame: RenderFrame = latestFrameRef.get().nn
             val state: GameState = frame.current
-            val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
-            val cardHit: Option[CardButton] =
-              CommandCard.hitTest(event.getX, event.getY, canvas.getWidth, canvas.getHeight, cardButtons)
+            if Minimap.containsPoint(event.getX, event.getY, minimapRect) then
+              if attackMoveArmed && selected.nonEmpty then
+                val (wx, wy) = Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
+                val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
+                submitCommand(
+                  PlayerCommand(
+                    tick = state.tick,
+                    playerId = controlledPlayer,
+                    payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.AttackMove(target), queued = event.isShiftDown),
+                  ),
+                )
+                attackMoveArmed = false
+              else
+                minimapDragging = true
+                camera = Minimap.jumpCameraTo(
+                  event.getX,
+                  event.getY,
+                  minimapRect,
+                  rules.map.width,
+                  rules.map.height,
+                  canvas.getWidth,
+                  canvas.getHeight,
+                  camera,
+                  HudBarHeight,
+                )
+            else
+              ControlGroups.hitTestBar(event.getX, event.getY, canvas.getHeight, minimapRect.panelRight, controlGroups) match
+                case Some(slot) =>
+                  recallControlGroup(slot, state, forceCenter = event.getClickCount >= 2)
+                case None =>
+                  val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+                  val cardHit: Option[CardButton] =
+                    CommandCard.hitTest(event.getX, event.getY, canvas.getWidth, canvas.getHeight, cardButtons)
 
-            cardHit match
-              case Some(btn) =>
-                if btn.enabled then executeCardAction(btn.action, state)
-                else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
-              case None if cardButtons.nonEmpty && CommandCard.containsPoint(event.getX, event.getY, canvas.getWidth, canvas.getHeight) =>
-                ()
-              case None =>
-                pendingBuildKind match
-                  case Some(bKind) =>
-                    val workerOpt: Option[EntityId] = selected.find: id =>
-                      state.entityOf(id).exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
-                    (workerOpt, rules.specOf(bKind)) match
-                      case (Some(workerId), Some(bSpec)) =>
-                        val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
-                        val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
-                        if Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, bSpec.footprintTiles) then
+                  cardHit match
+                    case Some(btn) =>
+                      if btn.enabled then executeCardAction(btn.action, state)
+                      else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
+                    case None if cardButtons.nonEmpty && CommandCard.containsPoint(event.getX, event.getY, canvas.getWidth, canvas.getHeight) =>
+                      ()
+                    case None =>
+                      pendingBuildKind match
+                        case Some(bKind) =>
+                          val workerOpt: Option[EntityId] = selected.find: id =>
+                            state.entityOf(id).exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
+                          (workerOpt, rules.specOf(bKind)) match
+                            case (Some(workerId), Some(bSpec)) =>
+                              val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
+                              val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
+                              if Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, bSpec.footprintTiles) then
+                                submitCommand(
+                                  PlayerCommand(
+                                    tick = state.tick,
+                                    playerId = controlledPlayer,
+                                    payload = CommandPayload.PlaceBuilding(workerId, bKind, anchor),
+                                  ),
+                                )
+                                if !event.isShiftDown then pendingBuildKind = None
+                              else
+                                showToast("Placement blocked!")
+                            case _ =>
+                              pendingBuildKind = None
+                              showToast("Select a Worker to build")
+                        case None if attackMoveArmed && selected.nonEmpty =>
+                          val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
+                          val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
                           submitCommand(
                             PlayerCommand(
                               tick = state.tick,
                               playerId = controlledPlayer,
-                              payload = CommandPayload.PlaceBuilding(workerId, bKind, anchor),
+                              payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.AttackMove(target), queued = event.isShiftDown),
                             ),
                           )
-                          if !event.isShiftDown then pendingBuildKind = None
-                        else
-                          showToast("Placement blocked!")
-                      case _ =>
-                        pendingBuildKind = None
-                        showToast("Select a Worker to build")
-                  case None if attackMoveArmed && selected.nonEmpty =>
-                    val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
-                    val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
-                    submitCommand(
-                      PlayerCommand(
-                        tick = state.tick,
-                        playerId = controlledPlayer,
-                        payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.AttackMove(target), queued = event.isShiftDown),
-                      ),
-                    )
-                    attackMoveArmed = false
-                  case None =>
-                    dragStartScreen = Some((event.getX, event.getY))
-                    dragCurrentScreen = Some((event.getX, event.getY))
+                          attackMoveArmed = false
+                        case None =>
+                          dragStartScreen = Some((event.getX, event.getY))
+                          dragCurrentScreen = Some((event.getX, event.getY))
           case MouseButton.MIDDLE =>
             panLastScreen = Some((event.getX, event.getY))
           case MouseButton.SECONDARY =>
@@ -351,28 +420,53 @@ object JavaFxClient:
               attackMoveArmed = false
               if selected.nonEmpty then
                 val frame: RenderFrame = latestFrameRef.get().nn
-                val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
                 val tick: Tick = frame.current.tick
-                val clickedEnemy: Option[EntityId] = findEnemyAt(wx, wy, frame.current, controlledPlayer)
-                val clickedResource: Option[EntityId] = findResourceAt(wx, wy, frame.current)
-                val order: UnitOrder =
-                  clickedEnemy.map(UnitOrder.Attack(_))
-                    .orElse(clickedResource.map(UnitOrder.Gather(_)))
-                    .getOrElse(UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy))))
-                submitCommand(
-                  PlayerCommand(
-                    tick = tick,
-                    playerId = controlledPlayer,
-                    payload = CommandPayload.IssueOrder(selected.toVector, order, queued = event.isShiftDown),
-                  ),
-                )
+                if Minimap.containsPoint(event.getX, event.getY, minimapRect) then
+                  val (wx, wy) = Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
+                  val order: UnitOrder = UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy)))
+                  submitCommand(
+                    PlayerCommand(
+                      tick = tick,
+                      playerId = controlledPlayer,
+                      payload = CommandPayload.IssueOrder(selected.toVector, order, queued = event.isShiftDown),
+                    ),
+                  )
+                else
+                  val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
+                  val clickedEnemy: Option[EntityId] = findEnemyAt(wx, wy, frame.current, controlledPlayer)
+                  val clickedResource: Option[EntityId] = findResourceAt(wx, wy, frame.current)
+                  val order: UnitOrder =
+                    clickedEnemy.map(UnitOrder.Attack(_))
+                      .orElse(clickedResource.map(UnitOrder.Gather(_)))
+                      .getOrElse(UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy))))
+                  submitCommand(
+                    PlayerCommand(
+                      tick = tick,
+                      playerId = controlledPlayer,
+                      payload = CommandPayload.IssueOrder(selected.toVector, order, queued = event.isShiftDown),
+                    ),
+                  )
           case _ => ()
 
       canvas.setOnMouseDragged: (event: MouseEvent) =>
         cursorScreen = (event.getX, event.getY)
         event.getButton match
           case MouseButton.PRIMARY =>
-            if dragStartScreen.isDefined then
+            if minimapDragging then
+              val minimapRect: MinimapRect =
+                Minimap.layoutFor(canvas.getWidth, canvas.getHeight, rules.map.width, rules.map.height)
+              camera = Minimap.jumpCameraTo(
+                event.getX,
+                event.getY,
+                minimapRect,
+                rules.map.width,
+                rules.map.height,
+                canvas.getWidth,
+                canvas.getHeight,
+                camera,
+                HudBarHeight,
+              )
+            else if dragStartScreen.isDefined then
               dragCurrentScreen = Some((event.getX, event.getY))
           case MouseButton.MIDDLE =>
             panLastScreen.foreach: (lastX, lastY) =>
@@ -383,6 +477,7 @@ object JavaFxClient:
       canvas.setOnMouseReleased: (event: MouseEvent) =>
         event.getButton match
           case MouseButton.PRIMARY =>
+            minimapDragging = false
             (dragStartScreen, dragCurrentScreen) match
               case (Some((x0, y0)), Some((x1, y1))) =>
                 val frame: RenderFrame = latestFrameRef.get().nn
@@ -412,6 +507,7 @@ object JavaFxClient:
 
           val frame: RenderFrame = latestFrameRef.get().nn
           selected = selected.filter(id => frame.current.entities.contains(id.value))
+          controlGroups = controlGroups.prune(frame.current.entities)
           if pendingBuildKind.isDefined then
             val hasSelectedWorker: Boolean = selected.exists: id =>
               frame.current.entityOf(id).exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
@@ -495,6 +591,7 @@ object JavaFxClient:
             nowSys = nowSys,
             timeSeconds = timeSeconds,
             selected = selected,
+            controlGroups = controlGroups,
             dragBox = dragStartScreen.zip(dragCurrentScreen),
             pendingBuildKind = pendingBuildKind,
             cursorScreen = cursorScreen,
@@ -533,6 +630,7 @@ object JavaFxClient:
     nowSys: Long,
     timeSeconds: Double,
     selected: Set[EntityId],
+    controlGroups: ControlGroups,
     dragBox: Option[((Double, Double), (Double, Double))],
     pendingBuildKind: Option[UnitKindId],
     cursorScreen: (Double, Double),
@@ -575,6 +673,9 @@ object JavaFxClient:
         gc.strokeRect(minX, minY, boxW, boxH)
 
     drawHud(gc, width, frame.current, controlledPlayer, selected.size, fogEnabled, attackMoveArmed, pendingBuildKind.isDefined, fps, networkStatus)
+    val minimapRect: MinimapRect = Minimap.layoutFor(width, height, rules.map.width, rules.map.height)
+    Minimap.draw(gc, minimapRect, width, height, camera, frame.current, rules, controlledPlayer, visionOpt)
+    ControlGroups.drawBar(gc, height, minimapRect.panelRight, controlGroups, selected)
     CommandCard.draw(gc, width, height, cardHeader, cardButtons, toastOpt)
     networkStatus.foreach(drawNetworkOverlay(gc, width, height, _))
 
@@ -901,7 +1002,7 @@ object JavaFxClient:
     gc.setFill(HpBgColor)
     gc.fillRect(x, y, width, HpBarHeightPx)
     gc.setFill(fgColor)
-    gc.fillRect(x, y, width * math.max(0.0, math.min(1.0, ratio)), HpBarHeightPx)
+    gc.fillRect(x, y, width * Math.clamp(ratio, 0.0, 1.0), HpBarHeightPx)
   end drawProgressBar
 
   private def findResourceAt(wx: Double, wy: Double, state: GameState): Option[EntityId] =

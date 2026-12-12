@@ -195,7 +195,7 @@ object SpriteRenderer:
     radiusPx: Double,
     timeSeconds: Double,
   ): Unit =
-    val depletionRatio: Double = math.min(One, math.max(Zero, remaining.toDouble / MaxResourceAmount))
+    val depletionRatio: Double = Math.clamp(remaining.toDouble / MaxResourceAmount, Zero, One)
     val r: Double = radiusPx * (MinResourceScale + (One - MinResourceScale) * depletionRatio)
     (kind.tag: @switch) match
       case ResourceKind.TagMinerals =>
@@ -369,7 +369,7 @@ object SpriteRenderer:
 
   /** Draws an expanding fiery AoE shockwave ring fading smoothly over `progress in [0, 1]`. */
   def drawSplash(gc: GraphicsContext, sx: Double, sy: Double, radiusPx: Double, progress: Double): Unit =
-    val clamped: Double = math.max(Zero, math.min(One, progress))
+    val clamped: Double = Math.clamp(progress, Zero, One)
     val alpha: Double = One - clamped
     val currentR: Double = radiusPx * (0.35 + 0.65 * clamped)
     gc.save()

@@ -66,8 +66,8 @@ final class StaticMap private (
   end isBuildable
 
   def worldToTile(pos: Vec2): TileCoord =
-    val tx: Int = math.max(MinCoord, math.min(width - CoordStep, pos.x.floorInt))
-    val ty: Int = math.max(MinCoord, math.min(height - CoordStep, pos.y.floorInt))
+    val tx: Int = Math.clamp(pos.x.floorInt, MinCoord, width - CoordStep)
+    val ty: Int = Math.clamp(pos.y.floorInt, MinCoord, height - CoordStep)
     TileCoord(tx, ty)
   end worldToTile
 
