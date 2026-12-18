@@ -1,0 +1,184 @@
+name: Benchmark
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "modules/core/**"
+      - "modules/engine/**"
+      - "modules/bench/**"
+      - "build.sbt"
+      - ".github/workflows/benchmark.yml"
+      - ".github/scripts/compare_bench.py"
+      - ".github/scripts/update_bench_history.py"
+      - ".github/bench-dashboard/**"
+  push:
+    branches: [main]
+    paths:
+      - "modules/core/**"
+      - "modules/engine/**"
+      - "modules/bench/**"
+      - "build.sbt"
+      - ".github/workflows/benchmark.yml"
+      - ".github/scripts/compare_bench.py"
+      - ".github/scripts/update_bench_history.py"
+      - ".github/bench-dashboard/**"
+  workflow_dispatch:
+
+concurrency:
+  group: bench-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  benchmark:
+    name: SC2-Scale Benchmark (PR vs main)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: "25"
+          cache: sbt
+
+      - name: Set up sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Stash comparison script and fetch history
+        run: |
+          cp .github/scripts/compare_bench.py /tmp/compare_bench.py
+          if git fetch --depth=1 origin gh-pages 2>/dev/null; then
+            git show FETCH_HEAD:bench-history.json > /tmp/bench-history.json 2>/dev/null || rm -f /tmp/bench-history.json
+          fi
+
+      - name: Run benchmark on PR
+        run: sbt --batch "bench/run --json /tmp/pr-bench.json"
+
+      - name: Run benchmark on base (main) on same runner
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git checkout -f "$BASE_SHA"
+          if ! sbt --batch "bench/run --json /tmp/base-bench.json"; then
+            echo "Base commit $BASE_SHA does not support --json benchmark yet; skipping base delta."
+            rm -f /tmp/base-bench.json
+          fi
+
+      - name: Shut down sbt server
+        if: always()
+        run: sbt shutdown
+
+      - name: Compare results and post PR summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: |
+          set +e
+          CMD=(python3 /tmp/compare_bench.py --pr /tmp/pr-bench.json --dashboard-url "$DASHBOARD_URL" --output /tmp/bench-report.md)
+          if [ -f /tmp/base-bench.json ]; then
+            CMD+=(--base /tmp/base-bench.json)
+          fi
+          if [ -f /tmp/bench-history.json ]; then
+            CMD+=(--history /tmp/bench-history.json)
+          fi
+          "${CMD[@]}"
+          BENCH_STATUS=$?
+          set -e
+
+          cat /tmp/bench-report.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$PR_NUMBER" ]; then
+            EXISTING_ID=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" \
+              --jq '.[] | select(.body | contains("<!-- bluesky-benchmark-report -->")) | .id' | head -n 1)
+            if [ -n "$EXISTING_ID" ]; then
+              gh api "repos/$REPO/issues/comments/$EXISTING_ID" -X PATCH -F body=@/tmp/bench-report.md > /dev/null
+            else
+              gh api "repos/$REPO/issues/$PR_NUMBER/comments" -X POST -F body=@/tmp/bench-report.md > /dev/null
+            fi
+          fi
+
+          exit $BENCH_STATUS
+
+  publish-history:
+    name: Record Benchmark History (main -> gh-pages)
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: "25"
+          cache: sbt
+
+      - name: Set up sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Run benchmark on main
+        run: sbt --batch "bench/run --json /tmp/main-bench.json"
+
+      - name: Shut down sbt server
+        if: always()
+        run: sbt shutdown
+
+      - name: Update gh-pages benchmark history and dashboard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: |
+          set -euo pipefail
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          COMMIT_MSG=$(git log -1 --pretty=%s "$COMMIT_SHA")
+          COMMIT_DATE=$(git show -s --format=%cI "$COMMIT_SHA")
+
+          rm -rf /tmp/gh-pages-work
+          if git ls-remote --exit-code --heads "$REMOTE_URL" gh-pages >/dev/null 2>&1; then
+            git clone --depth=1 --single-branch --branch gh-pages "$REMOTE_URL" /tmp/gh-pages-work
+          else
+            mkdir -p /tmp/gh-pages-work
+            git -C /tmp/gh-pages-work init
+            git -C /tmp/gh-pages-work checkout --orphan gh-pages
+            git -C /tmp/gh-pages-work remote add origin "$REMOTE_URL"
+          fi
+
+          python3 .github/scripts/update_bench_history.py \
+            --bench /tmp/main-bench.json \
+            --history /tmp/gh-pages-work/bench-history.json \
+            --sha "$COMMIT_SHA" \
+            --message "$COMMIT_MSG" \
+            --date "$COMMIT_DATE"
+
+          cp .github/bench-dashboard/index.html /tmp/gh-pages-work/index.html
+          touch /tmp/gh-pages-work/.nojekyll
+
+          git -C /tmp/gh-pages-work config user.name "github-actions[bot]"
+          git -C /tmp/gh-pages-work config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/gh-pages-work add bench-history.json index.html .nojekyll
+          if ! git -C /tmp/gh-pages-work diff --cached --quiet; then
+            git -C /tmp/gh-pages-work commit -m "bench: record ${COMMIT_SHA:0:7}"
+            git -C /tmp/gh-pages-work push origin HEAD:gh-pages
+          fi
+
+          echo "### Benchmark History Updated" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: \`${COMMIT_SHA:0:7}\` — ${COMMIT_MSG}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dashboard: ${DASHBOARD_URL}" >> "$GITHUB_STEP_SUMMARY"

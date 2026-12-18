@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BlueSky RTS — Performance History</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --orange: #d29922;
+      --red: #f85149;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1240px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 14px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .subtitle { color: var(--muted); font-size: 0.92rem; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 1.55rem; font-weight: 600; margin-top: 4px; }
+    .kpi-sub { font-size: 0.85rem; color: var(--muted); margin-top: 2px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px;
+      margin-bottom: 20px;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .card h2 { margin: 0; font-size: 1.1rem; }
+    .hint { color: var(--muted); font-size: 0.82rem; }
+    .chart-wrap { position: relative; height: 340px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+      white-space: nowrap;
+    }
+    th:first-child, td:first-child, th:nth-child(2), td:nth-child(2), th:nth-child(3), td:nth-child(3) {
+      text-align: left;
+    }
+    td.msg { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+    th { color: var(--muted); font-weight: 600; }
+    .table-scroll { overflow-x: auto; }
+    .ok { color: var(--green); }
+    .warn { color: var(--orange); }
+    .bad { color: var(--red); }
+    .empty { padding: 40px; text-align: center; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>BlueSky RTS — Performance History</h1>
+        <div class="subtitle" id="meta">Loading benchmark history...</div>
+      </div>
+      <div class="subtitle">
+        <a id="repo-link" href="https://github.com/nmichael44/blueSky" target="_blank" rel="noopener">GitHub Repo</a>
+        &middot;
+        <a href="./bench-history.json" target="_blank" rel="noopener">Raw JSON</a>
+      </div>
+    </header>
+
+    <div id="content"></div>
+  </div>
+
+  <script>
+    const BUDGET_MS = 50.0;
+    const REPO_URL = "https://github.com/nmichael44/blueSky";
+
+    function fmtMs(v) { return typeof v === "number" ? v.toFixed(2) + " ms" : "—"; }
+    function fmtPhase(v) { return typeof v === "number" ? v.toFixed(3) : "—"; }
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    async function load() {
+      const resp = await fetch("./bench-history.json", { cache: "no-store" });
+      if (!resp.ok) throw new Error("Could not load bench-history.json (" + resp.status + ")");
+      const history = await resp.json();
+
+      if (!Array.isArray(history) || history.length === 0) {
+        document.getElementById("meta").textContent = "No benchmark runs recorded yet.";
+        document.getElementById("content").innerHTML =
+          '<div class="card empty">Merge a PR to <code>main</code> to record the first benchmark data point.</div>';
+        return;
+      }
+
+      const latest = history[history.length - 1];
+      document.getElementById("meta").textContent =
+        `SC2-Scale (${latest.mapWidth}x${latest.mapHeight}, ${latest.initialEntities} entities, ` +
+        `${latest.measuredTicks} ticks, ${latest.cores} vCPU) · ${history.length} commits recorded`;
+
+      const speedup = latest.parallel.avgMs > 0 ? (latest.sequential.avgMs / latest.parallel.avgMs) : 0;
+      const budgetPct = (latest.parallel.avgMs / BUDGET_MS) * 100;
+      const budgetClass = budgetPct > 100 ? "bad" : budgetPct > 60 ? "warn" : "ok";
+
+      const phaseNames = [
+        ["FlowFields", "flowFields"],
+        ["Movement", "movement"],
+        ["Combat", "combat"],
+        ["VisionGrid", "visionGrid"],
+        ["Resolution", "resolution"],
+        ["SpatialGrid", "spatialGrid"],
+        ["Command", "command"],
+        ["Economy", "economy"],
+      ];
+      const topPhase = phaseNames.reduce((best, cur) =>
+        (latest.phasesMs[cur[1]] || 0) > (latest.phasesMs[best[1]] || 0) ? cur : best
+      );
+      const topShare = latest.phasesMs.total > 0
+        ? ((latest.phasesMs[topPhase[1]] / latest.phasesMs.total) * 100).toFixed(1)
+        : "0.0";
+
+      document.getElementById("content").innerHTML = `
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-label">Parallel Stepper (Latest)</div>
+            <div class="kpi-value ${budgetClass}">${fmtMs(latest.parallel.avgMs)}</div>
+            <div class="kpi-sub">${budgetPct.toFixed(1)}% of 50 ms (20 Hz) budget · p95 ${fmtMs(latest.parallel.p95Ms)}</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Sequential Stepper (Latest)</div>
+            <div class="kpi-value">${fmtMs(latest.sequential.avgMs)}</div>
+            <div class="kpi-sub">${speedup.toFixed(2)}x parallel speedup · p95 ${fmtMs(latest.sequential.p95Ms)}</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Top Phase Bottleneck</div>
+            <div class="kpi-value">${topPhase[0]}</div>
+            <div class="kpi-sub">${latest.phasesMs[topPhase[1]].toFixed(3)} ms/tick (${topShare}%)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Latest Commit &amp; Determinism</div>
+            <div class="kpi-value"><a href="${REPO_URL}/commit/${encodeURIComponent(latest.sha)}" target="_blank" rel="noopener">${escapeHtml(latest.shortSha)}</a></div>
+            <div class="kpi-sub">${latest.bitIdentical ? '<span class="ok">Bit-identical</span>' : '<span class="bad">DIVERGED</span>'} · hash ${escapeHtml(latest.stateHash)}</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>End-to-End Tick Time (ms / tick — lower is better)</h2>
+            <span class="hint">Click any point to open commit on GitHub</span>
+          </div>
+          <div class="chart-wrap"><canvas id="e2eChart"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Sequential Per-Phase Breakdown (ms / tick)</h2>
+            <span class="hint">Click legend entries to toggle phases</span>
+          </div>
+          <div class="chart-wrap"><canvas id="phaseChart"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Recorded Commits (newest first)</h2>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Commit</th>
+                  <th>Date (UTC)</th>
+                  <th>Message</th>
+                  <th>Seq avg</th>
+                  <th>Par avg</th>
+                  <th>FlowFields</th>
+                  <th>Movement</th>
+                  <th>Combat</th>
+                  <th>StateHash</th>
+                </tr>
+              </thead>
+              <tbody id="historyRows"></tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      const labels = history.map(h => h.shortSha);
+      const commonOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        onClick: (_, elements) => {
+          if (elements.length > 0) {
+            const item = history[elements[0].index];
+            window.open(`${REPO_URL}/commit/${encodeURIComponent(item.sha)}`, "_blank", "noopener");
+          }
+        },
+        plugins: {
+          legend: { labels: { color: "#e6edf3" } },
+          tooltip: {
+            callbacks: {
+              title: items => {
+                const h = history[items[0].dataIndex];
+                return `${h.shortSha} — ${h.message || h.date}`;
+              }
+            }
+          }
+        },
+        scales: {
+          x: { ticks: { color: "#8b949e" }, grid: { color: "#21262d" } },
+          y: {
+            beginAtZero: true,
+            title: { display: true, text: "ms / tick", color: "#8b949e" },
+            ticks: { color: "#8b949e" },
+            grid: { color: "#21262d" }
+          }
+        }
+      };
+
+      new Chart(document.getElementById("e2eChart"), {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            { label: "Sequential avg", data: history.map(h => h.sequential.avgMs), borderColor: "#58a6ff", backgroundColor: "#58a6ff", tension: 0.2 },
+            { label: "Sequential p95", data: history.map(h => h.sequential.p95Ms), borderColor: "#79c0ff", borderDash: [4, 4], tension: 0.2, hidden: true },
+            { label: "Parallel avg", data: history.map(h => h.parallel.avgMs), borderColor: "#3fb950", backgroundColor: "#3fb950", tension: 0.2 },
+            { label: "Parallel p95", data: history.map(h => h.parallel.p95Ms), borderColor: "#7ee787", borderDash: [4, 4], tension: 0.2, hidden: true },
+            { label: "20 Hz Budget (50 ms)", data: history.map(() => BUDGET_MS), borderColor: "#f85149", borderDash: [6, 6], pointRadius: 0, fill: false }
+          ]
+        },
+        options: commonOptions
+      });
+
+      const phaseColors = ["#f0883e", "#a371f7", "#f85149", "#58a6ff", "#3fb950", "#d29922", "#8b949e", "#79c0ff"];
+      new Chart(document.getElementById("phaseChart"), {
+        type: "line",
+        data: {
+          labels,
+          datasets: phaseNames.map(([label, key], idx) => ({
+            label,
+            data: history.map(h => h.phasesMs[key]),
+            borderColor: phaseColors[idx % phaseColors.length],
+            backgroundColor: phaseColors[idx % phaseColors.length],
+            tension: 0.2,
+            hidden: idx >= 4
+          }))
+        },
+        options: commonOptions
+      });
+
+      const tbody = document.getElementById("historyRows");
+      tbody.innerHTML = [...history].reverse().map(h => `
+        <tr>
+          <td><a href="${REPO_URL}/commit/${encodeURIComponent(h.sha)}" target="_blank" rel="noopener"><code>${escapeHtml(h.shortSha)}</code></a></td>
+          <td>${escapeHtml(h.date.replace("T", " ").replace("Z", ""))}</td>
+          <td class="msg" title="${escapeHtml(h.message)}">${escapeHtml(h.message || "—")}</td>
+          <td>${fmtMs(h.sequential.avgMs)}</td>
+          <td>${fmtMs(h.parallel.avgMs)}</td>
+          <td>${fmtPhase(h.phasesMs.flowFields)} ms</td>
+          <td>${fmtPhase(h.phasesMs.movement)} ms</td>
+          <td>${fmtPhase(h.phasesMs.combat)} ms</td>
+          <td><code>${escapeHtml(h.stateHash)}</code></td>
+        </tr>
+      `).join("");
+    }
+
+    load().catch(err => {
+      document.getElementById("meta").textContent = "Failed to load benchmark history.";
+      document.getElementById("content").innerHTML = `<div class="card empty bad">${escapeHtml(err.message)}</div>`;
+    });
+  </script>
+</body>
+</html>
