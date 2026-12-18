@@ -61,9 +61,19 @@ lazy val protocol = project
     commonSettings,
   )
 
+lazy val transport = project
+  .in(file("modules/transport"))
+  .dependsOn(protocol)
+  .settings(
+    name := "bluesky-transport",
+    commonSettings,
+    effectSettings,
+    libraryDependencies += "co.fs2" %% "fs2-io" % fs2Version,
+  )
+
 lazy val server = project
   .in(file("modules/server"))
-  .dependsOn(core, protocol)
+  .dependsOn(core, protocol, transport)
   .settings(
     name := "bluesky-server",
     commonSettings,
@@ -74,7 +84,7 @@ lazy val server = project
 
 lazy val engine = project
   .in(file("modules/engine"))
-  .dependsOn(core, protocol, server % "test->compile")
+  .dependsOn(core, protocol, transport, server % "test->compile")
   .settings(
     name := "bluesky-engine",
     commonSettings,
@@ -120,7 +130,7 @@ lazy val runAll = taskKey[Unit]("Starts the Relay Server and launches two networ
 
 lazy val root = project
   .in(file("."))
-  .aggregate(core, protocol, engine, server, ai, renderer, app)
+  .aggregate(core, protocol, transport, engine, server, ai, renderer, app)
   .settings(
     name := "blueSky",
     publish / skip := true,

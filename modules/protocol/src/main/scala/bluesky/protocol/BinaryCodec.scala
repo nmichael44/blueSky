@@ -57,25 +57,33 @@ object BinaryCodec:
   private inline val TagNone = 0
   private inline val TagSome = 1
   private inline val InitialBufferBytes = 128
+  private inline val ByteMask = 0xff
+  private inline val Shift24 = 24
+  private inline val Shift16 = 16
+  private inline val Shift8 = 8
+  private inline val Idx0 = 0
+  private inline val Idx1 = 1
+  private inline val Idx2 = 2
+  private inline val Idx3 = 3
 
   /** Encodes a `ClientMessage` as payload bytes (without the 4-byte length prefix). */
   def encodeClientPayload(message: ClientMessage): Array[Byte] =
-    writePayload(out => writeClientMessage(out, message))
+    writePayload(writeClientMessage(_, message))
   end encodeClientPayload
 
   /** Encodes a `ServerMessage` as payload bytes (without the 4-byte length prefix). */
   def encodeServerPayload(message: ServerMessage): Array[Byte] =
-    writePayload(out => writeServerMessage(out, message))
+    writePayload(writeServerMessage(_, message))
   end encodeServerPayload
 
-  /** Encodes a `ClientMessage` as a complete length-prefixed wire frame. */
+  /** Encodes a `ClientMessage` as a complete length-prefixed wire frame in a single pass. */
   def encodeClientFrame(message: ClientMessage): Array[Byte] =
-    wrapFrame(encodeClientPayload(message))
+    writeFrame(writeClientMessage(_, message))
   end encodeClientFrame
 
-  /** Encodes a `ServerMessage` as a complete length-prefixed wire frame. */
+  /** Encodes a `ServerMessage` as a complete length-prefixed wire frame in a single pass. */
   def encodeServerFrame(message: ServerMessage): Array[Byte] =
-    wrapFrame(encodeServerPayload(message))
+    writeFrame(writeServerMessage(_, message))
   end encodeServerFrame
 
   /** Decodes a `ClientMessage` from raw payload bytes (without the 4-byte length prefix). */
@@ -98,6 +106,13 @@ object BinaryCodec:
     unwrapFrame(frame).flatMap(decodeServerPayload)
   end decodeServerFrame
 
+  /** Decodes and validates a 4-byte big-endian frame length header before allocating a payload buffer. */
+  def decodeFrameHeader(header: Array[Byte]): Either[CodecError, Int] =
+    if header.length < FrameHeaderBytes then Left(CodecError.UnexpectedEof("frame header"))
+    else if header.length > FrameHeaderBytes then Left(CodecError.TrailingBytes(header.length - FrameHeaderBytes))
+    else validateFrameLength(readBigEndianInt(header, Zero))
+  end decodeFrameHeader
+
   /** Validates a 4-byte big-endian frame length prefix before allocating a payload buffer. */
   def validateFrameLength(length: Int): Either[CodecError, Int] =
     if length < Zero then Left(CodecError.NegativeLength(length))
@@ -114,20 +129,35 @@ object BinaryCodec:
     baos.toByteArray.nn
   end writePayload
 
-  private def wrapFrame(payload: Array[Byte]): Array[Byte] =
-    val baos: ByteArrayOutputStream = ByteArrayOutputStream(FrameHeaderBytes + payload.length)
+  private def writeFrame(write: DataOutputStream => Unit): Array[Byte] =
+    val baos: ByteArrayOutputStream = ByteArrayOutputStream(InitialBufferBytes)
     val out: DataOutputStream = DataOutputStream(baos)
-    out.writeInt(payload.length)
-    out.write(payload)
+    out.writeInt(Zero)
+    write(out)
     out.flush()
-    baos.toByteArray.nn
-  end wrapFrame
+    val bytes: Array[Byte] = baos.toByteArray.nn
+    writeBigEndianInt(bytes, Zero, bytes.length - FrameHeaderBytes)
+    bytes
+  end writeFrame
+
+  private def readBigEndianInt(bytes: Array[Byte], offset: Int): Int =
+    ((bytes(offset + Idx0) & ByteMask) << Shift24) |
+      ((bytes(offset + Idx1) & ByteMask) << Shift16) |
+      ((bytes(offset + Idx2) & ByteMask) << Shift8) |
+      (bytes(offset + Idx3) & ByteMask)
+  end readBigEndianInt
+
+  private def writeBigEndianInt(bytes: Array[Byte], offset: Int, value: Int): Unit =
+    bytes(offset + Idx0) = ((value >>> Shift24) & ByteMask).toByte
+    bytes(offset + Idx1) = ((value >>> Shift16) & ByteMask).toByte
+    bytes(offset + Idx2) = ((value >>> Shift8) & ByteMask).toByte
+    bytes(offset + Idx3) = (value & ByteMask).toByte
+  end writeBigEndianInt
 
   private def unwrapFrame(frame: Array[Byte]): Either[CodecError, Array[Byte]] =
     if frame.length < FrameHeaderBytes then Left(CodecError.UnexpectedEof("frame header"))
     else
-      val in: DataInputStream = DataInputStream(ByteArrayInputStream(frame))
-      val declaredLength: Int = in.readInt()
+      val declaredLength: Int = readBigEndianInt(frame, Zero)
       validateFrameLength(declaredLength).flatMap: validLength =>
         val actualLength: Int = frame.length - FrameHeaderBytes
         if actualLength != validLength then Left(CodecError.FrameLengthMismatch(validLength, actualLength))

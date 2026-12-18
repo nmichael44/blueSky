@@ -3,6 +3,7 @@ package bluesky.engine
 import bluesky.core.model.{ GameState, Tick }
 import bluesky.core.sim.{ PlayerCommand, StateHash }
 import bluesky.protocol.*
+import bluesky.transport.FramedSocket
 import cats.effect.{ Async, Deferred, Ref, Resource }
 import cats.effect.std.{ Queue, Supervisor }
 import cats.syntax.applicative.*
@@ -206,7 +207,7 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
   val status: SignallingRef[F, NetworkStatus],
 ):
   private val readExpectedServerMessage: F[ServerMessage] =
-    EngineFramedSocket.readServerMessage(socket).flatMap:
+    FramedSocket.readServerMessage(socket).flatMap:
       case Some(Right(msg)) => async.pure(msg)
       case Some(Left(err))  => async.raiseError(IllegalStateException(s"Codec error: ${err.message}"))
       case None             => async.raiseError(NetworkMatchTerminated(NetworkStatus.Disconnected("Server closed connection")))
@@ -215,7 +216,7 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
   /** Creates a new room on the Relay Server and returns the assigned `RoomCode`. */
   def createRoom(scenarioId: String, maxPlayers: Int): F[RoomCode] =
     for
-      _ <- EngineFramedSocket.writeClientMessage(socket, ClientMessage.CreateRoom(scenarioId, maxPlayers))
+      _ <- FramedSocket.writeClientMessage(socket, ClientMessage.CreateRoom(scenarioId, maxPlayers))
       msg <- readExpectedServerMessage
       code <- (msg.tag: @switch) match
         case ServerMessage.TagRoomCreated =>
@@ -231,12 +232,12 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
 
   /** Joins an existing room by `RoomCode`. */
   def joinRoom(roomCode: RoomCode): F[Unit] =
-    EngineFramedSocket.writeClientMessage(socket, ClientMessage.JoinRoom(roomCode)) >> awaitRoomUpdate
+    FramedSocket.writeClientMessage(socket, ClientMessage.JoinRoom(roomCode)) >> awaitRoomUpdate
   end joinRoom
 
   /** Marks this player ready (or not ready) in the current room. */
   def setReady(ready: Boolean): F[Unit] =
-    EngineFramedSocket.writeClientMessage(socket, ClientMessage.SetReady(ready))
+    FramedSocket.writeClientMessage(socket, ClientMessage.SetReady(ready))
   end setReady
 
   /** Waits for `ServerMessage.MatchStart`, starts background socket I/O fibers, and returns `NetworkCommandSource[F]`. */
@@ -299,7 +300,7 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
       outbound.take.flatMap:
         case None => async.unit
         case Some(msg) =>
-          EngineFramedSocket.writeClientMessage(socket, msg) >> loop
+          FramedSocket.writeClientMessage(socket, msg) >> loop
     end loop
 
     loop.handleError(_ => ())
@@ -307,7 +308,7 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
 
   private def runReader(source: NetworkCommandSource[F]): F[Unit] =
     def loop: F[Unit] =
-      EngineFramedSocket.readServerMessage(socket).flatMap:
+      FramedSocket.readServerMessage(socket).flatMap:
         case None =>
           source.terminate(NetworkStatus.Disconnected("Server closed connection"))
         case Some(Left(codecErr)) =>
@@ -336,11 +337,11 @@ object RelayClient:
       status <- Resource.eval(SignallingRef.of[F, NetworkStatus](NetworkStatus.Connecting))
       _ <- Resource.eval:
         for
-          _ <- EngineFramedSocket.writeClientMessage(
+          _ <- FramedSocket.writeClientMessage(
             socket,
             ClientMessage.Hello(ProtocolVersion.Current, playerName, rulesHash),
           )
-          resp <- EngineFramedSocket.readServerMessage(socket)
+          resp <- FramedSocket.readServerMessage(socket)
           _ <- resp match
             case Some(Right(msg)) if msg.tag == ServerMessage.TagWelcome =>
               async.unit
