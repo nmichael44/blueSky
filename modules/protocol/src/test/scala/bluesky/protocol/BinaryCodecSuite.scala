@@ -267,4 +267,83 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
       Left(CodecError.FrameLengthMismatch(DeclaredSmallLen, 1)),
     )
 
+  test("truncated payloads at every byte prefix return UnexpectedEof without throwing"):
+    val complexClient: ClientMessage = ClientMessage.SubmitTurn(
+      Tick(42L),
+      Vector(
+        PlayerCommand(
+          Tick(42L),
+          PlayerId(1),
+          CommandPayload.IssueOrder(
+            Vector(EntityId(7), EntityId(8)),
+            UnitOrder.AttackMove(Vec2.fromInts(10, 20)),
+            queued = true,
+          ),
+        ),
+      ),
+      Some(0x123456789abcdef0L),
+    )
+    val clientBytes: Array[Byte] = BinaryCodec.encodeClientPayload(complexClient)
+    for len <- 1 until clientBytes.length do
+      val decoded = BinaryCodec.decodeClientPayload(clientBytes.take(len))
+      assert(
+        decoded.left.exists(_.tag == CodecError.TagUnexpectedEof),
+        s"Expected UnexpectedEof at len=$len, got $decoded",
+      )
+
+    val complexServer: ServerMessage = ServerMessage.MatchStart(
+      roomCode = RoomCode("ABC123"),
+      scenarioId = "skirmish-80x56",
+      seed = 99L,
+      rulesHash = 0xdeadbeefcafebabeL,
+      assignedPlayerId = PlayerId(1),
+      playerIds = Vector(PlayerId(1), PlayerId(2)),
+      inputDelayTicks = 3,
+      hashIntervalTicks = 20,
+    )
+    val serverBytes: Array[Byte] = BinaryCodec.encodeServerPayload(complexServer)
+    for len <- 1 until serverBytes.length do
+      val decoded = BinaryCodec.decodeServerPayload(serverBytes.take(len))
+      assert(
+        decoded.left.exists(_.tag == CodecError.TagUnexpectedEof),
+        s"Expected UnexpectedEof at len=$len, got $decoded",
+      )
+
+  test("rejects oversized, negative, and truncated declared string/vector lengths without over-allocating"):
+    def bytesOf(write: DataOutputStream => Unit): Array[Byte] =
+      val baos: ByteArrayOutputStream = ByteArrayOutputStream()
+      val out: DataOutputStream = DataOutputStream(baos)
+      write(out)
+      out.flush()
+      baos.toByteArray.nn
+    end bytesOf
+
+    // JoinRoom claiming MaxStringBytes string length with 0 remaining bytes -> UnexpectedEof
+    val truncStr: Array[Byte] = bytesOf: o =>
+      o.writeByte(ClientMessage.TagJoinRoom)
+      o.writeInt(BinaryCodec.MaxStringBytes)
+    assert(BinaryCodec.decodeClientPayload(truncStr).left.exists(_.tag == CodecError.TagUnexpectedEof))
+
+    // JoinRoom claiming > MaxStringBytes -> CollectionTooLarge
+    val bigStr: Array[Byte] = bytesOf: o =>
+      o.writeByte(ClientMessage.TagJoinRoom)
+      o.writeInt(BinaryCodec.MaxStringBytes + 1)
+    assertEquals(
+      BinaryCodec.decodeClientPayload(bigStr),
+      Left(CodecError.CollectionTooLarge(BinaryCodec.MaxStringBytes + 1, BinaryCodec.MaxStringBytes)),
+    )
+
+    // JoinRoom claiming negative string length -> NegativeLength
+    val negStr: Array[Byte] = bytesOf: o =>
+      o.writeByte(ClientMessage.TagJoinRoom)
+      o.writeInt(NegativeFrameLen)
+    assertEquals(BinaryCodec.decodeClientPayload(negStr), Left(CodecError.NegativeLength(NegativeFrameLen)))
+
+    // SubmitTurn claiming MaxCollectionSize commands in a tiny payload -> UnexpectedEof (no 65536 pre-allocation)
+    val truncVec: Array[Byte] = bytesOf: o =>
+      o.writeByte(ClientMessage.TagSubmitTurn)
+      o.writeLong(1L)
+      o.writeInt(BinaryCodec.MaxCollectionSize)
+    assert(BinaryCodec.decodeClientPayload(truncVec).left.exists(_.tag == CodecError.TagUnexpectedEof))
+
 end BinaryCodecSuite
