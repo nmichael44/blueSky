@@ -1,0 +1,51 @@
+package bluesky.core.scenario
+
+import bluesky.core.math.Vec2
+import bluesky.core.model.{ GameState, PlayerId }
+import bluesky.core.sim.StateHash
+import munit.FunSuite
+
+final class ScenarioRegistrySuite extends FunSuite:
+  private inline val SampleSeed = 4242L
+  private inline val UnknownPlayerRaw = 99
+
+  test("ScenarioRegistry resolves default skirmish scenario and rejects unknown ids"):
+    assertEquals(ScenarioRegistry.find(Skirmish80x56.ScenarioId), Some(Skirmish80x56))
+    assertEquals(ScenarioRegistry.Default, Skirmish80x56)
+    assertEquals(ScenarioRegistry.find("non-existent-map"), None)
+    assert(ScenarioRegistry.availableIds.contains(Skirmish80x56.ScenarioId))
+
+  test("Skirmish80x56.buildInitialState is deterministic and symmetric across both players"):
+    val state1: GameState = Skirmish80x56.buildInitialState(SampleSeed)
+    val state2: GameState = Skirmish80x56.buildInitialState(SampleSeed)
+
+    assertEquals(state1, state2)
+    assertEquals(StateHash.compute(state1), StateHash.compute(state2))
+    assertEquals(Skirmish80x56.rulesHash, StateHash.rulesHash(Skirmish80x56.rules))
+
+    val p1Count: Int = state1.entities.valuesIterator.count(_.owner == Skirmish80x56.Player1)
+    val p2Count: Int = state1.entities.valuesIterator.count(_.owner == Skirmish80x56.Player2)
+    assert(p1Count > 0)
+    assertEquals(p1Count, p2Count)
+    assertEquals(
+      state1.playerOf(Skirmish80x56.Player1).map(_.minerals),
+      state1.playerOf(Skirmish80x56.Player2).map(_.minerals),
+    )
+    assertEquals(
+      state1.playerOf(Skirmish80x56.Player1).map(_.supplyUsed),
+      state1.playerOf(Skirmish80x56.Player2).map(_.supplyUsed),
+    )
+    assert(!state1.spatialGrid.isEmpty)
+    assert(state1.fogOfWar.contains(Skirmish80x56.Player1.value))
+    assert(state1.fogOfWar.contains(Skirmish80x56.Player2.value))
+
+  test("homeBaseFor returns player base anchor and falls back to map center for unknown player"):
+    val p1Home: Vec2 = Skirmish80x56.homeBaseFor(Skirmish80x56.Player1)
+    val p2Home: Vec2 = Skirmish80x56.homeBaseFor(Skirmish80x56.Player2)
+    val fallback: Vec2 = Skirmish80x56.homeBaseFor(PlayerId(UnknownPlayerRaw))
+
+    assertEquals(p1Home, Vec2.fromInts(10, 28))
+    assertEquals(p2Home, Vec2.fromInts(70, 28))
+    assertEquals(fallback, Vec2.fromInts(Skirmish80x56.ArenaWidth / 2, Skirmish80x56.ArenaHeight / 2))
+
+end ScenarioRegistrySuite

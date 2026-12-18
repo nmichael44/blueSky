@@ -7,7 +7,18 @@ import munit.FunSuite
 final class ClientCliConfigSuite extends FunSuite:
 
   test("empty args defaults to LocalSkirmish"):
-    assertEquals(ClientCliConfig.parse(Nil), Right(LaunchMode.LocalSkirmish))
+    assertEquals(ClientCliConfig.parse(Nil), Right(LaunchMode.LocalSkirmish()))
+
+  test("parses --scenario for local skirmish and --create"):
+    assertEquals(
+      ClientCliConfig.parse(List("--scenario", "custom-arena")),
+      Right(LaunchMode.LocalSkirmish("custom-arena")),
+    )
+    assertEquals(
+      ClientCliConfig.parse(List("--create", "--name", "Alice", "--scenario", "custom-arena")),
+      Right(LaunchMode.HostRoom(ClientCliConfig.DefaultServerAddress, "Alice", "custom-arena")),
+    )
+    assert(ClientCliConfig.parse(List("--scenario", "   ")).isLeft)
 
   test("parses --create with custom --server and --name"):
     val args: List[String] = List("--server", "192.168.1.10:8888", "--create", "--name", "Alice")

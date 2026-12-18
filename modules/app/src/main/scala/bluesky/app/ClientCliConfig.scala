@@ -1,15 +1,24 @@
 package bluesky.app
 
+import bluesky.core.scenario.ScenarioRegistry
 import bluesky.protocol.RoomCode
 import com.comcast.ip4s.{ Host, SocketAddress, host, port }
 
 /** Client startup mode parsed from command-line arguments. */
 enum LaunchMode(val tag: Int):
-  case LocalSkirmish extends LaunchMode(LaunchMode.TagLocalSkirmish)
-  case HostRoom(serverAddress: SocketAddress[Host], playerName: String)
-      extends LaunchMode(LaunchMode.TagHostRoom)
-  case JoinRoom(serverAddress: SocketAddress[Host], roomCode: RoomCode, playerName: String)
-      extends LaunchMode(LaunchMode.TagJoinRoom)
+  case LocalSkirmish(scenarioId: String = ScenarioRegistry.Default.id)
+      extends LaunchMode(LaunchMode.TagLocalSkirmish)
+  case HostRoom(
+    serverAddress: SocketAddress[Host],
+    playerName: String,
+    scenarioId: String = ScenarioRegistry.Default.id,
+  ) extends LaunchMode(LaunchMode.TagHostRoom)
+  case JoinRoom(
+    serverAddress: SocketAddress[Host],
+    roomCode: RoomCode,
+    playerName: String,
+    scenarioId: String = ScenarioRegistry.Default.id,
+  ) extends LaunchMode(LaunchMode.TagJoinRoom)
 end LaunchMode
 
 object LaunchMode:
@@ -24,6 +33,7 @@ object ClientCliConfig:
   private inline val FlagCreate = "--create"
   private inline val FlagJoin = "--join"
   private inline val FlagName = "--name"
+  private inline val FlagScenario = "--scenario"
   private inline val DefaultPlayerName = "Player"
 
   val DefaultServerAddress: SocketAddress[Host] = SocketAddress(host"127.0.0.1", port"7777")
@@ -33,6 +43,7 @@ object ClientCliConfig:
     create: Boolean = false,
     join: Option[RoomCode] = None,
     name: String = DefaultPlayerName,
+    scenarioId: String = ScenarioRegistry.Default.id,
   )
 
   def parse(args: List[String]): Either[String, LaunchMode] =
@@ -50,6 +61,10 @@ object ClientCliConfig:
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("Player name for --name cannot be empty")
           else loop(tail, acc.copy(name = trimmed))
+        case FlagScenario :: value :: tail =>
+          val trimmed: String = value.trim.nn
+          if trimmed.isEmpty then Left("Scenario id for --scenario cannot be empty")
+          else loop(tail, acc.copy(scenarioId = trimmed))
         case FlagServer :: value :: tail =>
           parseAddress(value).flatMap(addr => loop(tail, acc.copy(server = Some(addr))))
         case other :: _ =>
@@ -60,14 +75,16 @@ object ClientCliConfig:
       if parsed.create && parsed.join.isDefined then
         Left("Cannot specify both --create and --join")
       else if parsed.create then
-        Right(LaunchMode.HostRoom(parsed.server.getOrElse(DefaultServerAddress), parsed.name))
+        Right(LaunchMode.HostRoom(parsed.server.getOrElse(DefaultServerAddress), parsed.name, parsed.scenarioId))
       else
         parsed.join match
           case Some(code) =>
-            Right(LaunchMode.JoinRoom(parsed.server.getOrElse(DefaultServerAddress), code, parsed.name))
+            Right(
+              LaunchMode.JoinRoom(parsed.server.getOrElse(DefaultServerAddress), code, parsed.name, parsed.scenarioId),
+            )
           case None =>
             if parsed.server.isDefined then Left("Specify --create or --join when using --server")
-            else Right(LaunchMode.LocalSkirmish)
+            else Right(LaunchMode.LocalSkirmish(parsed.scenarioId))
   end parse
 
   private def parseAddress(raw: String): Either[String, SocketAddress[Host]] =
