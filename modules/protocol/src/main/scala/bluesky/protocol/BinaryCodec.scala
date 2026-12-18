@@ -687,13 +687,29 @@ object BinaryCodec:
     in.readUnsignedByte("UnitOrder tag").flatMap: tag =>
       (tag: @switch) match
         case UnitOrder.TagStop       => Right(UnitOrder.Stop)
-        case UnitOrder.TagMoveTo     => in.readVec2("UnitOrder.MoveTo").map(UnitOrder.MoveTo(_))
-        case UnitOrder.TagAttack     => in.readInt("UnitOrder.Attack").map(id => UnitOrder.Attack(EntityId(id)))
-        case UnitOrder.TagAttackMove => in.readVec2("UnitOrder.AttackMove").map(UnitOrder.AttackMove(_))
-        case UnitOrder.TagGather     => in.readInt("UnitOrder.Gather").map(id => UnitOrder.Gather(EntityId(id)))
+        case UnitOrder.TagMoveTo     => readMoveToOrder(in)
+        case UnitOrder.TagAttack     => readAttackOrder(in)
+        case UnitOrder.TagAttackMove => readAttackMoveOrder(in)
+        case UnitOrder.TagGather     => readGatherOrder(in)
         case UnitOrder.TagBuild      => readBuildOrder(in)
         case other                   => Left(CodecError.UnknownTag("UnitOrder", other))
   end readUnitOrder
+
+  private def readMoveToOrder(in: ByteReader): Either[CodecError, UnitOrder] =
+    in.readVec2("UnitOrder.MoveTo").map(UnitOrder.MoveTo(_))
+  end readMoveToOrder
+
+  private def readAttackOrder(in: ByteReader): Either[CodecError, UnitOrder] =
+    in.readInt("UnitOrder.Attack").map(id => UnitOrder.Attack(EntityId(id)))
+  end readAttackOrder
+
+  private def readAttackMoveOrder(in: ByteReader): Either[CodecError, UnitOrder] =
+    in.readVec2("UnitOrder.AttackMove").map(UnitOrder.AttackMove(_))
+  end readAttackMoveOrder
+
+  private def readGatherOrder(in: ByteReader): Either[CodecError, UnitOrder] =
+    in.readInt("UnitOrder.Gather").map(id => UnitOrder.Gather(EntityId(id)))
+  end readGatherOrder
 
   private def readBuildOrder(in: ByteReader): Either[CodecError, UnitOrder] =
     for
