@@ -47,7 +47,8 @@ final case class Camera(
     val usableHeightPx: Double = math.max(Camera.One, viewportHeight - topInsetPx)
     val safeViewportW: Double = math.max(Camera.One, viewportWidth)
     val minFillScale: Double = math.max(safeViewportW / mapWidth.toDouble, usableHeightPx / mapHeight.toDouble)
-    val effectiveScale: Double = Math.clamp(math.max(pixelsPerTile, minFillScale), Camera.MinPixelsPerTile, Camera.MaxPixelsPerTile)
+    val effectiveScale: Double =
+      Math.clamp(math.max(pixelsPerTile, minFillScale), Camera.MinPixelsPerTile, Camera.MaxPixelsPerTile)
 
     val viewTilesW: Double = safeViewportW / effectiveScale
     val viewTilesH: Double = usableHeightPx / effectiveScale
@@ -77,7 +78,7 @@ object Camera:
 
   val Initial: Camera = Camera(ZeroOrigin, ZeroOrigin, DefaultPixelsPerTile)
 
-  /** Centers the camera on `(focusX, focusY)` clamped within map bounds, or centers the whole map when it fits the viewport. */
+  /** Centers the camera on `(focusX, focusY)` within map bounds, or centers the map if it fits the viewport. */
   def centeredOn(
     focusX: Double,
     focusY: Double,

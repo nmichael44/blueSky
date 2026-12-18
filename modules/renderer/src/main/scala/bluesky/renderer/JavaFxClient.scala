@@ -238,7 +238,11 @@ object JavaFxClient:
             val act: CardAction.TrainUnit = action.asInstanceOf[CardAction.TrainUnit]
             selected.foreach: id =>
               state.entityOf(id).foreach: base =>
-                if base.owner == controlledPlayer && base.kind == act.buildingKind && !state.underConstruction.contains(id.value) then
+                val canTrain: Boolean =
+                  base.owner == controlledPlayer &&
+                    base.kind == act.buildingKind &&
+                    !state.underConstruction.contains(id.value)
+                if canTrain then
                   submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, act.unitKind)))
 
           case CardAction.TagArmAttackMove =>
@@ -303,7 +307,8 @@ object JavaFxClient:
                 else
                   recallControlGroup(slot, state, forceCenter = false)
               case None =>
-                val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+                val (_, cardButtons) =
+                  CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
                 cardButtons.find(_.hotkey == key) match
                   case Some(btn) =>
                     if btn.enabled then executeCardAction(btn.action, state)
@@ -316,7 +321,9 @@ object JavaFxClient:
                         unitKind <- spec.trainableKinds.headOption
                         if base.owner == controlledPlayer
                       do
-                        submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)))
+                        submitCommand(
+                          PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
+                        )
                   case None => ()
 
       scene.setOnKeyReleased: event =>
@@ -339,13 +346,18 @@ object JavaFxClient:
             val state: GameState = frame.current
             if Minimap.containsPoint(event.getX, event.getY, minimapRect) then
               if attackMoveArmed && selected.nonEmpty then
-                val (wx, wy) = Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
+                val (wx, wy) =
+                  Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
                 val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
                 submitCommand(
                   PlayerCommand(
                     tick = state.tick,
                     playerId = controlledPlayer,
-                    payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.AttackMove(target), queued = event.isShiftDown),
+                    payload = CommandPayload.IssueOrder(
+                      selected.toVector,
+                      UnitOrder.AttackMove(target),
+                      queued = event.isShiftDown,
+                    ),
                   ),
                 )
                 attackMoveArmed = false
@@ -363,11 +375,19 @@ object JavaFxClient:
                   HudBarHeight,
                 )
             else
-              ControlGroups.hitTestBar(event.getX, event.getY, canvas.getHeight, minimapRect.panelRight, controlGroups) match
+              val groupHit: Option[Int] = ControlGroups.hitTestBar(
+                event.getX,
+                event.getY,
+                canvas.getHeight,
+                minimapRect.panelRight,
+                controlGroups,
+              )
+              groupHit match
                 case Some(slot) =>
                   recallControlGroup(slot, state, forceCenter = event.getClickCount >= 2)
                 case None =>
-                  val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+                  val (_, cardButtons) =
+                    CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
                   val cardHit: Option[CardButton] =
                     CommandCard.hitTest(event.getX, event.getY, canvas.getWidth, canvas.getHeight, cardButtons)
 
@@ -375,18 +395,24 @@ object JavaFxClient:
                     case Some(btn) =>
                       if btn.enabled then executeCardAction(btn.action, state)
                       else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
-                    case None if cardButtons.nonEmpty && CommandCard.containsPoint(event.getX, event.getY, canvas.getWidth, canvas.getHeight) =>
+                    case None
+                        if cardButtons.nonEmpty &&
+                          CommandCard.containsPoint(event.getX, event.getY, canvas.getWidth, canvas.getHeight) =>
                       ()
                     case None =>
                       pendingBuildKind match
                         case Some(bKind) =>
                           val workerOpt: Option[EntityId] = selected.find: id =>
-                            state.entityOf(id).exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
+                            state
+                              .entityOf(id)
+                              .exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
                           (workerOpt, rules.specOf(bKind)) match
                             case (Some(workerId), Some(bSpec)) =>
                               val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
                               val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
-                              if Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, bSpec.footprintTiles) then
+                              val canPlace: Boolean =
+                                Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, bSpec.footprintTiles)
+                              if canPlace then
                                 submitCommand(
                                   PlayerCommand(
                                     tick = state.tick,
@@ -407,7 +433,11 @@ object JavaFxClient:
                             PlayerCommand(
                               tick = state.tick,
                               playerId = controlledPlayer,
-                              payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.AttackMove(target), queued = event.isShiftDown),
+                              payload = CommandPayload.IssueOrder(
+                                selected.toVector,
+                                UnitOrder.AttackMove(target),
+                                queued = event.isShiftDown,
+                              ),
                             ),
                           )
                           attackMoveArmed = false
@@ -425,7 +455,8 @@ object JavaFxClient:
                 val frame: RenderFrame = latestFrameRef.get().nn
                 val tick: Tick = frame.current.tick
                 if Minimap.containsPoint(event.getX, event.getY, minimapRect) then
-                  val (wx, wy) = Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
+                  val (wx, wy) =
+                    Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
                   val order: UnitOrder = UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy)))
                   submitCommand(
                     PlayerCommand(
@@ -513,7 +544,9 @@ object JavaFxClient:
           controlGroups = controlGroups.prune(frame.current.entities)
           if pendingBuildKind.isDefined then
             val hasSelectedWorker: Boolean = selected.exists: id =>
-              frame.current.entityOf(id).exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
+              frame.current
+                .entityOf(id)
+                .exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
             if !hasSelectedWorker then pendingBuildKind = None
 
           val (cardHeader, cardButtons) =
@@ -522,7 +555,10 @@ object JavaFxClient:
           val dtSec: Double = Math.clamp(dtNanos.toDouble / NanosPerSecond, 0.0, MaxFrameDtSec)
           val panStep: Double = KeyboardPanTilesPerSec * dtSec
 
-          if (pressedKeys.contains(KeyCode.W) && !cardButtons.exists(_.hotkey == KeyCode.W)) || pressedKeys.contains(KeyCode.UP) then
+          val panUp: Boolean =
+            (pressedKeys.contains(KeyCode.W) && !cardButtons.exists(_.hotkey == KeyCode.W)) ||
+              pressedKeys.contains(KeyCode.UP)
+          if panUp then
             camera = camera.panByTiles(0.0, -panStep)
           if (pressedKeys.contains(KeyCode.S) && selected.isEmpty) || pressedKeys.contains(KeyCode.DOWN) then
             camera = camera.panByTiles(0.0, panStep)
@@ -684,10 +720,46 @@ object JavaFxClient:
     drawMap(gc, width, height, camera, rules.map, textures)
     drawResources(gc, camera, frame, timeSeconds)
     drawBuildings(gc, camera, frame, rules, spriteKinds, controlledPlayer, visionOpt, selected, timeSeconds)
-    drawPlacementPreview(gc, camera, frame.current, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorScreen, timeSeconds)
+    drawPlacementPreview(
+      gc,
+      camera,
+      frame.current,
+      rules,
+      spriteKinds,
+      controlledPlayer,
+      pendingBuildKind,
+      cursorScreen,
+      timeSeconds,
+    )
     drawOrderLines(gc, camera, frame, alpha, selected)
-    drawUnits(gc, camera, frame, rules, spriteKinds, lastHeadings, controlledPlayer, visionOpt, alpha, selected, timeSeconds, airLayer = false)
-    drawUnits(gc, camera, frame, rules, spriteKinds, lastHeadings, controlledPlayer, visionOpt, alpha, selected, timeSeconds, airLayer = true)
+    drawUnits(
+      gc,
+      camera,
+      frame,
+      rules,
+      spriteKinds,
+      lastHeadings,
+      controlledPlayer,
+      visionOpt,
+      alpha,
+      selected,
+      timeSeconds,
+      airLayer = false,
+    )
+    drawUnits(
+      gc,
+      camera,
+      frame,
+      rules,
+      spriteKinds,
+      lastHeadings,
+      controlledPlayer,
+      visionOpt,
+      alpha,
+      selected,
+      timeSeconds,
+      airLayer = true,
+    )
     drawCombatVfx(gc, camera, frame.current, tracers, splashes, nowSys)
     if visionOpt.isDefined then drawFogOfWar(gc, camera, rules.map, textures)
 
@@ -703,7 +775,19 @@ object JavaFxClient:
         gc.setLineWidth(OrderLineWidth)
         gc.strokeRect(minX, minY, boxW, boxH)
 
-    drawHud(gc, width, frame.current, controlledPlayer, selected.size, fogEnabled, attackMoveArmed, pendingBuildKind.isDefined, fps, networkStatus, showWaitOverlay)
+    drawHud(
+      gc,
+      width,
+      frame.current,
+      controlledPlayer,
+      selected.size,
+      fogEnabled,
+      attackMoveArmed,
+      pendingBuildKind.isDefined,
+      fps,
+      networkStatus,
+      showWaitOverlay,
+    )
     val minimapRect: MinimapRect = Minimap.layoutFor(width, height, rules.map.width, rules.map.height)
     Minimap.draw(gc, minimapRect, width, height, camera, frame.current, rules, textures, controlledPlayer, visionOpt)
     ControlGroups.drawBar(gc, height, minimapRect.panelRight, controlGroups, selected)
@@ -780,7 +864,8 @@ object JavaFxClient:
                 gc.setFill(OrderLineColor)
                 val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
                 gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
-                gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
+                val wpDiam: Double = WaypointRadiusPx * 2.0
+                gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, wpDiam, wpDiam)
                 prevSx = nextSx
                 prevSy = nextSy
               case UnitOrder.TagAttackMove =>
@@ -789,14 +874,16 @@ object JavaFxClient:
                 gc.setFill(AttackOrderLineColor)
                 val (nextSx, nextSy) = camera.worldToScreen(target.x.toDouble, target.y.toDouble)
                 gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
-                gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
+                val wpDiam: Double = WaypointRadiusPx * 2.0
+                gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, wpDiam, wpDiam)
                 prevSx = nextSx
                 prevSy = nextSy
               case UnitOrder.TagAttack =>
                 val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
                 frame.current.entityOf(targetId).foreach: targetBase =>
                   gc.setStroke(AttackOrderLineColor)
-                  val (nextSx, nextSy) = camera.worldToScreen(targetBase.transform.position.x.toDouble, targetBase.transform.position.y.toDouble)
+                  val tPos: Vec2 = targetBase.transform.position
+                  val (nextSx, nextSy) = camera.worldToScreen(tPos.x.toDouble, tPos.y.toDouble)
                   gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
                   prevSx = nextSx
                   prevSy = nextSy
@@ -805,9 +892,11 @@ object JavaFxClient:
                 frame.current.entityOf(resourceId).foreach: resBase =>
                   gc.setStroke(GatherRallyLineColor)
                   gc.setFill(GatherRallyLineColor)
-                  val (nextSx, nextSy) = camera.worldToScreen(resBase.transform.position.x.toDouble, resBase.transform.position.y.toDouble)
+                  val rPos: Vec2 = resBase.transform.position
+                  val (nextSx, nextSy) = camera.worldToScreen(rPos.x.toDouble, rPos.y.toDouble)
                   gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
-                  gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, WaypointRadiusPx * 2.0, WaypointRadiusPx * 2.0)
+                  val wpDiam: Double = WaypointRadiusPx * 2.0
+                  gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, wpDiam, wpDiam)
                   prevSx = nextSx
                   prevSy = nextSy
               case UnitOrder.TagStop | UnitOrder.TagBuild => ()
@@ -823,7 +912,8 @@ object JavaFxClient:
 
   private def isVisibleTo(base: EntityBase, controlledPlayer: PlayerId, visionOpt: Option[VisionGrid]): Boolean =
     val isHostile: Boolean = !base.owner.isNeutral && base.owner != controlledPlayer
-    !isHostile || visionOpt.forall(v => v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
+    !isHostile ||
+      visionOpt.forall(v => v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
   end isVisibleTo
 
   private def drawResources(
@@ -862,7 +952,16 @@ object JavaFxClient:
             val underBuild: Boolean = frame.current.underConstruction.contains(rawId)
             val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericBuilding)
 
-            SpriteRenderer.drawBuilding(gc, spriteKind, sx, sy, sidePx, teamColorFor(base.owner), underBuild, timeSeconds)
+            SpriteRenderer.drawBuilding(
+              gc,
+              spriteKind,
+              sx,
+              sy,
+              sidePx,
+              teamColorFor(base.owner),
+              underBuild,
+              timeSeconds,
+            )
 
             if isSelected then
               gc.setStroke(SelectionColor)
@@ -875,11 +974,13 @@ object JavaFxClient:
                 drawProgressBar(gc, sx - halfSide, sy - halfSide - HpBarOffsetPx, sidePx, ratio, HpFgColor)
 
             frame.current.underConstruction.get(rawId).foreach: c =>
-              val pct: Double = if c.totalTicks > 0 then 1.0 - (c.ticksRemaining.toDouble / c.totalTicks.toDouble) else 1.0
+              val pct: Double =
+                if c.totalTicks > 0 then 1.0 - (c.ticksRemaining.toDouble / c.totalTicks.toDouble) else 1.0
               drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ConstructionBarColor)
 
             frame.current.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
-              val pct: Double = if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
+              val pct: Double =
+                if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
               drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ProductionBarColor)
   end drawBuildings
 
@@ -974,7 +1075,17 @@ object JavaFxClient:
             val cargoKind: Option[ResourceKind] =
               frame.current.harvesters.get(rawId).filter(_.carryingAmount > 0).flatMap(_.carryingKind)
 
-            SpriteRenderer.drawUnit(gc, spriteKind, sx, sy, radiusPx, heading, teamColorFor(base.owner), cargoKind, timeSeconds)
+            SpriteRenderer.drawUnit(
+              gc,
+              spriteKind,
+              sx,
+              sy,
+              radiusPx,
+              heading,
+              teamColorFor(base.owner),
+              cargoKind,
+              timeSeconds,
+            )
 
             frame.current.vitals.get(rawId).foreach: vitals =>
               if isSelected || vitals.hp < vitals.maxHp then
@@ -1137,7 +1248,9 @@ object JavaFxClient:
       case NetworkStatus.TagConnecting     => "[NET: CONNECTING]"
       case NetworkStatus.TagInLobby        => "[NET: LOBBY]"
       case NetworkStatus.TagRunning        => "[NET: SYNC]"
-      case NetworkStatus.TagWaitingForTurn => s"[NET: WAIT T${status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value}]"
+      case NetworkStatus.TagWaitingForTurn =>
+        val waitTick: Long = status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
+        s"[NET: WAIT T$waitTick]"
       case NetworkStatus.TagDesynced       => "[NET: DESYNC!]"
       case NetworkStatus.TagDisconnected   => "[NET: DISCONNECTED]"
       case other                           => throw IllegalStateException(s"Unhandled NetworkStatus tag: $other")

@@ -589,7 +589,11 @@ object BinaryCodec:
     items.foreach(item => write(out, item))
   end writeVector
 
-  private def readVector[A](in: DataInputStream)(read: DataInputStream => Either[CodecError, A]): Either[CodecError, Vector[A]] =
+  private def readVector[A](
+    in: DataInputStream,
+  )(
+    read: DataInputStream => Either[CodecError, A],
+  ): Either[CodecError, Vector[A]] =
     val size: Int = in.readInt()
     if size < Zero then Left(CodecError.NegativeLength(size))
     else if size > MaxCollectionSize then Left(CodecError.CollectionTooLarge(size, MaxCollectionSize))

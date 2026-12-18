@@ -103,7 +103,11 @@ object SkirmishBot:
           mineralNodes
             .minByOption((_, resBase) => resBase.transform.position.distanceSquaredTo(base.transform.position))
             .foreach: (mineralId, _) =>
-              cmds += PlayerCommand(tick, playerId, CommandPayload.IssueOrder(Vector(id), UnitOrder.Gather(mineralId), queued = false))
+              cmds += PlayerCommand(
+                tick,
+                playerId,
+                CommandPayload.IssueOrder(Vector(id), UnitOrder.Gather(mineralId), queued = false),
+              )
 
     // 2. Train workers / combat units from idle completed production buildings
     val currentWorkerCount: Int = friendlyUnits.count((_, _, spec) => spec.isWorker)
@@ -127,7 +131,8 @@ object SkirmishBot:
                   else true
                 val prereqsMet: Boolean = candidate.prerequisites.forall(view.hasCompletedBuilding(playerId, _))
                 val affordable: Boolean = budgetMinerals >= candidate.mineralCost && budgetGas >= candidate.gasCost
-                val hasSupply: Boolean = candidate.supplyCost <= 0 || (projectedSupplyUsed + candidate.supplyCost <= player.supplyCap)
+                val hasSupply: Boolean =
+                  candidate.supplyCost <= 0 || (projectedSupplyUsed + candidate.supplyCost <= player.supplyCap)
                 wantCandidate && prereqsMet && affordable && hasSupply
 
           chosenSpecOpt.foreach: unitSpec =>
@@ -143,7 +148,8 @@ object SkirmishBot:
     val visibleEnemies: Vector[(EntityId, EntityBase)] =
       view.entities.iterator
         .collect:
-          case (rawId, base) if !base.owner.isNeutral && base.owner != playerId && view.vitals.get(rawId).exists(_.isAlive) =>
+          case (rawId, base)
+              if !base.owner.isNeutral && base.owner != playerId && view.vitals.get(rawId).exists(_.isAlive) =>
             (EntityId(rawId), base)
         .toVector
 
@@ -166,10 +172,19 @@ object SkirmishBot:
 
       baseThreatOpt match
         case Some(threatPos) =>
-          cmds += PlayerCommand(tick, playerId, CommandPayload.IssueOrder(idleCombatIds, UnitOrder.AttackMove(threatPos), queued = false))
+          cmds += PlayerCommand(
+            tick,
+            playerId,
+            CommandPayload.IssueOrder(idleCombatIds, UnitOrder.AttackMove(threatPos), queued = false),
+          )
         case None if idleCombatIds.size >= config.attackWaveSize =>
-          val attackPos: Vec2 = visibleEnemies.headOption.map(_._2.transform.position).getOrElse(config.attackTargetFallback)
-          cmds += PlayerCommand(tick, playerId, CommandPayload.IssueOrder(idleCombatIds, UnitOrder.AttackMove(attackPos), queued = false))
+          val attackPos: Vec2 =
+            visibleEnemies.headOption.map(_._2.transform.position).getOrElse(config.attackTargetFallback)
+          cmds += PlayerCommand(
+            tick,
+            playerId,
+            CommandPayload.IssueOrder(idleCombatIds, UnitOrder.AttackMove(attackPos), queued = false),
+          )
         case None => ()
 
     cmds.result()

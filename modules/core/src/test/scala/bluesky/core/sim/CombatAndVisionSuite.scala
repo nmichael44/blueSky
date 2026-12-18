@@ -34,7 +34,9 @@ final class CombatAndVisionSuite extends FunSuite:
         radius = Fixed.fromRatio(3L, 8L),
         supplyCost = 1,
         layer = MovementLayer.Ground,
-        weapon = Some(WeaponSpec(damage = Fixed.fromInt(MarineDamage), range = Fixed.fromInt(5), cooldownTicks = CooldownTicks)),
+        weapon = Some(
+          WeaponSpec(damage = Fixed.fromInt(MarineDamage), range = Fixed.fromInt(5), cooldownTicks = CooldownTicks),
+        ),
         sightRange = Fixed.fromInt(SightTiles),
       ),
       UnitSpec(
@@ -123,7 +125,11 @@ final class CombatAndVisionSuite extends FunSuite:
         PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(10, 10))),
       ),
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.AttackMove(destination), queued = false)),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.AttackMove(destination), queued = false),
+        ),
       ),
     )
 
@@ -141,7 +147,11 @@ final class CombatAndVisionSuite extends FunSuite:
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, startPos)),
       ),
       Tick(2L) -> Vector(
-        PlayerCommand(Tick(2L), player1, CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(farPos), queued = false)),
+        PlayerCommand(
+          Tick(2L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(farPos), queued = false),
+        ),
       ),
     )
 

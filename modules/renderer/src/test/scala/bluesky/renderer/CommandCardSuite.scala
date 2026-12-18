@@ -19,12 +19,79 @@ final class CommandCardSuite extends FunSuite:
 
   private val rules: GameRules = GameRules.fromSpecs(
     Seq(
-      UnitSpec(workerKind, "Worker", Fixed.fromInt(45), Fixed.fromInt(4), Fixed.Half, 1, MovementLayer.Ground, mineralCost = 50, buildTicks = 60, isWorker = true),
-      UnitSpec(marineKind, "Marine", Fixed.fromInt(45), Fixed.fromInt(4), Fixed.Half, 1, MovementLayer.Ground, mineralCost = 50, buildTicks = 80),
-      UnitSpec(scoutKind, "Scout", Fixed.fromInt(75), Fixed.fromInt(6), Fixed.Half, 2, MovementLayer.Air, mineralCost = 100, gasCost = 25, buildTicks = 100),
-      UnitSpec(tankKind, "Artillery Tank", Fixed.fromInt(160), Fixed.fromInt(3), Fixed.One, 3, MovementLayer.Ground, mineralCost = 150, gasCost = 75, buildTicks = 140),
-      UnitSpec(depotKind, "Supply Depot", Fixed.fromInt(250), Fixed.Zero, Fixed.One, 0, MovementLayer.Ground, mineralCost = 100, buildTicks = 80, supplyProvided = 12, footprintTiles = 2),
-      UnitSpec(barracksKind, "Barracks", Fixed.fromInt(350), Fixed.Zero, Fixed.fromInt(2), 0, MovementLayer.Ground, mineralCost = 150, buildTicks = 120, footprintTiles = 3, trainableKinds = Vector(marineKind)),
+      UnitSpec(
+        workerKind,
+        "Worker",
+        Fixed.fromInt(45),
+        Fixed.fromInt(4),
+        Fixed.Half,
+        1,
+        MovementLayer.Ground,
+        mineralCost = 50,
+        buildTicks = 60,
+        isWorker = true,
+      ),
+      UnitSpec(
+        marineKind,
+        "Marine",
+        Fixed.fromInt(45),
+        Fixed.fromInt(4),
+        Fixed.Half,
+        1,
+        MovementLayer.Ground,
+        mineralCost = 50,
+        buildTicks = 80,
+      ),
+      UnitSpec(
+        scoutKind,
+        "Scout",
+        Fixed.fromInt(75),
+        Fixed.fromInt(6),
+        Fixed.Half,
+        2,
+        MovementLayer.Air,
+        mineralCost = 100,
+        gasCost = 25,
+        buildTicks = 100,
+      ),
+      UnitSpec(
+        tankKind,
+        "Artillery Tank",
+        Fixed.fromInt(160),
+        Fixed.fromInt(3),
+        Fixed.One,
+        3,
+        MovementLayer.Ground,
+        mineralCost = 150,
+        gasCost = 75,
+        buildTicks = 140,
+      ),
+      UnitSpec(
+        depotKind,
+        "Supply Depot",
+        Fixed.fromInt(250),
+        Fixed.Zero,
+        Fixed.One,
+        0,
+        MovementLayer.Ground,
+        mineralCost = 100,
+        buildTicks = 80,
+        supplyProvided = 12,
+        footprintTiles = 2,
+      ),
+      UnitSpec(
+        barracksKind,
+        "Barracks",
+        Fixed.fromInt(350),
+        Fixed.Zero,
+        Fixed.fromInt(2),
+        0,
+        MovementLayer.Ground,
+        mineralCost = 150,
+        buildTicks = 120,
+        footprintTiles = 3,
+        trainableKinds = Vector(marineKind),
+      ),
       UnitSpec(
         factoryKind,
         "Factory",
@@ -45,7 +112,8 @@ final class CommandCardSuite extends FunSuite:
   )
 
   test("selecting a Worker shows build buttons and gates Factory on Barracks tech prerequisite"):
-    val empty: GameState = GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 100, supplyUsed = 0, supplyCap = 20)))
+    val empty: GameState =
+      GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 100, supplyUsed = 0, supplyCap = 20)))
     val (stateNoBarracks, _) = Simulation.step(
       empty,
       Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 4)))),
@@ -65,7 +133,9 @@ final class CommandCardSuite extends FunSuite:
     // Once Barracks exists, Factory unlocks
     val (stateWithBarracks, _) = Simulation.step(
       stateNoBarracks,
-      Vector(PlayerCommand(stateNoBarracks.tick, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10)))),
+      Vector(
+        PlayerCommand(stateNoBarracks.tick, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10))),
+      ),
       rules,
     )
     val (_, btnsWithTech) = CommandCard.buttonsFor(stateWithBarracks, rules, player1, Set(EntityId(1)), None)
@@ -74,7 +144,8 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(unlockedFactory.hotkey, KeyCode.E)
 
   test("selecting a Factory exposes Tank [Q] and Scout [W] training buttons with resource checks"):
-    val empty: GameState = GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 40, supplyUsed = 0, supplyCap = 20)))
+    val empty: GameState =
+      GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 40, supplyUsed = 0, supplyCap = 20)))
     val (state, _) = Simulation.step(
       empty,
       Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(factoryKind, Vec2.fromInts(8, 8)))),

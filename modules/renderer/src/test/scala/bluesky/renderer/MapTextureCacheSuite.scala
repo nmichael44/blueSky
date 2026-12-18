@@ -30,7 +30,18 @@ final class MapTextureCacheSuite extends FunSuite:
     val player1: PlayerId = PlayerId(1)
     val marineKind: UnitKindId = UnitKindId(1)
     val rules: GameRules = GameRules.fromSpecs(
-      Seq(UnitSpec(marineKind, "Marine", Fixed.fromInt(45), Fixed.fromInt(4), Fixed.Half, 1, MovementLayer.Ground, sightRange = Fixed.fromInt(2))),
+      Seq(
+        UnitSpec(
+          marineKind,
+          "Marine",
+          Fixed.fromInt(45),
+          Fixed.fromInt(4),
+          Fixed.Half,
+          1,
+          MovementLayer.Ground,
+          sightRange = Fixed.fromInt(2),
+        ),
+      ),
       StaticMap.open(10, 10),
     )
     val entities: IntMap[EntityBase] = IntMap(

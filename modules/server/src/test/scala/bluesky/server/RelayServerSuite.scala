@@ -65,10 +65,13 @@ final class RelayServerSuite extends CatsEffectSuite:
       val tick3: Tick = Tick(InputDelay.toLong)
       val tick4: Tick = tick3.next
       val moveOrder: UnitOrder = UnitOrder.MoveTo(Vec2.fromInts(10, 12))
-      val p1Cmd: PlayerCommand = PlayerCommand(tick3, PlayerId(1), CommandPayload.IssueOrder(Vector(EntityId(1)), moveOrder, queued = false))
+      val p1Cmd: PlayerCommand =
+        PlayerCommand(tick3, PlayerId(1), CommandPayload.IssueOrder(Vector(EntityId(1)), moveOrder, queued = false))
       // Player 2 attempts to spoof PlayerId(1) and a bogus tick
-      val spoofedP2Cmd: PlayerCommand = PlayerCommand(Tick(999L), PlayerId(1), CommandPayload.StopUnits(Vector(EntityId(2))))
-      val expectedSanitizedP2Cmd: PlayerCommand = PlayerCommand(tick3, PlayerId(2), CommandPayload.StopUnits(Vector(EntityId(2))))
+      val spoofedP2Cmd: PlayerCommand =
+        PlayerCommand(Tick(999L), PlayerId(1), CommandPayload.StopUnits(Vector(EntityId(2))))
+      val expectedSanitizedP2Cmd: PlayerCommand =
+        PlayerCommand(tick3, PlayerId(2), CommandPayload.StopUnits(Vector(EntityId(2))))
 
       for
         _ <- handshake(c1, "Alice")

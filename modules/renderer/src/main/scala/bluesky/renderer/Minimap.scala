@@ -74,7 +74,13 @@ object Minimap:
   end containsPoint
 
   /** Converts a screen point on the minimap to clamped continuous world tile coordinates `(wx, wy)`. */
-  def screenToWorld(screenX: Double, screenY: Double, rect: MinimapRect, mapWidth: Int, mapHeight: Int): (Double, Double) =
+  def screenToWorld(
+    screenX: Double,
+    screenY: Double,
+    rect: MinimapRect,
+    mapWidth: Int,
+    mapHeight: Int,
+  ): (Double, Double) =
     val wx: Double = Math.clamp((screenX - rect.mapX) / rect.pxPerTile, Zero, mapWidth.toDouble)
     val wy: Double = Math.clamp((screenY - rect.mapY) / rect.pxPerTile, Zero, mapHeight.toDouble)
     (wx, wy)
@@ -155,7 +161,8 @@ object Minimap:
       if !state.resources.contains(rawId) then
         val isHostile: Boolean = !base.owner.isNeutral && base.owner != controlledPlayer
         val visible: Boolean =
-          !isHostile || visionOpt.forall(_.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
+          !isHostile ||
+            visionOpt.forall(_.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
         if visible then
           val (mx, my) = worldToMinimap(base.transform.position.x.toDouble, base.transform.position.y.toDouble, rect)
           val color: Color = base.owner.value match

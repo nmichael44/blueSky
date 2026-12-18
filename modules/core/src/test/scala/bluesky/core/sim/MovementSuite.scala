@@ -64,8 +64,16 @@ final class MovementSuite extends FunSuite:
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(groundKind, start))),
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(wp1), queued = false)),
-        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(wp2), queued = true)),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(wp1), queued = false),
+        ),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(wp2), queued = true),
+        ),
       ),
     )
 
@@ -88,7 +96,11 @@ final class MovementSuite extends FunSuite:
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(airKind, airStart)),
       ),
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(groundId, airId), UnitOrder.MoveTo(goal), queued = false)),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(groundId, airId), UnitOrder.MoveTo(goal), queued = false),
+        ),
       ),
     )
 
@@ -106,7 +118,10 @@ final class MovementSuite extends FunSuite:
 
     val groundPos: Vec2 = current.entityOf(groundId).get.transform.position
     val airPos: Vec2 = current.entityOf(airId).get.transform.position
-    assert(groundPos.distanceTo(goal) <= Fixed.fromInt(ArrivalTolerance), s"Ground unit did not reach $goal: $groundPos")
+    assert(
+      groundPos.distanceTo(goal) <= Fixed.fromInt(ArrivalTolerance),
+      s"Ground unit did not reach $goal: $groundPos",
+    )
     assert(airPos.distanceTo(goal) <= Fixed.fromInt(ArrivalTolerance), s"Air unit did not reach $goal: $airPos")
 
   test("overlapping units fan out via local separation while staying in bounds"):

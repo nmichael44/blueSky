@@ -170,9 +170,11 @@ object FlowField:
           val nx: Int = cx + dx
           val ny: Int = cy + dy
 
-          if isPassable(map, dynamicBlocked, nx, ny) &&
-            (n < CardinalCount || (isPassable(map, dynamicBlocked, cx + dx, cy) && isPassable(map, dynamicBlocked, cx, cy + dy)))
-          then
+          val canStep: Boolean =
+            isPassable(map, dynamicBlocked, nx, ny) &&
+              (n < CardinalCount ||
+                (isPassable(map, dynamicBlocked, cx + dx, cy) && isPassable(map, dynamicBlocked, cx, cy + dy)))
+          if canStep then
             val nIdx: Int = map.indexOf(nx, ny)
             val candidateDist: Int = currentDist + NeighborCost(n)
             if candidateDist < dist(nIdx) then
@@ -199,9 +201,11 @@ object FlowField:
               val dy: Int = NeighborDy(n)
               val nx: Int = x + dx
               val ny: Int = y + dy
-              if isPassable(map, dynamicBlocked, nx, ny) &&
-                (n < CardinalCount || (isPassable(map, dynamicBlocked, x + dx, y) && isPassable(map, dynamicBlocked, x, y + dy)))
-              then
+              val canStep: Boolean =
+                isPassable(map, dynamicBlocked, nx, ny) &&
+                  (n < CardinalCount ||
+                    (isPassable(map, dynamicBlocked, x + dx, y) && isPassable(map, dynamicBlocked, x, y + dy)))
+              if canStep then
                 val nDist: Int = dist(map.indexOf(nx, ny))
                 if nDist < bestDist then
                   bestDist = nDist

@@ -54,7 +54,11 @@ final class ReplaySuite extends CatsEffectSuite:
         ).traverse_(queue.submit)
         _ <- engine.stepOnce
         _ <- queue.submit(
-          PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(EntityId(1)), UnitOrder.AttackMove(Vec2.fromInts(14, 10)), queued = false)),
+          PlayerCommand(
+            Tick(1L),
+            player1,
+            CommandPayload.IssueOrder(Vector(EntityId(1)), UnitOrder.AttackMove(Vec2.fromInts(14, 10)), queued = false),
+          ),
         )
         finalState <- (1L until TicksToRun).foldLeft(engine.currentState)((acc, _) => acc.flatMap(_ => engine.stepOnce))
         log <- recorder.snapshotLog

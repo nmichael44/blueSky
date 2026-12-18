@@ -111,7 +111,9 @@ object CommandPhase:
                       events += GameEvent.OrderIssued(entityId, p.order, p.queued)
                 else if p.order.tag == UnitOrder.TagGather then
                   val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
-                  if rules.specOf(base.kind).exists(_.isWorker) && state.resources.contains(gather.resourceId.value) then
+                  val canGather: Boolean =
+                    rules.specOf(base.kind).exists(_.isWorker) && state.resources.contains(gather.resourceId.value)
+                  if canGather then
                     val harvester: HarvesterState = HarvesterState(
                       resourceId = gather.resourceId,
                       dropoffId = None,
@@ -169,8 +171,10 @@ object CommandPhase:
     (order.tag: @switch) match
       case UnitOrder.TagMoveTo     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
       case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
-      case UnitOrder.TagAttack     => state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
-      case UnitOrder.TagGather     => state.entityOf(order.asInstanceOf[UnitOrder.Gather].resourceId).map(_.transform.position)
+      case UnitOrder.TagAttack =>
+        state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
+      case UnitOrder.TagGather =>
+        state.entityOf(order.asInstanceOf[UnitOrder.Gather].resourceId).map(_.transform.position)
       case _                       => None
   end rallyTargetPosition
 
@@ -183,11 +187,17 @@ object CommandPhase:
     deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
     events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
   ): Unit =
-    (state.entityOf(buildingId), state.producers.get(buildingId.value), rules.specOf(unitKind), state.playerOf(playerId)) match
+    (
+      state.entityOf(buildingId),
+      state.producers.get(buildingId.value),
+      rules.specOf(unitKind),
+      state.playerOf(playerId),
+    ) match
       case (Some(building), Some(queue), Some(unitSpec), Some(player))
           if building.owner == playerId && !state.underConstruction.contains(buildingId.value) =>
         val buildingAllows: Boolean = rules.specOf(building.kind).exists(_.trainableKinds.contains(unitKind))
-        val missingPrereq: Option[UnitKindId] = unitSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
+        val missingPrereq: Option[UnitKindId] =
+          unitSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
         if !buildingAllows then
           events += GameEvent.CommandRejected(playerId, s"Building ${buildingId.value} cannot train ${unitSpec.name}")
         else if missingPrereq.isDefined then
@@ -205,7 +215,10 @@ object CommandPhase:
           deltas += WorldDelta.SpendResources(playerId, unitSpec.mineralCost, unitSpec.gasCost)
           deltas += WorldDelta.EnqueueProduction(buildingId, item)
       case _ =>
-        events += GameEvent.CommandRejected(playerId, s"Cannot train unit ${unitKind.value} at building ${buildingId.value}")
+        events += GameEvent.CommandRejected(
+          playerId,
+          s"Cannot train unit ${unitKind.value} at building ${buildingId.value}",
+        )
   end handleTrainUnit
 
   private def handlePlaceBuilding(
@@ -221,7 +234,8 @@ object CommandPhase:
     (state.entityOf(workerId), rules.specOf(buildingKind), state.playerOf(playerId)) match
       case (Some(worker), Some(buildingSpec), Some(player))
           if worker.owner == playerId && rules.specOf(worker.kind).exists(_.isWorker) && buildingSpec.isBuilding =>
-        val missingPrereq: Option[UnitKindId] = buildingSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
+        val missingPrereq: Option[UnitKindId] =
+          buildingSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
         if missingPrereq.isDefined then
           events += GameEvent.TechPrerequisiteMissing(playerId, missingPrereq.get)
         else if player.minerals < buildingSpec.mineralCost then
@@ -234,7 +248,10 @@ object CommandPhase:
           deltas += WorldDelta.SpendResources(playerId, buildingSpec.mineralCost, buildingSpec.gasCost)
           deltas += WorldDelta.StartBuilding(buildingKind, playerId, anchor, Some(workerId))
       case _ =>
-        events += GameEvent.CommandRejected(playerId, s"Cannot place building ${buildingKind.value} with worker ${workerId.value}")
+        events += GameEvent.CommandRejected(
+          playerId,
+          s"Cannot place building ${buildingKind.value} with worker ${workerId.value}",
+        )
   end handlePlaceBuilding
 
 end CommandPhase
