@@ -42,12 +42,6 @@
 ## Workflow Rules
 - **No Premature Commits:** Never run `git commit` or `git push` without asking for explicit user approval first.
 - **Branch Naming:** Use descriptive prefixed branches from `main` (e.g., `feat/...`, `fix/...`, `refactor/...`, `docs/...`, `chore/...`, `perf/...`, `test/...`).
-- **Single-Commit PRs & GitHub Merging:**
-  - **GitHub Merging:** Always use **"Squash and Merge"** on GitHub when merging a Pull Request to keep `main` clean and linear.
-  - **Local Squashing (Soft Reset Method):** Keep Pull Requests clean and reviewable as a single commit *before* merging:
-    1. Reset branch history back to `origin/main` while preserving staged changes:
-       `git reset --soft origin/main`
-    2. Commit everything as a single clean commit:
-       `git commit -m "feat: ..."`
-    3. Force-push safely to remote:
-       `git push --force-with-lease origin <branch-name>`
+- **PR Commits & GitHub Merging:**
+  - **Do Not Squash/Amend PR Commits Locally:** Keep incremental commits on Pull Request branches (do not `git commit --amend`, `git reset --soft`, or force-push to squash commits during review) so incremental review diffs remain easy to follow on GitHub.
+  - **GitHub Merging:** Always use **"Squash and Merge"** on GitHub when merging a Pull Request—GitHub automatically squashes all branch commits into a single clean, linear commit on `main`.
