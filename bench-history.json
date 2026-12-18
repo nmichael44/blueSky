@@ -1,0 +1,41 @@
+[
+  {
+    "sha": "e06d2384ea59aafde7cbff2e2371c466be5837c1",
+    "shortSha": "e06d238",
+    "date": "2026-12-18T22:27:04+02:00",
+    "message": "ci: add automated PR performance benchmark (PR vs main) (#34)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 533,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "3788890565265136432",
+    "sequential": {
+      "avgMs": 42.2656,
+      "p50Ms": 43.1904,
+      "p95Ms": 52.7532,
+      "p99Ms": 67.4803,
+      "maxMs": 67.552
+    },
+    "parallel": {
+      "avgMs": 22.0394,
+      "p50Ms": 22.2629,
+      "p95Ms": 27.4746,
+      "p99Ms": 32.0788,
+      "maxMs": 34.6856
+    },
+    "phasesMs": {
+      "command": 0.036,
+      "economy": 0.1476,
+      "flowFields": 36.7576,
+      "movement": 3.2662,
+      "combat": 2.052,
+      "resolution": 0.1449,
+      "spatialGrid": 0.0648,
+      "visionGrid": 0.3218,
+      "total": 42.7907
+    }
+  }
+]
