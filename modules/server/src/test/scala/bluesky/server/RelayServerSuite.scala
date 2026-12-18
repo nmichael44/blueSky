@@ -9,6 +9,7 @@ import cats.effect.{ IO, Resource }
 import com.comcast.ip4s.{ Host, SocketAddress, host, port }
 import fs2.io.net.{ Network, Socket, SocketOption }
 import munit.CatsEffectSuite
+import scala.concurrent.duration.DurationLong
 
 final class RelayServerSuite extends CatsEffectSuite:
   private inline val ScenarioId = "skirmish-64x64"
@@ -21,6 +22,8 @@ final class RelayServerSuite extends CatsEffectSuite:
   private inline val MatchingStateHash = 0xdeadbeefcafebabeL
   private inline val DivergentStateHash = 0x1111222233334444L
   private inline val PingNonce = 7777L
+  private inline val FastTurnTimeoutMillis = 150L
+  private inline val FastSweepMillis = 30L
 
   private val loopbackConfig: RelayServerConfig = RelayServerConfig(
     host = host"127.0.0.1",
@@ -244,5 +247,53 @@ final class RelayServerSuite extends CatsEffectSuite:
               pongB <- expectServer(roomB1)
               _ = assertEquals(pongB, ServerMessage.Pong(PingNonce))
             yield ()
+
+  test("watchdog disconnects a silently stalled TCP peer with TurnTimeout and closes its socket"):
+    val fastTimeoutConfig: RelayServerConfig = RelayServerConfig(
+      host = host"127.0.0.1",
+      port = port"0",
+      settings = RelaySettings(
+        inputDelayTicks = InputDelay,
+        hashIntervalTicks = HashInterval,
+        turnTimeout = FastTurnTimeoutMillis.millis,
+        timeoutSweepInterval = FastSweepMillis.millis,
+      ),
+    )
+
+    val resources =
+      for
+        bound <- RelayServer.resource[IO](fastTimeoutConfig)
+        c1 <- connect(bound.address)
+        c2 <- connect(bound.address)
+      yield (c1, c2)
+
+    resources.use: (c1, c2) =>
+      val tick3: Tick = Tick(InputDelay.toLong)
+      for
+        _ <- handshake(c1, "ActivePlayer")
+        _ <- handshake(c2, "FrozenPlayer")
+        _ <- send(c1, ClientMessage.CreateRoom(ScenarioId, TwoPlayers))
+        created <- expectServer(c1)
+        roomCode = created.asInstanceOf[ServerMessage.RoomCreated].roomCode
+        _ <- expectServer(c1)
+        _ <- send(c2, ClientMessage.JoinRoom(roomCode))
+        _ <- expectServer(c1)
+        _ <- expectServer(c2)
+        _ <- send(c1, ClientMessage.SetReady(true))
+        _ <- expectServer(c1)
+        _ <- expectServer(c2)
+        _ <- send(c2, ClientMessage.SetReady(true))
+        _ <- expectServer(c1)
+        _ <- expectServer(c2)
+        _ <- expectServer(c1) // MatchStart
+        _ <- expectServer(c2) // MatchStart
+
+        // P1 submits tick 3; P2 keeps socket open silently without sending anything
+        _ <- send(c1, ClientMessage.SubmitTurn(tick3, Vector.empty, None))
+        disc <- expectServer(c1)
+        frozenRead <- FramedSocket.readServerMessage(c2)
+      yield
+        assertEquals(disc, ServerMessage.PlayerDisconnected(PlayerId(2), DisconnectReason.TurnTimeout))
+        assertEquals(frozenRead, None)
 
 end RelayServerSuite
