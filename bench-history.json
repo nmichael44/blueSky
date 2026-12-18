@@ -76,5 +76,44 @@
       "visionGrid": 0.4653,
       "total": 8.8861
     }
+  },
+  {
+    "sha": "27ea826357270f637e71b970664809aa9c3341a1",
+    "shortSha": "27ea826",
+    "date": "2026-12-18T23:09:07+02:00",
+    "message": "perf(core): zero-alloc SpatialGrid traversal, Vec2 distance, and direct movement batching (#37)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 533,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "3788890565265136432",
+    "sequential": {
+      "avgMs": 4.1735,
+      "p50Ms": 3.6908,
+      "p95Ms": 6.7441,
+      "p99Ms": 17.6024,
+      "maxMs": 18.8607
+    },
+    "parallel": {
+      "avgMs": 3.8548,
+      "p50Ms": 3.1608,
+      "p95Ms": 9.0374,
+      "p99Ms": 16.7678,
+      "maxMs": 16.8146
+    },
+    "phasesMs": {
+      "command": 0.0314,
+      "economy": 0.1303,
+      "flowFields": 0.6366,
+      "movement": 2.2542,
+      "combat": 1.1628,
+      "resolution": 0.1305,
+      "spatialGrid": 0.0873,
+      "visionGrid": 0.4264,
+      "total": 4.8596
+    }
   }
 ]
