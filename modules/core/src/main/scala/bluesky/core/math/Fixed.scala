@@ -21,8 +21,7 @@ object Fixed:
   private inline val DivFastMax = Long.MaxValue >> FractionalBits
   private inline val DivFastMin = Long.MinValue >> FractionalBits
   private inline val SqrtFastMax = Long.MaxValue >> FractionalBits
-  private inline val SqrtInitShift = 62
-  private inline val SqrtStepShift = 2
+  private inline val LongBits = 64
   private inline val SqrtOneBit = 1L
   private inline val ShiftOne = 1
   private inline val OneLong = 1L
@@ -135,23 +134,15 @@ object Fixed:
     else ((BigInt(a) << FractionalBits) / BigInt(b)).toLong
   end div
 
-  /** Exact integer square root for non-negative `Long` using binary digit-by-digit algorithm. */
+  /** Exact integer square root for positive `Long` using `numberOfLeadingZeros`-seeded Newton-Raphson. */
   private def isqrtLong(n: Long): Long =
-    var remaining: Long = n
-    var result: Long = ZeroRaw
-    var bit: Long = SqrtOneBit << SqrtInitShift
-
-    while bit > remaining do bit >>>= SqrtStepShift
-
-    while bit != ZeroRaw do
-      val candidate: Long = result + bit
-      if remaining >= candidate then
-        remaining -= candidate
-        result = (result >>> ShiftOne) + bit
-      else result >>>= ShiftOne
-      bit >>>= SqrtStepShift
-
-    result
+    val bitLength: Int = LongBits - java.lang.Long.numberOfLeadingZeros(n)
+    var x: Long = SqrtOneBit << ((bitLength + ShiftOne) >>> ShiftOne)
+    var y: Long = (x + n / x) >>> ShiftOne
+    while y < x do
+      x = y
+      y = (x + n / x) >>> ShiftOne
+    x
   end isqrtLong
 
   private def isqrtBigInt(n: BigInt): Long =
