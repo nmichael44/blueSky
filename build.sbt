@@ -126,11 +126,22 @@ lazy val app = project
     ),
   )
 
+lazy val bench = project
+  .in(file("modules/bench"))
+  .dependsOn(core, engine)
+  .settings(
+    name := "bluesky-bench",
+    commonSettings,
+    effectSettings,
+    Compile / run / fork := true,
+    Compile / run / javaOptions += "-XX:+UseCompactObjectHeaders",
+  )
+
 lazy val runAll = taskKey[Unit]("Starts the Relay Server and launches two networked clients (Alice & Bob) in a shared room.")
 
 lazy val root = project
   .in(file("."))
-  .aggregate(core, protocol, transport, engine, server, ai, renderer, app)
+  .aggregate(core, protocol, transport, engine, server, ai, renderer, app, bench)
   .settings(
     name := "blueSky",
     publish / skip := true,
