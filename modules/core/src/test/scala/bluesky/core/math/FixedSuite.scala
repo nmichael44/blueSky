@@ -10,6 +10,13 @@ final class FixedSuite extends ScalaCheckSuite:
   private inline val SafeCoordBound = 100_000L << FractionalBits
   private inline val SmallBound = 10_000L << FractionalBits
   private inline val LargePositiveVal = 500_000
+  private inline val SqrtFastMaxRaw = Long.MaxValue >> FractionalBits
+  private inline val OneLong = 1L
+  private inline val TwoLong = 2L
+  private inline val ThreeLong = 3L
+  private inline val FourLong = 4L
+  private inline val OneInt = 1
+  private inline val MaxFastShiftBit = 46
 
   private val genCoordFixed: Gen[Fixed] =
     Gen.choose(-SafeCoordBound, SafeCoordBound).map(Fixed.fromRaw)
@@ -19,6 +26,20 @@ final class FixedSuite extends ScalaCheckSuite:
 
   private val genNonNegativeFixed: Gen[Fixed] =
     Gen.choose(0L, SafeCoordBound).map(Fixed.fromRaw)
+
+  private val genFullRangeNonNegativeFixed: Gen[Fixed] =
+    Gen.oneOf(
+      Gen.choose(0L, SqrtFastMaxRaw),
+      Gen.choose(SqrtFastMaxRaw, Long.MaxValue),
+    ).map(Fixed.fromRaw)
+
+  private def assertSqrtFloorInvariant(x: Fixed): Unit =
+    val r: Fixed = x.sqrt
+    val rRaw: BigInt = BigInt(r.raw)
+    val xShifted: BigInt = BigInt(x.raw) << FractionalBits
+    assert(rRaw * rRaw <= xShifted, s"sqrt($x) = $r squared exceeds input")
+    assert((rRaw + 1) * (rRaw + 1) > xShifted, s"sqrt($x) = $r is not floor")
+  end assertSqrtFloorInvariant
 
   test("basic constants and conversions"):
     assertEquals(Fixed.fromInt(0), Fixed.Zero)
@@ -53,6 +74,26 @@ final class FixedSuite extends ScalaCheckSuite:
     assertEquals(Fixed.fromInt(9).sqrt, Fixed.fromInt(3))
     assertEquals(Fixed.fromRatio(1L, 4L).sqrt, Fixed.Half)
     intercept[IllegalArgumentException](Fixed.NegOne.sqrt)
+
+  test("sqrt boundary values across isqrtLong and isqrtBigInt transition"):
+    val boundaries: Vector[Fixed] = Vector(
+      Fixed.Zero,
+      Fixed.Epsilon,
+      Fixed.fromRaw(TwoLong),
+      Fixed.fromRaw(ThreeLong),
+      Fixed.fromRaw(FourLong),
+      Fixed.fromRaw(SqrtFastMaxRaw - OneLong),
+      Fixed.fromRaw(SqrtFastMaxRaw),
+      Fixed.fromRaw(SqrtFastMaxRaw + OneLong),
+      Fixed.MaxValue,
+    )
+    boundaries.foreach(assertSqrtFloorInvariant)
+
+    for bit <- OneInt to MaxFastShiftBit do
+      val p: Long = OneLong << bit
+      assertSqrtFloorInvariant(Fixed.fromRaw(p - OneLong))
+      assertSqrtFloorInvariant(Fixed.fromRaw(p))
+      assertSqrtFloorInvariant(Fixed.fromRaw(p + OneLong))
 
   test("rounding operations for positive and negative fractions"):
     val posQuarter: Fixed = Fixed.fromRatio(5L, 4L) // 1.25
@@ -95,11 +136,9 @@ final class FixedSuite extends ScalaCheckSuite:
       assertEquals((a / b).raw, expected)
 
   property("sqrt satisfies exact fixed-point floor invariant"):
-    forAll(genNonNegativeFixed): (x: Fixed) =>
-      val r: Fixed = x.sqrt
-      val rRaw: BigInt = BigInt(r.raw)
-      val xShifted: BigInt = BigInt(x.raw) << FractionalBits
-      assert(rRaw * rRaw <= xShifted)
-      assert((rRaw + 1) * (rRaw + 1) > xShifted)
+    forAll(genNonNegativeFixed)(assertSqrtFloorInvariant)
+
+  property("sqrt satisfies exact floor invariant across full 64-bit range"):
+    forAll(genFullRangeNonNegativeFixed)(assertSqrtFloorInvariant)
 
 end FixedSuite
