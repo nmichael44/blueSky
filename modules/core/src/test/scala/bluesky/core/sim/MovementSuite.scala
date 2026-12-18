@@ -12,6 +12,7 @@ final class MovementSuite extends FunSuite:
   private inline val WallX = 8
   private inline val GapY = 14
   private inline val UnitSpeed = 4
+  private inline val FastUnitSpeed = 10
   private inline val GroundHp = 50
   private inline val AirHp = 80
   private inline val WaypointTicks = 120L
@@ -19,10 +20,15 @@ final class MovementSuite extends FunSuite:
   private inline val ClumpCount = 30
   private inline val ClumpSpreadTicks = 40L
   private inline val ArrivalTolerance = 1
+  private inline val FastStepOffsetNum = 3L
+  private inline val FastStepOffsetDen = 8L
+  private inline val FastStepTicks = 2L
+  private inline val FastSettleTicks = 3L
 
   private val player1: PlayerId = PlayerId(1)
   private val groundKind: UnitKindId = UnitKindId(1)
   private val airKind: UnitKindId = UnitKindId(2)
+  private val fastKind: UnitKindId = UnitKindId(3)
 
   private val walledMap: StaticMap =
     StaticMap.fromBuilder(MapSize, MapSize): (x, y) =>
@@ -44,6 +50,15 @@ final class MovementSuite extends FunSuite:
         name = "Scout",
         maxHp = Fixed.fromInt(AirHp),
         moveSpeed = Fixed.fromInt(UnitSpeed),
+        radius = Fixed.fromRatio(3L, 8L),
+        supplyCost = 1,
+        layer = MovementLayer.Air,
+      ),
+      UnitSpec(
+        kind = fastKind,
+        name = "Interceptor",
+        maxHp = Fixed.fromInt(AirHp),
+        moveSpeed = Fixed.fromInt(FastUnitSpeed),
         radius = Fixed.fromRatio(3L, 8L),
         supplyCost = 1,
         layer = MovementLayer.Air,
@@ -135,5 +150,29 @@ final class MovementSuite extends FunSuite:
     finalState.entities.values.foreach: base =>
       val tile: TileCoord = walledMap.worldToTile(base.transform.position)
       assert(walledMap.isWalkable(tile), s"Unit pushed into blocked tile $tile")
+
+  test("fast unit clamps final step to exact remaining distance without overshooting"):
+    val start: Vec2 = Vec2.fromInts(3, 3)
+    val offset: Fixed = Fixed.fromRatio(FastStepOffsetNum, FastStepOffsetDen)
+    val target: Vec2 = Vec2(start.x + offset, start.y)
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(fastKind, start))),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(target), queued = false),
+        ),
+      ),
+    )
+
+    val (afterStep, _) = Simulation.runScript(freshState, rules, script, FastStepTicks)
+    val steppedPos: Vec2 = afterStep.entityOf(EntityId.First).get.transform.position
+    assertEquals(steppedPos, target)
+
+    val (afterSettle, _) = Simulation.runScript(freshState, rules, script, FastSettleTicks)
+    assertEquals(afterSettle.entityOf(EntityId.First).get.transform.position, target)
+    assertEquals(afterSettle.orders.get(EntityId.First.value), Some(OrderQueue.Empty))
 
 end MovementSuite
