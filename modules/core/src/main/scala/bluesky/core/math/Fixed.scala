@@ -22,7 +22,10 @@ object Fixed:
   private inline val DivFastMin = Long.MinValue >> FractionalBits
   private inline val SqrtFastMax = Long.MaxValue >> FractionalBits
   private inline val LongBits = 64
+  private inline val ZeroInt = 0
+  private inline val ParityMask = 1
   private inline val SqrtOneBit = 1L
+  private inline val SqrtOddSeedBase = 3L
   private inline val ShiftOne = 1
   private inline val OneLong = 1L
   private val BigOne: BigInt = BigInt(1)
@@ -134,15 +137,22 @@ object Fixed:
     else ((BigInt(a) << FractionalBits) / BigInt(b)).toLong
   end div
 
-  /** Exact integer square root for positive `Long` using `numberOfLeadingZeros`-seeded Newton-Raphson. */
+  /** Exact integer square root for positive `Long` via 4 unrolled `numberOfLeadingZeros`-seeded Newton steps.
+    *
+    * Seeding with `2^k` (even `bitLength = 2k`) or `1.5 * 2^k` (odd `bitLength = 2k + 1`) bounds initial relative
+    * error to `<= 0.5`, so 4 integer Newton steps reach `{floor(sqrt(n)), floor(sqrt(n)) + 1}` for all `Long > 0`.
+    */
   private def isqrtLong(n: Long): Long =
     val bitLength: Int = LongBits - java.lang.Long.numberOfLeadingZeros(n)
-    var x: Long = SqrtOneBit << ((bitLength + ShiftOne) >>> ShiftOne)
-    var y: Long = (x + n / x) >>> ShiftOne
-    while y < x do
-      x = y
-      y = (x + n / x) >>> ShiftOne
-    x
+    val halfBits: Int = bitLength >>> ShiftOne
+    var x: Long =
+      if (bitLength & ParityMask) == ZeroInt then SqrtOneBit << halfBits
+      else (SqrtOddSeedBase << halfBits) >>> ShiftOne
+    x = (x + n / x) >>> ShiftOne
+    x = (x + n / x) >>> ShiftOne
+    x = (x + n / x) >>> ShiftOne
+    x = (x + n / x) >>> ShiftOne
+    if java.lang.Long.compareUnsigned(x * x, n) > ZeroInt then x - OneLong else x
   end isqrtLong
 
   private def isqrtBigInt(n: BigInt): Long =

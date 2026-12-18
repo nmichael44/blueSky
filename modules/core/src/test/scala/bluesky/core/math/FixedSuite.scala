@@ -15,6 +15,8 @@ final class FixedSuite extends ScalaCheckSuite:
   private inline val TwoLong = 2L
   private inline val ThreeLong = 3L
   private inline val FourLong = 4L
+  private inline val OneInt = 1
+  private inline val MaxFastShiftBit = 46
 
   private val genCoordFixed: Gen[Fixed] =
     Gen.choose(-SafeCoordBound, SafeCoordBound).map(Fixed.fromRaw)
@@ -86,6 +88,12 @@ final class FixedSuite extends ScalaCheckSuite:
       Fixed.MaxValue,
     )
     boundaries.foreach(assertSqrtFloorInvariant)
+
+    for bit <- OneInt to MaxFastShiftBit do
+      val p: Long = OneLong << bit
+      assertSqrtFloorInvariant(Fixed.fromRaw(p - OneLong))
+      assertSqrtFloorInvariant(Fixed.fromRaw(p))
+      assertSqrtFloorInvariant(Fixed.fromRaw(p + OneLong))
 
   test("rounding operations for positive and negative fractions"):
     val posQuarter: Fixed = Fixed.fromRatio(5L, 4L) // 1.25
