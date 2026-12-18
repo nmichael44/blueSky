@@ -1,7 +1,7 @@
 package bluesky.core.model
 
 import bluesky.core.math.{ DeterministicRng, Vec2 }
-import bluesky.core.world.{ SpatialGrid, VisionGrid }
+import bluesky.core.world.{ FlowFieldCache, SpatialGrid, VisionGrid }
 import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Immutable simulation world state using Hybrid ECS backed by deterministic `IntMap`s. */
@@ -25,6 +25,7 @@ final case class GameState(
   spatialGrid: SpatialGrid,
   fogOfWar: IntMap[VisionGrid],
   winner: Option[PlayerId],
+  flowFieldCache: FlowFieldCache = FlowFieldCache.Empty,
 ) derives CanEqual:
   def entityCount: Int = entities.size
   def playerOf(id: PlayerId): Option[PlayerState] = players.get(id.value)
@@ -64,6 +65,7 @@ object GameState:
       spatialGrid = SpatialGrid.Empty,
       fogOfWar = IntMap.empty,
       winner = None,
+      flowFieldCache = FlowFieldCache.Empty,
     )
   end initial
 end GameState

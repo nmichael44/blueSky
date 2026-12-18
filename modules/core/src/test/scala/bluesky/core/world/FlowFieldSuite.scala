@@ -1,7 +1,9 @@
 package bluesky.core.world
 
 import bluesky.core.math.Vec2
-import bluesky.core.model.TileCoord
+import bluesky.core.model.*
+import bluesky.core.scenario.Skirmish80x56
+import bluesky.core.sim.*
 import munit.FunSuite
 import scala.collection.immutable.BitSet
 
@@ -15,6 +17,10 @@ final class FlowFieldSuite extends FunSuite:
   private inline val StartX = 1
   private inline val StartY = 2
   private inline val MaxSteps = 60
+  private inline val ObstacleVer0 = 0
+  private inline val ObstacleVer1 = 1
+  private inline val ExtraEntriesBeyondCap = 10
+  private inline val DeterminismTicks = 25
 
   private val walledMapWithGap: StaticMap =
     StaticMap.fromBuilder(GridSize, GridSize): (x, y) =>
@@ -65,5 +71,69 @@ final class FlowFieldSuite extends FunSuite:
     val fromStatic: FlowField = FlowField.compute(walledMapWithGap, BitSet.empty, goal)
     val fromDynamic: FlowField = FlowField.compute(openMap, dynamicWall, goal)
     assertEquals(fromDynamic, fromStatic)
+
+  test("FlowFieldCache hits on matching obstacleVersion and invalidates when obstacleVersion advances"):
+    val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
+    val goal: TileCoord = TileCoord(GoalX, GoalY)
+    val goalKey: Int = openMap.indexOf(goal.x, goal.y)
+    val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
+
+    val populated: FlowFieldCache =
+      FlowFieldCache.Empty.putAll(ObstacleVer0, 0L, Vector(goal -> field), Vector(goalKey), openMap)
+
+    assertEquals(populated.get(goalKey, ObstacleVer0), Some(field))
+    assertEquals(populated.get(goalKey, ObstacleVer1), None)
+
+    val unchanged: FlowFieldCache =
+      populated.putAll(ObstacleVer0, 1L, Vector.empty, Vector(goalKey), openMap)
+    assert(unchanged eq populated, "Hit-only tick should reuse existing FlowFieldCache instance without allocation")
+
+  test("FlowFieldCache bounds entries to MaxEntries while preserving active goals"):
+    val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
+    val totalToInsert: Int = FlowFieldCache.MaxEntries + ExtraEntriesBeyondCap
+    var cache: FlowFieldCache = FlowFieldCache.Empty
+    var lastGoalKey: Int = 0
+
+    for i <- 0 until totalToInsert do
+      val goal: TileCoord = TileCoord(i % GridSize, i / GridSize)
+      val key: Int = openMap.indexOf(goal.x, goal.y)
+      val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
+      cache = cache.putAll(ObstacleVer0, i.toLong, Vector(goal -> field), Vector(key), openMap)
+      lastGoalKey = key
+
+    assertEquals(cache.size, FlowFieldCache.MaxEntries)
+    assert(cache.get(lastGoalKey, ObstacleVer0).isDefined, "Most recently active goal must not be evicted")
+    assert(cache.get(0, ObstacleVer0).isEmpty, "Oldest inactive goal should be evicted first")
+
+  test("FlowFieldCache is excluded from StateHash and cached vs uncached ticks stay bit-identical"):
+    val rules: GameRules = Skirmish80x56.rules
+    val initial: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
+    val p1Units: Vector[EntityId] = initial.entities.iterator
+      .collect:
+        case (rawId, base)
+            if base.owner == Skirmish80x56.Player1 && rules.specOf(base.kind).exists(_.moveSpeed.isPositive) =>
+          EntityId(rawId)
+      .toVector
+    val tick0Cmds: Vector[PlayerCommand] = Vector(
+      PlayerCommand(
+        Tick.Zero,
+        Skirmish80x56.Player1,
+        CommandPayload.IssueOrder(p1Units, UnitOrder.AttackMove(Vec2.fromInts(70, 28)), queued = false),
+      ),
+    )
+
+    var cachedState: GameState = initial
+    var uncachedState: GameState = initial
+    for t <- 0 until DeterminismTicks do
+      val cmds: Vector[PlayerCommand] = if t == 0 then tick0Cmds else Vector.empty
+      cachedState = Simulation.step(cachedState, cmds, rules)._1
+      uncachedState = Simulation.step(uncachedState.copy(flowFieldCache = FlowFieldCache.Empty), cmds, rules)._1
+
+    assert(cachedState.flowFieldCache.size > 0, "Expected FlowFieldCache to be populated after movement ticks")
+    assertEquals(StateHash.compute(cachedState), StateHash.compute(uncachedState))
+    assertEquals(
+      StateHash.compute(cachedState),
+      StateHash.compute(cachedState.copy(flowFieldCache = FlowFieldCache.Empty)),
+    )
 
 end FlowFieldSuite

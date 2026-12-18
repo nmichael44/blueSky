@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ SpatialGrid, VisionGrid }
+import bluesky.core.world.{ FlowFieldCache, SpatialGrid, VisionGrid }
 import scala.collection.immutable.IntMap
 
 enum CommandPayload(val tag: Int):
@@ -94,6 +94,8 @@ enum WorldDelta(val tag: Int):
       extends WorldDelta(WorldDelta.TagSetSpatialGrid)
   case SetFogOfWar(grids: IntMap[VisionGrid])
       extends WorldDelta(WorldDelta.TagSetFogOfWar)
+  case SetFlowFieldCache(cache: FlowFieldCache)
+      extends WorldDelta(WorldDelta.TagSetFlowFieldCache)
   case SetWinner(winner: PlayerId)
       extends WorldDelta(WorldDelta.TagSetWinner)
   case AdvanceTick
@@ -123,6 +125,7 @@ object WorldDelta:
   inline val TagSetFogOfWar = 19
   inline val TagSetWinner = 20
   inline val TagAdvanceTick = 21
+  inline val TagSetFlowFieldCache = 22
 end WorldDelta
 
 /** External domain notifications emitted during a tick for UI, audio, VFX, and telemetry. */
