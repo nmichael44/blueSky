@@ -112,7 +112,7 @@ object SimulationBenchmark extends IOApp:
   end parseArgs
 
   private def runBenchmark(cfg: BenchConfig): IO[ExitCode] =
-    val (initialState, tick0Commands) = StressScenario.buildInitial()
+    val (initialState, _) = StressScenario.buildInitial()
     val rules: GameRules = StressScenario.rules
     val cores: Int = Runtime.getRuntime.nn.availableProcessors()
     val javaVer: String = System.getProperty("java.version").nn
@@ -122,7 +122,8 @@ object SimulationBenchmark extends IOApp:
       _ <- IO.println(
         s"Map: ${StressScenario.ArenaWidth}x${StressScenario.ArenaHeight} " +
           s"(${StressScenario.ArenaWidth * StressScenario.ArenaHeight} tiles) | " +
-          s"Initial entities: ${initialState.entityCount} (${StressScenario.TotalCombatUnits} combat units)",
+          s"Initial entities: ${initialState.entityCount} " +
+          s"(${StressScenario.TotalCombatUnits} combat, ${StressScenario.TotalWorkers} workers)",
       )
       _ <- IO.println(
         s"JVM: Java $javaVer | CPU cores: $cores | " +
@@ -131,12 +132,12 @@ object SimulationBenchmark extends IOApp:
       _ <- IO.println("")
 
       // JIT warmup + per-phase breakdown
-      phaseTotals <- IO.blocking(measurePhaseBreakdown(initialState, tick0Commands, rules, cfg))
+      phaseTotals <- IO.blocking(measurePhaseBreakdown(initialState, rules, cfg))
       _ <- printPhaseBreakdown(phaseTotals)
 
       // End-to-end Sequential vs Parallel measurements
-      seqStats <- measureStepper("SequentialStepper", SequentialStepper[IO](), initialState, tick0Commands, rules, cfg)
-      parStats <- measureStepper("ParallelStepper", ParallelStepper[IO](), initialState, tick0Commands, rules, cfg)
+      seqStats <- measureStepper("SequentialStepper", SequentialStepper[IO](), initialState, rules, cfg)
+      parStats <- measureStepper("ParallelStepper", ParallelStepper[IO](), initialState, rules, cfg)
       _ <- printComparison(seqStats, parStats)
       _ <- cfg.jsonOutput match
         case Some(path) => writeJsonReport(path, cfg, initialState.entityCount, cores, phaseTotals, seqStats, parStats)
@@ -150,14 +151,13 @@ object SimulationBenchmark extends IOApp:
     label: String,
     stepper: SimulationStepper[IO],
     initial: GameState,
-    tick0Commands: Vector[PlayerCommand],
     rules: GameRules,
     cfg: BenchConfig,
   ): IO[StepStats] =
     def advance(state: GameState, remaining: Int, collect: Option[Array[Long]], idx: Int): IO[GameState] =
       if remaining <= Zero then IO.pure(state)
       else
-        val cmds: Vector[PlayerCommand] = if state.tick.value == ZeroLong then tick0Commands else Vector.empty
+        val cmds: Vector[PlayerCommand] = StressScenario.commandsForTick(state)
         for
           t0 <- IO.monotonic
           (next, _) <- stepper.step(state, cmds, rules)
@@ -176,14 +176,13 @@ object SimulationBenchmark extends IOApp:
 
   private def measurePhaseBreakdown(
     initial: GameState,
-    tick0Commands: Vector[PlayerCommand],
     rules: GameRules,
     cfg: BenchConfig,
   ): PhaseTotals =
     var state: GameState = initial
     var i: Int = Zero
     while i < cfg.warmupTicks do
-      val cmds: Vector[PlayerCommand] = if state.tick.value == ZeroLong then tick0Commands else Vector.empty
+      val cmds: Vector[PlayerCommand] = StressScenario.commandsForTick(state)
       state = Simulation.step(state, cmds, rules)._1
       i += One
 
@@ -199,7 +198,7 @@ object SimulationBenchmark extends IOApp:
 
     var m: Int = Zero
     while m < cfg.measuredTicks do
-      val cmds: Vector[PlayerCommand] = if state.tick.value == ZeroLong then tick0Commands else Vector.empty
+      val cmds: Vector[PlayerCommand] = StressScenario.commandsForTick(state)
 
       val t0: Long = System.nanoTime()
       val (cmdDeltas, _) = CommandPhase.run(state, cmds, rules)
