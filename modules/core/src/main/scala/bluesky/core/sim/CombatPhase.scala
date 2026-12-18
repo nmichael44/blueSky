@@ -19,6 +19,7 @@ object CombatPhase:
   private inline val TicksPerSecond = 20
   private inline val CooldownStep = 1
   private inline val ReadyCooldown = 0
+  private inline val NoEntityId = -1
 
   private val TicksPerSecondFixed: Fixed = Fixed.fromInt(TicksPerSecond)
 
@@ -32,49 +33,56 @@ object CombatPhase:
     val events = Vector.newBuilder[GameEvent]
 
     entityIds.foreach: rawId =>
-      for
-        base <- state.entities.get(rawId)
-        spec <- rules.specOf(base.kind)
-        weapon <- spec.weapon
-        if !state.underConstruction.contains(rawId)
-      do
-        val attackerId: EntityId = EntityId(rawId)
-        val currentCombat: CombatState = state.combat.getOrElse(rawId, CombatState.Ready)
-        val nextCooldown: Int = math.max(ReadyCooldown, currentCombat.cooldownTicks - CooldownStep)
+      state.entities.get(rawId) match
+        case Some(base) if !state.underConstruction.contains(rawId) =>
+          rules.specOf(base.kind) match
+            case Some(spec) =>
+              spec.weapon match
+                case Some(weapon) =>
+                  val attackerId: EntityId = EntityId(rawId)
+                  val currentCombat: CombatState = state.combat.getOrElse(rawId, CombatState.Ready)
+                  val nextCooldown: Int = math.max(ReadyCooldown, currentCombat.cooldownTicks - CooldownStep)
 
-        val targetOpt: Option[(EntityId, EntityBase)] = resolveTarget(attackerId, base, weapon, state)
+                  val targetOpt: Option[(EntityId, EntityBase)] = resolveTarget(attackerId, base, weapon, state)
 
-        targetOpt match
-          case Some((targetId, targetBase)) =>
-            val effectiveRange: Fixed = weapon.range + base.transform.radius + targetBase.transform.radius
-            val distSq: Fixed = base.transform.position.distanceSquaredTo(targetBase.transform.position)
+                  targetOpt match
+                    case Some((targetId, targetBase)) =>
+                      val effectiveRange: Fixed = weapon.range + base.transform.radius + targetBase.transform.radius
+                      val distSq: Fixed = base.transform.position.distanceSquaredTo(targetBase.transform.position)
 
-            if distSq <= effectiveRange.squared && nextCooldown == ReadyCooldown then
-              deltas += WorldDelta.SetCombatState(attackerId, CombatState(weapon.cooldownTicks, Some(targetId)))
-              if weapon.isProjectile then
-                deltas += WorldDelta.SpawnProjectile(
-                  owner = base.owner,
-                  startPos = base.transform.position,
-                  targetPos = targetBase.transform.position,
-                  targetId = Some(targetId),
-                  speed = weapon.projectileSpeed,
-                  damage = weapon.damage,
-                  splashRadius = weapon.splashRadius,
-                )
-              else
-                deltas += WorldDelta.DealDamage(targetId, weapon.damage)
-              events += GameEvent.WeaponFired(
-                attackerId,
-                targetId,
-                base.transform.position,
-                targetBase.transform.position,
-              )
-            else if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId != Some(targetId) then
-              deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, Some(targetId)))
+                      if distSq <= effectiveRange.squared && nextCooldown == ReadyCooldown then
+                        deltas += WorldDelta.SetCombatState(
+                          attackerId,
+                          CombatState(weapon.cooldownTicks, Some(targetId)),
+                        )
+                        if weapon.isProjectile then
+                          deltas += WorldDelta.SpawnProjectile(
+                            owner = base.owner,
+                            startPos = base.transform.position,
+                            targetPos = targetBase.transform.position,
+                            targetId = Some(targetId),
+                            speed = weapon.projectileSpeed,
+                            damage = weapon.damage,
+                            splashRadius = weapon.splashRadius,
+                          )
+                        else
+                          deltas += WorldDelta.DealDamage(targetId, weapon.damage)
+                        events += GameEvent.WeaponFired(
+                          attackerId,
+                          targetId,
+                          base.transform.position,
+                          targetBase.transform.position,
+                        )
+                      else if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId != Some(targetId)
+                      then
+                        deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, Some(targetId)))
 
-          case None =>
-            if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId.isDefined then
-              deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, None))
+                    case None =>
+                      if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId.isDefined then
+                        deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, None))
+                case None => ()
+            case None => ()
+        case _ => ()
 
     CombatShardResult(deltas.result(), events.result())
   end runUnitShard
@@ -124,21 +132,29 @@ object CombatPhase:
     (unitResult.deltas ++ projDeltas, unitResult.events ++ projEvents)
   end run
 
-  /** Finds the nearest living enemy within `searchRange` of `base` (using lock-free `SpatialGrid`). */
+  /** Finds the nearest living enemy within `searchRange` of `base` (using zero-allocation `SpatialGrid` traversal). */
   def findNearestEnemy(
     selfBase: EntityBase,
     searchRange: Fixed,
     state: GameState,
   ): Option[(EntityId, EntityBase)] =
-    val candidates: Vector[EntityId] =
-      state.spatialGrid.queryRadius(selfBase.transform.position, searchRange, state.entities)
-    candidates.iterator
-      .flatMap: cid =>
-        state.entityOf(cid).collect:
-          case other if isHostileLivingTarget(selfBase.owner, cid, other, state) =>
-            (cid, other, selfBase.transform.position.distanceSquaredTo(other.transform.position))
-      .minByOption(_._3)
-      .map((id, base, _) => (id, base))
+    val selfOwner: PlayerId = selfBase.owner
+    var bestId: Int = NoEntityId
+    var bestBase: EntityBase | Null = null
+    var bestDistSq: Fixed = Fixed.MaxValue
+
+    state.spatialGrid.foreachInRadius(selfBase.transform.position, searchRange, state.entities):
+      (rawId, otherBase, distSq) =>
+        if !otherBase.owner.isNeutral && otherBase.owner != selfOwner then
+          val isBetter: Boolean =
+            bestId == NoEntityId || distSq < bestDistSq || (distSq == bestDistSq && rawId < bestId)
+          if isBetter && state.vitals.get(rawId).exists(_.isAlive) then
+            bestId = rawId
+            bestBase = otherBase
+            bestDistSq = distSq
+
+    if bestId == NoEntityId then None
+    else Some((EntityId(bestId), bestBase.nn))
   end findNearestEnemy
 
   private def resolveTarget(

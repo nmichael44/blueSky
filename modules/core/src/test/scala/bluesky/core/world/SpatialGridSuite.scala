@@ -66,4 +66,22 @@ final class SpatialGridSuite extends ScalaCheckSuite:
             .toVector
         assertEquals(gridHits, bruteForceHits)
 
+  property("SpatialGrid.foreachInRadius visits exact same entities and squared distances as brute-force scan"):
+    forAll(genEntities, genQuery):
+      case (entities, (center, radius)) =>
+        val grid: SpatialGrid = SpatialGrid.build(MapSize, MapSize, entities)
+        val visited = Vector.newBuilder[(Int, Fixed)]
+        grid.foreachInRadius(center, radius, entities): (rawId, base, distSq) =>
+          assertEquals(entities.get(rawId), Some(base))
+          visited += (rawId -> distSq)
+        val sortedVisited: Vector[(Int, Fixed)] = visited.result().sortBy(_._1)
+        val expected: Vector[(Int, Fixed)] =
+          entities.iterator
+            .collect:
+              case (id, base)
+                  if base.transform.position.distanceSquaredTo(center) <= (radius + base.transform.radius).squared =>
+                (id, base.transform.position.distanceSquaredTo(center))
+            .toVector
+        assertEquals(sortedVisited, expected)
+
 end SpatialGridSuite

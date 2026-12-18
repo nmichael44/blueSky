@@ -47,9 +47,9 @@ enum WorldDelta(val tag: Int):
   case SetOrderQueue(entityId: EntityId, queue: OrderQueue)
       extends WorldDelta(WorldDelta.TagSetOrderQueue)
   case BatchUpdateMovement(
-    transforms: IntMap[Transform],
-    velocities: IntMap[Vec2],
-    orders: IntMap[OrderQueue],
+    transforms: Vector[(Int, Transform)],
+    velocities: Vector[(Int, Vec2)],
+    orders: Vector[(Int, OrderQueue)],
   ) extends WorldDelta(WorldDelta.TagBatchUpdateMovement)
   case SetCombatState(entityId: EntityId, state: CombatState)
       extends WorldDelta(WorldDelta.TagSetCombatState)

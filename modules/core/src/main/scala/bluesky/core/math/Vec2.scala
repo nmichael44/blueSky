@@ -16,8 +16,13 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
   def lengthSquared: Fixed = (x * x) + (y * y)
   def length: Fixed = lengthSquared.sqrt
 
-  def distanceSquaredTo(other: Vec2): Fixed = (other - this).lengthSquared
-  def distanceTo(other: Vec2): Fixed = (other - this).length
+  def distanceSquaredTo(other: Vec2): Fixed =
+    val dx: Fixed = other.x - x
+    val dy: Fixed = other.y - y
+    (dx * dx) + (dy * dy)
+  end distanceSquaredTo
+
+  def distanceTo(other: Vec2): Fixed = distanceSquaredTo(other).sqrt
 
   def isZero: Boolean = x.isZero && y.isZero
 
