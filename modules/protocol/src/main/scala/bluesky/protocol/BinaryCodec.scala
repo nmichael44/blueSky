@@ -603,52 +603,65 @@ object BinaryCodec:
   private def readCommandPayload(in: ByteReader): Either[CodecError, CommandPayload] =
     in.readUnsignedByte("CommandPayload tag").flatMap: tag =>
       (tag: @switch) match
-        case CommandPayload.TagSpawnUnit =>
-          for
-            kind <- in.readInt("SpawnUnit.kind")
-            pos <- in.readVec2("SpawnUnit.position")
-          yield CommandPayload.SpawnUnit(UnitKindId(kind), pos)
-
-        case CommandPayload.TagSpawnResourceNode =>
-          for
-            kind <- readResourceKind(in)
-            pos <- in.readVec2("SpawnResourceNode.position")
-            amount <- in.readInt("SpawnResourceNode.amount")
-          yield CommandPayload.SpawnResourceNode(kind, pos, amount)
-
-        case CommandPayload.TagIssueOrder =>
-          for
-            entityIds <- in.readVector("IssueOrder.entityIds", IntBytes)(_.readInt("EntityId").map(EntityId(_)))
-            order <- readUnitOrder(in)
-            queued <- in.readBoolean("IssueOrder.queued")
-          yield CommandPayload.IssueOrder(entityIds, order, queued)
-
-        case CommandPayload.TagStopUnits =>
-          in.readVector("StopUnits.entityIds", IntBytes)(_.readInt("EntityId").map(EntityId(_)))
-            .map(CommandPayload.StopUnits(_))
-
-        case CommandPayload.TagTrainUnit =>
-          for
-            buildingId <- in.readInt("TrainUnit.buildingId")
-            unitKind <- in.readInt("TrainUnit.unitKind")
-          yield CommandPayload.TrainUnit(EntityId(buildingId), UnitKindId(unitKind))
-
-        case CommandPayload.TagPlaceBuilding =>
-          for
-            workerId <- in.readInt("PlaceBuilding.workerId")
-            buildingKind <- in.readInt("PlaceBuilding.buildingKind")
-            anchor <- in.readTileCoord("PlaceBuilding.anchor")
-          yield CommandPayload.PlaceBuilding(EntityId(workerId), UnitKindId(buildingKind), anchor)
-
-        case CommandPayload.TagDebugDealDamage =>
-          for
-            target <- in.readInt("DebugDealDamage.target")
-            rawAmount <- in.readLong("DebugDealDamage.amount")
-          yield CommandPayload.DebugDealDamage(EntityId(target), Fixed.fromRaw(rawAmount))
-
-        case other =>
-          Left(CodecError.UnknownTag("CommandPayload", other))
+        case CommandPayload.TagSpawnUnit         => readSpawnUnit(in)
+        case CommandPayload.TagSpawnResourceNode => readSpawnResourceNode(in)
+        case CommandPayload.TagIssueOrder        => readIssueOrder(in)
+        case CommandPayload.TagStopUnits         => readStopUnits(in)
+        case CommandPayload.TagTrainUnit         => readTrainUnit(in)
+        case CommandPayload.TagPlaceBuilding     => readPlaceBuilding(in)
+        case CommandPayload.TagDebugDealDamage   => readDebugDealDamage(in)
+        case other                               => Left(CodecError.UnknownTag("CommandPayload", other))
   end readCommandPayload
+
+  private def readSpawnUnit(in: ByteReader): Either[CodecError, CommandPayload] =
+    for
+      kind <- in.readInt("SpawnUnit.kind")
+      pos <- in.readVec2("SpawnUnit.position")
+    yield CommandPayload.SpawnUnit(UnitKindId(kind), pos)
+  end readSpawnUnit
+
+  private def readSpawnResourceNode(in: ByteReader): Either[CodecError, CommandPayload] =
+    for
+      kind <- readResourceKind(in)
+      pos <- in.readVec2("SpawnResourceNode.position")
+      amount <- in.readInt("SpawnResourceNode.amount")
+    yield CommandPayload.SpawnResourceNode(kind, pos, amount)
+  end readSpawnResourceNode
+
+  private def readIssueOrder(in: ByteReader): Either[CodecError, CommandPayload] =
+    for
+      entityIds <- in.readVector("IssueOrder.entityIds", IntBytes)(_.readInt("EntityId").map(EntityId(_)))
+      order <- readUnitOrder(in)
+      queued <- in.readBoolean("IssueOrder.queued")
+    yield CommandPayload.IssueOrder(entityIds, order, queued)
+  end readIssueOrder
+
+  private def readStopUnits(in: ByteReader): Either[CodecError, CommandPayload] =
+    in.readVector("StopUnits.entityIds", IntBytes)(_.readInt("EntityId").map(EntityId(_)))
+      .map(CommandPayload.StopUnits(_))
+  end readStopUnits
+
+  private def readTrainUnit(in: ByteReader): Either[CodecError, CommandPayload] =
+    for
+      buildingId <- in.readInt("TrainUnit.buildingId")
+      unitKind <- in.readInt("TrainUnit.unitKind")
+    yield CommandPayload.TrainUnit(EntityId(buildingId), UnitKindId(unitKind))
+  end readTrainUnit
+
+  private def readPlaceBuilding(in: ByteReader): Either[CodecError, CommandPayload] =
+    for
+      workerId <- in.readInt("PlaceBuilding.workerId")
+      buildingKind <- in.readInt("PlaceBuilding.buildingKind")
+      anchor <- in.readTileCoord("PlaceBuilding.anchor")
+    yield CommandPayload.PlaceBuilding(EntityId(workerId), UnitKindId(buildingKind), anchor)
+  end readPlaceBuilding
+
+  private def readDebugDealDamage(in: ByteReader): Either[CodecError, CommandPayload] =
+    for
+      target <- in.readInt("DebugDealDamage.target")
+      rawAmount <- in.readLong("DebugDealDamage.amount")
+    yield CommandPayload.DebugDealDamage(EntityId(target), Fixed.fromRaw(rawAmount))
+  end readDebugDealDamage
 
   private def writeUnitOrder(out: DataOutputStream, order: UnitOrder): Unit =
     out.writeByte(order.tag)
@@ -678,14 +691,16 @@ object BinaryCodec:
         case UnitOrder.TagAttack     => in.readInt("UnitOrder.Attack").map(id => UnitOrder.Attack(EntityId(id)))
         case UnitOrder.TagAttackMove => in.readVec2("UnitOrder.AttackMove").map(UnitOrder.AttackMove(_))
         case UnitOrder.TagGather     => in.readInt("UnitOrder.Gather").map(id => UnitOrder.Gather(EntityId(id)))
-        case UnitOrder.TagBuild =>
-          for
-            buildingKind <- in.readInt("UnitOrder.Build.buildingKind")
-            anchor <- in.readTileCoord("UnitOrder.Build.anchor")
-          yield UnitOrder.Build(UnitKindId(buildingKind), anchor)
-        case other =>
-          Left(CodecError.UnknownTag("UnitOrder", other))
+        case UnitOrder.TagBuild      => readBuildOrder(in)
+        case other                   => Left(CodecError.UnknownTag("UnitOrder", other))
   end readUnitOrder
+
+  private def readBuildOrder(in: ByteReader): Either[CodecError, UnitOrder] =
+    for
+      buildingKind <- in.readInt("UnitOrder.Build.buildingKind")
+      anchor <- in.readTileCoord("UnitOrder.Build.anchor")
+    yield UnitOrder.Build(UnitKindId(buildingKind), anchor)
+  end readBuildOrder
 
   private def readResourceKind(in: ByteReader): Either[CodecError, ResourceKind] =
     in.readUnsignedByte("ResourceKind tag").flatMap: tag =>
