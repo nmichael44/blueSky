@@ -9,7 +9,7 @@ import cats.syntax.flatMap.*
 import cats.syntax.foldable.*
 import cats.syntax.functor.*
 import scala.annotation.switch
-import scala.collection.immutable.IntMap
+import scala.collection.immutable.{ IntMap, Queue }
 
 /** Standardized protocol error codes returned inside `ServerMessage.ProtocolError`. */
 object ErrorCodes:
@@ -42,13 +42,21 @@ final case class RelaySettings(
   inputDelayTicks: Int = RelaySettings.DefaultInputDelayTicks,
   hashIntervalTicks: Int = RelaySettings.DefaultHashIntervalTicks,
   maxPlayersPerRoom: Int = RelaySettings.DefaultMaxPlayersPerRoom,
-)
+  maxCompletedRecordedMatches: Int = RelaySettings.DefaultMaxCompletedRecordedMatches,
+):
+  require(
+    maxCompletedRecordedMatches >= RelaySettings.MinCompletedRecordedMatches,
+    s"maxCompletedRecordedMatches must be >= ${RelaySettings.MinCompletedRecordedMatches}, got $maxCompletedRecordedMatches",
+  )
+end RelaySettings
 
 object RelaySettings:
   inline val DefaultInputDelayTicks = 3
   inline val DefaultHashIntervalTicks = 20
   inline val DefaultMaxPlayersPerRoom = 8
   inline val MinPlayersPerRoom = 2
+  inline val DefaultMaxCompletedRecordedMatches = 256
+  inline val MinCompletedRecordedMatches = 0
 end RelaySettings
 
 /** Opaque identifier for a connected client session on the Relay Server. */
@@ -156,19 +164,37 @@ final class RoomManager[F[_]: { Sync as sync }] private (
                     val updatedRooms: Map[RoomCode, Room[F]] =
                       if updatedMembers.isEmpty then st.rooms - code
                       else st.rooms.updated(code, room.copy(members = updatedMembers))
+                    val (updatedRecorded, updatedCompletedOrder, updatedCompletedCount) =
+                      if updatedMembers.isEmpty && st.recordedMatches.contains(code) then
+                        archiveCompletedMatch(code, st.recordedMatches, st.completedMatchOrder, st.completedMatchCount)
+                      else (st.recordedMatches, st.completedMatchOrder, st.completedMatchCount)
                     val roomUpdateOutbound: Vector[Outbound[F]] =
                       if updatedMembers.isEmpty || room.inMatch then Vector.empty
                       else
                         val updatedRoom: Room[F] = updatedRooms(code)
                         broadcastRoomUpdated(updatedRoom)
-                    (st.copy(sessions = remainingSessions, rooms = updatedRooms), notifications ++ roomUpdateOutbound)
+                    (
+                      st.copy(
+                        sessions = remainingSessions,
+                        rooms = updatedRooms,
+                        recordedMatches = updatedRecorded,
+                        completedMatchOrder = updatedCompletedOrder,
+                        completedMatchCount = updatedCompletedCount,
+                      ),
+                      notifications ++ roomUpdateOutbound,
+                    )
       .flatMap(dispatchAll)
   end handleDisconnect
 
-  /** Returns the server-recorded match log for `roomCode`, if the match has started. */
+  /** Returns the server-recorded match log for `roomCode`, if still retained. */
   def recordedMatch(roomCode: RoomCode): F[Option[RecordedMatch]] =
     stateRef.get.map(_.recordedMatches.get(roomCode))
   end recordedMatch
+
+  /** Returns the current number of active and archived `RecordedMatch` entries retained in memory. */
+  val recordedMatchCount: F[Int] =
+    stateRef.get.map(_.recordedMatches.size)
+  end recordedMatchCount
 
   private def handleHello(connId: ConnectionId, hello: ClientMessage.Hello): F[Unit] =
     stateRef
@@ -215,7 +241,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
               )
               (st, Vector(Outbound(session.sink, err)))
             case Some(session) =>
-              val code: RoomCode = ensureUniqueCode(generatedCode, st.rooms)
+              val code: RoomCode = ensureUniqueCode(generatedCode, st.rooms, st.recordedMatches)
               val assignedId: PlayerId = PlayerId(FirstPlayerId)
               val member: RoomMember[F] = RoomMember(connId, assignedId, session.playerName, ready = false, session.sink)
               val room: Room[F] = Room(
@@ -488,12 +514,37 @@ final class RoomManager[F[_]: { Sync as sync }] private (
     build(RoomCodeLength, Nil)
   end generateRoomCode
 
-  private def ensureUniqueCode(candidate: RoomCode, rooms: Map[RoomCode, Room[F]]): RoomCode =
-    if !rooms.contains(candidate) then candidate
+  private def archiveCompletedMatch(
+    code: RoomCode,
+    recorded: Map[RoomCode, RecordedMatch],
+    order: Queue[RoomCode],
+    count: Int,
+  ): (Map[RoomCode, RecordedMatch], Queue[RoomCode], Int) =
+    val cap: Int = settings.maxCompletedRecordedMatches
+    if cap <= ZeroInt then
+      (recorded - code, order, count)
+    else
+      var nextRecorded: Map[RoomCode, RecordedMatch] = recorded
+      var nextOrder: Queue[RoomCode] = order.enqueue(code)
+      var nextCount: Int = count + OneInt
+      while nextCount > cap do
+        val (evicted, rest) = nextOrder.dequeue
+        nextRecorded = nextRecorded - evicted
+        nextOrder = rest
+        nextCount -= OneInt
+      (nextRecorded, nextOrder, nextCount)
+  end archiveCompletedMatch
+
+  private def ensureUniqueCode(
+    candidate: RoomCode,
+    rooms: Map[RoomCode, Room[F]],
+    recordedMatches: Map[RoomCode, RecordedMatch],
+  ): RoomCode =
+    if !rooms.contains(candidate) && !recordedMatches.contains(candidate) then candidate
     else
       var suffix: Int = OneInt
       var current: RoomCode = RoomCode(s"${candidate.value}$suffix")
-      while rooms.contains(current) do
+      while rooms.contains(current) || recordedMatches.contains(current) do
         suffix += OneInt
         current = RoomCode(s"${candidate.value}$suffix")
       current
@@ -572,10 +623,19 @@ object RoomManager:
     sessions: Map[ConnectionId, ClientSession[F]],
     rooms: Map[RoomCode, Room[F]],
     recordedMatches: Map[RoomCode, RecordedMatch],
+    completedMatchOrder: Queue[RoomCode],
+    completedMatchCount: Int,
   )
 
   private def emptyState[F[_]]: ServerState[F] =
-    ServerState(nextConnId = OneLong, sessions = Map.empty, rooms = Map.empty, recordedMatches = Map.empty)
+    ServerState(
+      nextConnId = OneLong,
+      sessions = Map.empty,
+      rooms = Map.empty,
+      recordedMatches = Map.empty,
+      completedMatchOrder = Queue.empty,
+      completedMatchCount = ZeroInt,
+    )
   end emptyState
 
   def create[F[_]: { Sync }](
