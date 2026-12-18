@@ -346,4 +346,21 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
       o.writeInt(BinaryCodec.MaxCollectionSize)
     assert(BinaryCodec.decodeClientPayload(truncVec).left.exists(_.tag == CodecError.TagUnexpectedEof))
 
+  test("reuses cached constant Either results without allocating duplicates"):
+    val readyTrueFrame: Array[Byte] = BinaryCodec.encodeClientFrame(ClientMessage.SetReady(true))
+    val readyFalseFrame: Array[Byte] = BinaryCodec.encodeClientFrame(ClientMessage.SetReady(false))
+    assert(BinaryCodec.decodeClientFrame(readyTrueFrame) eq BinaryCodec.decodeClientFrame(readyTrueFrame))
+    assert(BinaryCodec.decodeClientFrame(readyFalseFrame) eq BinaryCodec.decodeClientFrame(readyFalseFrame))
+
+    assert(BinaryCodec.validateFrameLength(ZeroFrameLen) eq BinaryCodec.validateFrameLength(ZeroFrameLen))
+    assert(BinaryCodec.decodeFrameHeader(Array.emptyByteArray) eq BinaryCodec.decodeClientFrame(Array.emptyByteArray))
+
+    val emptyTurn: ClientMessage = ClientMessage.SubmitTurn(Tick(5L), Vector.empty, None)
+    val decodedTurn = BinaryCodec.decodeClientFrame(BinaryCodec.encodeClientFrame(emptyTurn))
+    assertEquals(decodedTurn, Right(emptyTurn))
+
+    val emptyRoom: ClientMessage = ClientMessage.JoinRoom(RoomCode(""))
+    val decodedRoom = BinaryCodec.decodeClientFrame(BinaryCodec.encodeClientFrame(emptyRoom))
+    assertEquals(decodedRoom, Right(emptyRoom))
+
 end BinaryCodecSuite
