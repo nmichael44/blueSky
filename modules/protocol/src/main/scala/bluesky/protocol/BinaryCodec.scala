@@ -74,6 +74,23 @@ object BinaryCodec:
   private inline val Idx2 = 2
   private inline val Idx3 = 3
 
+  private val RightEmptyVector: Either[CodecError, Vector[Nothing]] = Right(Vector.empty)
+  private val RightNone: Either[CodecError, Option[Long]] = Right(None)
+  private val RightTrue: Either[CodecError, Boolean] = Right(true)
+  private val RightFalse: Either[CodecError, Boolean] = Right(false)
+  private val RightEmptyString: Either[CodecError, String] = Right("")
+  private val RightSetReadyTrue: Either[CodecError, ClientMessage] = Right(ClientMessage.SetReady(true))
+  private val RightSetReadyFalse: Either[CodecError, ClientMessage] = Right(ClientMessage.SetReady(false))
+  private val RightUnitOrderStop: Either[CodecError, UnitOrder] = Right(UnitOrder.Stop)
+  private val RightMinerals: Either[CodecError, ResourceKind] = Right(ResourceKind.Minerals)
+  private val RightGas: Either[CodecError, ResourceKind] = Right(ResourceKind.Gas)
+  private val RightClientClosed: Either[CodecError, DisconnectReason] = Right(DisconnectReason.ClientClosed)
+  private val RightTurnTimeout: Either[CodecError, DisconnectReason] = Right(DisconnectReason.TurnTimeout)
+  private val RightProtocolError: Either[CodecError, DisconnectReason] = Right(DisconnectReason.ProtocolError)
+  private val RightRoomClosed: Either[CodecError, DisconnectReason] = Right(DisconnectReason.RoomClosed)
+  private val LeftEmptyFrame: Either[CodecError, Nothing] = Left(CodecError.EmptyFrame)
+  private val LeftFrameHeaderEof: Either[CodecError, Nothing] = Left(CodecError.UnexpectedEof("frame header"))
+
   /** Encodes a `ClientMessage` as payload bytes (without the 4-byte length prefix). */
   def encodeClientPayload(message: ClientMessage): Array[Byte] =
     writePayload(writeClientMessage(_, message))
@@ -116,7 +133,7 @@ object BinaryCodec:
 
   /** Decodes and validates a 4-byte big-endian frame length header before allocating a payload buffer. */
   def decodeFrameHeader(header: Array[Byte]): Either[CodecError, Int] =
-    if header.length < FrameHeaderBytes then Left(CodecError.UnexpectedEof("frame header"))
+    if header.length < FrameHeaderBytes then LeftFrameHeaderEof
     else if header.length > FrameHeaderBytes then Left(CodecError.TrailingBytes(header.length - FrameHeaderBytes))
     else validateFrameLength(readBigEndianInt(header, Zero))
   end decodeFrameHeader
@@ -124,7 +141,7 @@ object BinaryCodec:
   /** Validates a 4-byte big-endian frame length prefix before allocating a payload buffer. */
   def validateFrameLength(length: Int): Either[CodecError, Int] =
     if length < Zero then Left(CodecError.NegativeLength(length))
-    else if length == Zero then Left(CodecError.EmptyFrame)
+    else if length == Zero then LeftEmptyFrame
     else if length > MaxFrameBytes then Left(CodecError.FrameTooLarge(length, MaxFrameBytes))
     else Right(length)
   end validateFrameLength
@@ -166,7 +183,7 @@ object BinaryCodec:
     frame: Array[Byte],
     read: ByteReader => Either[CodecError, A],
   ): Either[CodecError, A] =
-    if frame.length < FrameHeaderBytes then Left(CodecError.UnexpectedEof("frame header"))
+    if frame.length < FrameHeaderBytes then LeftFrameHeaderEof
     else
       val declaredLength: Int = readBigEndianInt(frame, Zero)
       validateFrameLength(declaredLength).flatMap: validLength =>
@@ -189,10 +206,9 @@ object BinaryCodec:
     read: ByteReader => Either[CodecError, A],
   ): Either[CodecError, A] =
     val reader: ByteReader = ByteReader(bytes, start, end)
-    read(reader).flatMap: decoded =>
-      val remaining: Int = reader.remaining
-      if remaining > Zero then Left(CodecError.TrailingBytes(remaining))
-      else Right(decoded)
+    val result: Either[CodecError, A] = read(reader)
+    if result.isRight && reader.remaining > Zero then Left(CodecError.TrailingBytes(reader.remaining))
+    else result
   end readSlice
 
   /** Bounds-checked, exception-free cursor over a slice of an `Array[Byte]`. */
@@ -208,7 +224,11 @@ object BinaryCodec:
     end readUnsignedByte
 
     def readBoolean(context: String): Either[CodecError, Boolean] =
-      readUnsignedByte(context).map(_ != Zero)
+      if remaining < ByteSize then Left(CodecError.UnexpectedEof(context))
+      else
+        val value: Byte = bytes(pos)
+        pos += ByteSize
+        if value != Zero then RightTrue else RightFalse
     end readBoolean
 
     def readInt(context: String): Either[CodecError, Int] =
@@ -233,6 +253,7 @@ object BinaryCodec:
         if len < Zero then Left(CodecError.NegativeLength(len))
         else if len > MaxStringBytes then Left(CodecError.CollectionTooLarge(len, MaxStringBytes))
         else if len > remaining then Left(CodecError.UnexpectedEof(context))
+        else if len == Zero then RightEmptyString
         else
           val value: String = String(bytes, pos, len, StandardCharsets.UTF_8)
           pos += len
@@ -242,7 +263,7 @@ object BinaryCodec:
     def readOptionLong(context: String): Either[CodecError, Option[Long]] =
       readUnsignedByte(context).flatMap: tag =>
         (tag: @switch) match
-          case TagNone => Right(None)
+          case TagNone => RightNone
           case TagSome => readLong(context).map(Some(_))
           case other   => Left(CodecError.UnknownTag("Option[Long]", other))
     end readOptionLong
@@ -270,6 +291,7 @@ object BinaryCodec:
       readInt(context).flatMap: size =>
         if size < Zero then Left(CodecError.NegativeLength(size))
         else if size > MaxCollectionSize then Left(CodecError.CollectionTooLarge(size, MaxCollectionSize))
+        else if size == Zero then RightEmptyVector
         else if size.toLong * minElemBytes.toLong > remaining.toLong then Left(CodecError.UnexpectedEof(context))
         else
           val builder = Vector.newBuilder[A]
@@ -360,7 +382,9 @@ object BinaryCodec:
   end readJoinRoom
 
   private def readSetReady(in: ByteReader): Either[CodecError, ClientMessage] =
-    in.readBoolean("SetReady.ready").map(ClientMessage.SetReady(_))
+    in.readBoolean("SetReady.ready") match
+      case Right(ready) => if ready then RightSetReadyTrue else RightSetReadyFalse
+      case Left(err)    => Left(err)
   end readSetReady
 
   private def readSubmitTurn(in: ByteReader): Either[CodecError, ClientMessage] =
@@ -686,7 +710,7 @@ object BinaryCodec:
   private def readUnitOrder(in: ByteReader): Either[CodecError, UnitOrder] =
     in.readUnsignedByte("UnitOrder tag").flatMap: tag =>
       (tag: @switch) match
-        case UnitOrder.TagStop       => Right(UnitOrder.Stop)
+        case UnitOrder.TagStop       => RightUnitOrderStop
         case UnitOrder.TagMoveTo     => readMoveToOrder(in)
         case UnitOrder.TagAttack     => readAttackOrder(in)
         case UnitOrder.TagAttackMove => readAttackMoveOrder(in)
@@ -721,18 +745,18 @@ object BinaryCodec:
   private def readResourceKind(in: ByteReader): Either[CodecError, ResourceKind] =
     in.readUnsignedByte("ResourceKind tag").flatMap: tag =>
       (tag: @switch) match
-        case ResourceKind.TagMinerals => Right(ResourceKind.Minerals)
-        case ResourceKind.TagGas      => Right(ResourceKind.Gas)
+        case ResourceKind.TagMinerals => RightMinerals
+        case ResourceKind.TagGas      => RightGas
         case other                    => Left(CodecError.UnknownTag("ResourceKind", other))
   end readResourceKind
 
   private def readDisconnectReason(in: ByteReader): Either[CodecError, DisconnectReason] =
     in.readUnsignedByte("DisconnectReason tag").flatMap: tag =>
       (tag: @switch) match
-        case DisconnectReason.TagClientClosed  => Right(DisconnectReason.ClientClosed)
-        case DisconnectReason.TagTurnTimeout   => Right(DisconnectReason.TurnTimeout)
-        case DisconnectReason.TagProtocolError => Right(DisconnectReason.ProtocolError)
-        case DisconnectReason.TagRoomClosed    => Right(DisconnectReason.RoomClosed)
+        case DisconnectReason.TagClientClosed  => RightClientClosed
+        case DisconnectReason.TagTurnTimeout   => RightTurnTimeout
+        case DisconnectReason.TagProtocolError => RightProtocolError
+        case DisconnectReason.TagRoomClosed    => RightRoomClosed
         case other                             => Left(CodecError.UnknownTag("DisconnectReason", other))
   end readDisconnectReason
 
