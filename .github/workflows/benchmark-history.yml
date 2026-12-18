@@ -1,0 +1,90 @@
+name: Benchmark History
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "modules/core/**"
+      - "modules/engine/**"
+      - "modules/bench/**"
+      - "build.sbt"
+      - ".github/workflows/benchmark-history.yml"
+      - ".github/scripts/update_bench_history.py"
+      - ".github/bench-dashboard/**"
+  workflow_dispatch:
+
+concurrency:
+  group: bench-history-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-history:
+    name: Record Benchmark History (main -> gh-pages)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: "25"
+          cache: sbt
+
+      - name: Set up sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Run benchmark on main
+        run: sbt --batch "bench/run --json /tmp/main-bench.json"
+
+      - name: Shut down sbt server
+        if: always()
+        run: sbt shutdown
+
+      - name: Update gh-pages benchmark history and dashboard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: |
+          set -euo pipefail
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          COMMIT_MSG=$(git log -1 --pretty=%s "$COMMIT_SHA")
+          COMMIT_DATE=$(git show -s --format=%cI "$COMMIT_SHA")
+
+          rm -rf /tmp/gh-pages-work
+          if git ls-remote --exit-code --heads "$REMOTE_URL" gh-pages >/dev/null 2>&1; then
+            git clone --depth=1 --single-branch --branch gh-pages "$REMOTE_URL" /tmp/gh-pages-work
+          else
+            mkdir -p /tmp/gh-pages-work
+            git -C /tmp/gh-pages-work init
+            git -C /tmp/gh-pages-work checkout --orphan gh-pages
+            git -C /tmp/gh-pages-work remote add origin "$REMOTE_URL"
+          fi
+
+          python3 .github/scripts/update_bench_history.py \
+            --bench /tmp/main-bench.json \
+            --history /tmp/gh-pages-work/bench-history.json \
+            --sha "$COMMIT_SHA" \
+            --message "$COMMIT_MSG" \
+            --date "$COMMIT_DATE"
+
+          cp .github/bench-dashboard/index.html /tmp/gh-pages-work/index.html
+          touch /tmp/gh-pages-work/.nojekyll
+
+          git -C /tmp/gh-pages-work config user.name "github-actions[bot]"
+          git -C /tmp/gh-pages-work config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/gh-pages-work add bench-history.json index.html .nojekyll
+          if ! git -C /tmp/gh-pages-work diff --cached --quiet; then
+            git -C /tmp/gh-pages-work commit -m "bench: record ${COMMIT_SHA:0:7}"
+            git -C /tmp/gh-pages-work push origin HEAD:gh-pages
+          fi
+
+          echo "### Benchmark History Updated" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: \`${COMMIT_SHA:0:7}\` — ${COMMIT_MSG}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dashboard: ${DASHBOARD_URL}" >> "$GITHUB_STEP_SUMMARY"
