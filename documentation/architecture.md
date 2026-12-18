@@ -219,8 +219,11 @@ BlueSky is designed as a **deterministic lockstep multiplayer RTS** backed by a 
   2. **Match Initialization:** Assigns `PlayerId`s (`1..N`), generates the match `seed: Long`, verifies `rulesHash: Long` across clients, sets `inputDelayTicks` and `hashIntervalTicks`, and broadcasts `MatchStart`.
   3. **Canonical Turn Aggregation & Anti-Spoofing:** Collects `SubmitTurn(tick, commands, stateHashOpt)` from every connected player for turn `T`, enforces that every command's `playerId` matches the authenticated socket (preventing opponent command spoofing), sorts deterministically, and broadcasts `TurnBundle(tick, allCommands)` to all participants.
   4. **Desync Detection:** Compares periodic `StateHash` values submitted by clients (e.g., every 20 ticks / 1 second). On mismatch, broadcasts `DesyncDetected(tick, hashes)` and saves the match's `ReplayLog` for post-mortem debugging.
-  5. **Disconnect & Timeout Handling:** Detects dropped connections (`EOF`) or stalled turns past a grace timeout and notifies remaining players (`PlayerDisconnected`).
-  6. **Server-Side Replay Recording:** Because the server sees every `TurnBundle`, it can persist a complete `ReplayLog` automatically.
+  5. **Disconnect & Timeout Handling:** Detects dropped connections (`EOF`) or stalled turns past a grace timeout and broadcasts `PlayerDisconnected` to remaining players:
+     - **In lobby:** Removes the disconnected slot and broadcasts an updated `RoomUpdated` roster.
+     - **Mid-match with `< 2` players remaining (e.g., 1v1):** Halts the match immediately, clears buffered `pendingTurns`, and ignores any late in-flight `SubmitTurn` frames so no 1-player `TurnBundle`s are broadcast or recorded.
+     - **Mid-match with `>= 2` players remaining (e.g., 3+ player FFA/team matches):** Immediately re-evaluates `drainReadyTurns` over the remaining active players (excluding the dropped player's stale pending hashes/commands) so any turn only waiting on the disconnected player broadcasts without deadlocking.
+  6. **Server-Side Replay Recording:** Because the server sees every `TurnBundle`, it records non-empty turns per match (`RecordedMatch`) and retains completed rooms in a bounded FIFO cache (`RelaySettings.maxCompletedRecordedMatches`, default `256`, `0` for immediate eviction on room close) while never evicting active matches.
 - **What the Relay Server DOES NOT DO:**
   - It **never** executes `Simulation.step`, pathfinding, combat, AI, or rendering—keeping per-match CPU and memory footprint minimal and allowing zero JavaFX dependencies on the server.
 
