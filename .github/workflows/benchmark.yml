@@ -1,0 +1,97 @@
+name: Benchmark
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "modules/core/**"
+      - "modules/engine/**"
+      - "modules/bench/**"
+      - "build.sbt"
+      - ".github/workflows/benchmark.yml"
+      - ".github/scripts/compare_bench.py"
+  workflow_dispatch:
+
+concurrency:
+  group: bench-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  benchmark:
+    name: SC2-Scale Benchmark (PR vs main)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: "25"
+          cache: sbt
+
+      - name: Set up sbt
+        uses: sbt/setup-sbt@v1
+
+      - name: Stash comparison script
+        run: cp .github/scripts/compare_bench.py /tmp/compare_bench.py
+
+      - name: Run benchmark on PR
+        run: sbt --batch "bench/run --json /tmp/pr-bench.json"
+
+      - name: Run benchmark on base (main) on same runner
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git checkout -f "$BASE_SHA"
+          if ! sbt --batch "bench/run --json /tmp/base-bench.json"; then
+            echo "Base commit $BASE_SHA does not support --json benchmark yet; skipping base delta."
+            rm -f /tmp/base-bench.json
+          fi
+
+      - name: Shut down sbt server
+        if: always()
+        run: sbt shutdown
+
+      - name: Compare results and post PR summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          if [ -f /tmp/base-bench.json ]; then
+            python3 /tmp/compare_bench.py \
+              --pr /tmp/pr-bench.json \
+              --base /tmp/base-bench.json \
+              --output /tmp/bench-report.md
+          else
+            python3 /tmp/compare_bench.py \
+              --pr /tmp/pr-bench.json \
+              --output /tmp/bench-report.md
+          fi
+          BENCH_STATUS=$?
+          set -e
+
+          cat /tmp/bench-report.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$PR_NUMBER" ]; then
+            EXISTING_ID=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" \
+              --jq '.[] | select(.body | contains("<!-- bluesky-benchmark-report -->")) | .id' | head -n 1)
+            if [ -n "$EXISTING_ID" ]; then
+              gh api "repos/$REPO/issues/comments/$EXISTING_ID" -X PATCH -F body=@/tmp/bench-report.md > /dev/null
+            else
+              gh api "repos/$REPO/issues/$PR_NUMBER/comments" -X POST -F body=@/tmp/bench-report.md > /dev/null
+            fi
+          fi
+
+          exit $BENCH_STATUS

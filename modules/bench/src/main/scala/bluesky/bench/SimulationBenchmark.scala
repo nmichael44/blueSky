@@ -5,10 +5,13 @@ import bluesky.core.sim.*
 import bluesky.core.world.FlowField
 import bluesky.engine.{ ParallelStepper, SequentialStepper, SimulationStepper }
 import cats.effect.{ ExitCode, IO, IOApp }
+import java.nio.charset.StandardCharsets
+import java.nio.file.{ Files, Path }
+import java.util.Locale
 
 /** Reproducible headless SC2-scale (`160x160`, 500-unit) simulation benchmark.
   *
-  * Usage: `sbt "bench/run"` or `sbt "bench/run --warmup 60 --ticks 120"`
+  * Usage: `sbt "bench/run"` or `sbt "bench/run --warmup 60 --ticks 120 --json bench.json"`
   */
 object SimulationBenchmark extends IOApp:
   private inline val DefaultWarmupTicks = 60
@@ -24,8 +27,13 @@ object SimulationBenchmark extends IOApp:
   private inline val One = 1
   private inline val FlagWarmup = "--warmup"
   private inline val FlagTicks = "--ticks"
+  private inline val FlagJson = "--json"
 
-  private final case class BenchConfig(warmupTicks: Int, measuredTicks: Int)
+  private final case class BenchConfig(
+    warmupTicks: Int,
+    measuredTicks: Int,
+    jsonOutput: Option[Path],
+  )
 
   private final case class StepStats(
     label: String,
@@ -77,7 +85,7 @@ object SimulationBenchmark extends IOApp:
       case Left(err) =>
         IO.consoleForIO.errorln(s"Invalid arguments: $err").as(ExitCode.Error)
       case Right(cfg) =>
-        runBenchmark(cfg).as(ExitCode.Success)
+        runBenchmark(cfg)
   end run
 
   private def parseArgs(args: List[String]): Either[String, BenchConfig] =
@@ -92,14 +100,18 @@ object SimulationBenchmark extends IOApp:
           value.toIntOption.filter(_ > Zero) match
             case Some(n) => loop(tail, acc.copy(measuredTicks = n))
             case None    => Left(s"Invalid positive integer for $FlagTicks: $value")
+        case FlagJson :: value :: tail =>
+          val trimmed: String = value.trim.nn
+          if trimmed.isEmpty then Left(s"Path for $FlagJson cannot be empty")
+          else loop(tail, acc.copy(jsonOutput = Some(Path.of(trimmed).nn)))
         case other :: _ =>
           Left(s"Unrecognized or incomplete flag: $other")
     end loop
 
-    loop(args, BenchConfig(DefaultWarmupTicks, DefaultMeasuredTicks))
+    loop(args, BenchConfig(DefaultWarmupTicks, DefaultMeasuredTicks, None))
   end parseArgs
 
-  private def runBenchmark(cfg: BenchConfig): IO[Unit] =
+  private def runBenchmark(cfg: BenchConfig): IO[ExitCode] =
     val (initialState, tick0Commands) = StressScenario.buildInitial()
     val rules: GameRules = StressScenario.rules
     val cores: Int = Runtime.getRuntime.nn.availableProcessors()
@@ -126,7 +138,12 @@ object SimulationBenchmark extends IOApp:
       seqStats <- measureStepper("SequentialStepper", SequentialStepper[IO](), initialState, tick0Commands, rules, cfg)
       parStats <- measureStepper("ParallelStepper", ParallelStepper[IO](), initialState, tick0Commands, rules, cfg)
       _ <- printComparison(seqStats, parStats)
-    yield ()
+      _ <- cfg.jsonOutput match
+        case Some(path) => writeJsonReport(path, cfg, initialState.entityCount, cores, phaseTotals, seqStats, parStats)
+        case None       => IO.unit
+    yield
+      if seqStats.finalHash == parStats.finalHash then ExitCode.Success
+      else ExitCode.Error
   end runBenchmark
 
   private def measureStepper(
@@ -290,5 +307,65 @@ object SimulationBenchmark extends IOApp:
     )
     IO.println(lines.mkString(System.lineSeparator().nn))
   end printComparison
+
+  private def writeJsonReport(
+    path: Path,
+    cfg: BenchConfig,
+    initialEntities: Int,
+    cores: Int,
+    p: PhaseTotals,
+    seq: StepStats,
+    par: StepStats,
+  ): IO[Unit] =
+    def fmtNum(v: Double): String = String.format(Locale.US, "%.4f", Double.box(v)).nn
+    def phaseMs(ns: Long): String = fmtNum(ns.toDouble / p.ticks.toDouble / NanosPerMs)
+
+    val avgGoals: Double = p.goalSamples.toDouble / p.ticks.toDouble
+    val bitIdentical: Boolean = seq.finalHash == par.finalHash
+    val json: String =
+      s"""{
+         |  "mapWidth": ${StressScenario.ArenaWidth},
+         |  "mapHeight": ${StressScenario.ArenaHeight},
+         |  "initialEntities": $initialEntities,
+         |  "survivingEntities": ${par.finalState.entityCount},
+         |  "warmupTicks": ${cfg.warmupTicks},
+         |  "measuredTicks": ${cfg.measuredTicks},
+         |  "avgGoals": ${fmtNum(avgGoals)},
+         |  "cores": $cores,
+         |  "bitIdentical": $bitIdentical,
+         |  "stateHash": "${par.finalHash}",
+         |  "phasesMs": {
+         |    "command": ${phaseMs(p.commandNanos)},
+         |    "economy": ${phaseMs(p.economyNanos)},
+         |    "flowFields": ${phaseMs(p.flowFieldNanos)},
+         |    "movement": ${phaseMs(p.movementNanos)},
+         |    "combat": ${phaseMs(p.combatNanos)},
+         |    "resolution": ${phaseMs(p.resolutionNanos)},
+         |    "spatialGrid": ${phaseMs(p.spatialNanos)},
+         |    "visionGrid": ${phaseMs(p.visionNanos)},
+         |    "total": ${phaseMs(p.totalNanos)}
+         |  },
+         |  "sequential": {
+         |    "avgMs": ${fmtNum(seq.avgMs)},
+         |    "p50Ms": ${fmtNum(seq.p50Ms)},
+         |    "p95Ms": ${fmtNum(seq.p95Ms)},
+         |    "p99Ms": ${fmtNum(seq.p99Ms)},
+         |    "maxMs": ${fmtNum(seq.maxMs)}
+         |  },
+         |  "parallel": {
+         |    "avgMs": ${fmtNum(par.avgMs)},
+         |    "p50Ms": ${fmtNum(par.p50Ms)},
+         |    "p95Ms": ${fmtNum(par.p95Ms)},
+         |    "p99Ms": ${fmtNum(par.p99Ms)},
+         |    "maxMs": ${fmtNum(par.maxMs)}
+         |  }
+         |}
+         |""".stripMargin
+
+    IO.blocking:
+      Option(path.toAbsolutePath.nn.getParent).foreach(Files.createDirectories(_))
+      Files.writeString(path, json, StandardCharsets.UTF_8)
+      ()
+  end writeJsonReport
 
 end SimulationBenchmark
