@@ -39,6 +39,7 @@ object MovementPhase:
   private val SeparationWeight: Fixed = Fixed.fromRatio(SeparationWeightNum, SeparationWeightDen)
   private val IdleSeparationScale: Fixed = Fixed.fromRatio(IdleSeparationScaleNum, IdleSeparationScaleDen)
   private val SeparationMargin: Fixed = Fixed.fromRatio(SeparationMarginNum, SeparationMarginDen)
+  private val OverlapNudgeUnit: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
 
   /** Collects distinct destination tiles required by moving ground units in deterministic `(y, x)` order. */
   def collectGoals(state: GameState, rules: GameRules): Vector[TileCoord] =
@@ -281,18 +282,23 @@ object MovementPhase:
     orderUpdates: scala.collection.mutable.Builder[(Int, OrderQueue), Vector[(Int, OrderQueue)]],
   ): Unit =
     val toTarget: Vec2 = target - base.transform.position
-    if popOnArrival && toTarget.lengthSquared <= ArrivalThresholdSq then
+    val toTargetDistSq: Fixed = toTarget.lengthSquared
+    if popOnArrival && toTargetDistSq <= ArrivalThresholdSq then
       orderUpdates += (rawId -> queue.pop)
       velocityUpdates += (rawId -> Vec2.Zero)
     else
       val desiredDir: Vec2 = computeMoveDirection(base.transform.position, target, spec.layer, rules.map, flowFields)
-      val combined: Vec2 = desiredDir + (sepForce * SeparationWeight)
-      val stepVec: Vec2 =
-        if combined.isZero then Vec2.Zero
+      val dir: Vec2 =
+        if sepForce.isZero then desiredDir
         else
-          val dir: Vec2 = combined.normalized
-          val distToTarget: Fixed = toTarget.length
-          val stepLen: Fixed = Fixed.min(maxStep, distToTarget)
+          val combined: Vec2 = desiredDir + (sepForce * SeparationWeight)
+          if combined.isZero then Vec2.Zero else combined.normalized
+      val stepVec: Vec2 =
+        if dir.isZero then Vec2.Zero
+        else
+          val stepLen: Fixed =
+            if toTargetDistSq >= maxStep.squared then maxStep
+            else toTargetDistSq.sqrt
           dir * stepLen
       val movedPos: Vec2 =
         resolveMove(
@@ -409,10 +415,10 @@ object MovementPhase:
 
   /** Deterministic tie-breaker when two units occupy the exact same coordinate (no RNG contention). */
   private def deterministicOverlapNudge(selfId: Int, otherId: Int): Vec2 =
-    val sign: Fixed = if selfId < otherId then Fixed.NegOne else Fixed.One
-    val dx: Fixed = if (selfId & ParityBitX) == ZeroInt then sign else -sign
-    val dy: Fixed = if (selfId & ParityBitY) == ZeroInt then Fixed.Half else -Fixed.Half
-    Vec2(dx, dy).normalized
+    val baseX: Fixed = if selfId < otherId then -OverlapNudgeUnit.x else OverlapNudgeUnit.x
+    val dx: Fixed = if (selfId & ParityBitX) == ZeroInt then baseX else -baseX
+    val dy: Fixed = if (selfId & ParityBitY) == ZeroInt then OverlapNudgeUnit.y else -OverlapNudgeUnit.y
+    Vec2(dx, dy)
   end deterministicOverlapNudge
 
   private def resolveMove(
