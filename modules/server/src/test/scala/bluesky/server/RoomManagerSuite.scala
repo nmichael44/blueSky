@@ -4,7 +4,9 @@ import bluesky.core.model.{ EntityId, PlayerId, Tick }
 import bluesky.core.sim.{ CommandPayload, PlayerCommand }
 import bluesky.protocol.*
 import cats.effect.{ IO, Ref }
+import cats.effect.testkit.TestControl
 import munit.CatsEffectSuite
+import scala.concurrent.duration.{ Duration, DurationLong, FiniteDuration }
 
 final class RoomManagerSuite extends CatsEffectSuite:
   private inline val ScenarioId = "skirmish-80x56"
@@ -23,12 +25,33 @@ final class RoomManagerSuite extends CatsEffectSuite:
   private inline val Player1Raw = 1
   private inline val Player2Raw = 2
   private inline val Player3Raw = 3
+  private inline val ShortTimeoutSeconds = 10L
+  private inline val HalfTimeoutSeconds = 5L
+  private inline val JustUnderTimeoutSeconds = 9L
+  private inline val TwoSeconds = 2L
+
+  private val ShortTurnTimeout: FiniteDuration = ShortTimeoutSeconds.seconds
+  private val HalfTurnTimeout: FiniteDuration = HalfTimeoutSeconds.seconds
+  private val JustUnderTimeout: FiniteDuration = JustUnderTimeoutSeconds.seconds
+  private val PastTimeoutStep: FiniteDuration = TwoSeconds.seconds
+
+  private final case class RecordingPeer(
+    sink: ClientSink[IO],
+    messages: Ref[IO, Vector[ServerMessage]],
+    closed: Ref[IO, Boolean],
+  )
+
+  private val recordingPeer: IO[RecordingPeer] =
+    for
+      msgs <- Ref.of[IO, Vector[ServerMessage]](Vector.empty)
+      closed <- Ref.of[IO, Boolean](false)
+      sink: ClientSink[IO] = new ClientSink[IO]:
+        override def send(message: ServerMessage): IO[Unit] = msgs.update(_ :+ message)
+        override def close: IO[Unit] = closed.set(true)
+    yield RecordingPeer(sink, msgs, closed)
 
   private val recordingSink: IO[(ClientSink[IO], Ref[IO, Vector[ServerMessage]])] =
-    Ref.of[IO, Vector[ServerMessage]](Vector.empty).map: ref =>
-      val sink: ClientSink[IO] = new ClientSink[IO]:
-        override def send(message: ServerMessage): IO[Unit] = ref.update(_ :+ message)
-      (sink, ref)
+    recordingPeer.map(p => (p.sink, p.messages))
 
   /** Registers two players, creates & joins a room, readies both to start the match, and returns `(code, p1, p2)`. */
   private def startMatch(manager: RoomManager[IO]): IO[(RoomCode, ConnectionId, ConnectionId)] =
@@ -240,5 +263,196 @@ final class RoomManagerSuite extends CatsEffectSuite:
     yield
       assertEquals(out1, expected)
       assertEquals(out2, expected)
+
+  test("rejects non-positive turnTimeout and timeoutSweepInterval in RelaySettings"):
+    intercept[IllegalArgumentException]:
+      RelaySettings(turnTimeout = Duration.Zero)
+    intercept[IllegalArgumentException]:
+      RelaySettings(timeoutSweepInterval = Duration.Zero)
+
+  test("1v1 turn timeout disconnects stalled player, closes its sink, and halts match"):
+    val tick3: Tick = Tick(FirstTurnTick)
+    val tick4: Tick = Tick(SecondTurnTick)
+    val settings: RelaySettings = RelaySettings(turnTimeout = ShortTurnTimeout)
+
+    TestControl.executeEmbed:
+      for
+        manager <- RoomManager.create[IO](settings)
+        p1 <- recordingPeer
+        p2 <- recordingPeer
+        c1 <- manager.registerConnection(p1.sink)
+        c2 <- manager.registerConnection(p2.sink)
+        _ <- manager.handleMessage(c1, ClientMessage.Hello(ProtocolVersion.Current, "P1", RulesHash))
+        _ <- manager.handleMessage(c2, ClientMessage.Hello(ProtocolVersion.Current, "P2", RulesHash))
+        _ <- manager.handleMessage(c1, ClientMessage.CreateRoom(ScenarioId, TwoPlayers))
+        out1 <- p1.messages.get
+        code = out1.collectFirst:
+          case ServerMessage.RoomCreated(rc, _) => rc
+        .get
+        _ <- manager.handleMessage(c2, ClientMessage.JoinRoom(code))
+        _ <- manager.handleMessage(c1, ClientMessage.SetReady(true))
+        _ <- manager.handleMessage(c2, ClientMessage.SetReady(true))
+        _ <- p1.messages.set(Vector.empty)
+
+        // P1 submits tick 3; P2 stalls
+        _ <- manager.handleMessage(c1, ClientMessage.SubmitTurn(tick3, Vector.empty, None))
+        _ <- IO.sleep(JustUnderTimeout)
+        _ <- manager.sweepTimedOutTurns
+        beforeTimeoutMsgs <- p1.messages.get
+        p2ClosedBefore <- p2.closed.get
+        _ = assertEquals(beforeTimeoutMsgs, Vector.empty)
+        _ = assertEquals(p2ClosedBefore, false)
+
+        // Advance past timeout -> P2 timed out, match halted
+        _ <- IO.sleep(PastTimeoutStep)
+        _ <- manager.sweepTimedOutTurns
+        _ <- manager.handleMessage(c1, ClientMessage.SubmitTurn(tick4, Vector.empty, None))
+        afterTimeoutMsgs <- p1.messages.get
+        p1Closed <- p1.closed.get
+        p2ClosedAfter <- p2.closed.get
+      yield
+        assertEquals(afterTimeoutMsgs, Vector(ServerMessage.PlayerDisconnected(PlayerId(Player2Raw), DisconnectReason.TurnTimeout)))
+        assertEquals(p1Closed, false)
+        assertEquals(p2ClosedAfter, true)
+
+  test("advancing turns resets the turn-timeout clock so active matches never time out"):
+    val tick3: Tick = Tick(FirstTurnTick)
+    val tick4: Tick = Tick(SecondTurnTick)
+    val tick5: Tick = Tick(ThirdTurnTick)
+    val settings: RelaySettings = RelaySettings(turnTimeout = ShortTurnTimeout)
+
+    TestControl.executeEmbed:
+      for
+        manager <- RoomManager.create[IO](settings)
+        p1 <- recordingPeer
+        p2 <- recordingPeer
+        c1 <- manager.registerConnection(p1.sink)
+        c2 <- manager.registerConnection(p2.sink)
+        _ <- manager.handleMessage(c1, ClientMessage.Hello(ProtocolVersion.Current, "P1", RulesHash))
+        _ <- manager.handleMessage(c2, ClientMessage.Hello(ProtocolVersion.Current, "P2", RulesHash))
+        _ <- manager.handleMessage(c1, ClientMessage.CreateRoom(ScenarioId, TwoPlayers))
+        out1 <- p1.messages.get
+        code = out1.collectFirst:
+          case ServerMessage.RoomCreated(rc, _) => rc
+        .get
+        _ <- manager.handleMessage(c2, ClientMessage.JoinRoom(code))
+        _ <- manager.handleMessage(c1, ClientMessage.SetReady(true))
+        _ <- manager.handleMessage(c2, ClientMessage.SetReady(true))
+        _ <- p1.messages.set(Vector.empty)
+
+        // Advance turns every 5s (total 15s > 10s turnTimeout)
+        _ <- IO.sleep(HalfTurnTimeout)
+        _ <- manager.handleMessage(c1, ClientMessage.SubmitTurn(tick3, Vector.empty, None))
+        _ <- manager.handleMessage(c2, ClientMessage.SubmitTurn(tick3, Vector.empty, None))
+        _ <- manager.sweepTimedOutTurns
+
+        _ <- IO.sleep(HalfTurnTimeout)
+        _ <- manager.handleMessage(c1, ClientMessage.SubmitTurn(tick4, Vector.empty, None))
+        _ <- manager.handleMessage(c2, ClientMessage.SubmitTurn(tick4, Vector.empty, None))
+        _ <- manager.sweepTimedOutTurns
+
+        _ <- IO.sleep(HalfTurnTimeout)
+        _ <- manager.handleMessage(c1, ClientMessage.SubmitTurn(tick5, Vector.empty, None))
+        _ <- manager.handleMessage(c2, ClientMessage.SubmitTurn(tick5, Vector.empty, None))
+        _ <- manager.sweepTimedOutTurns
+
+        msgs1 <- p1.messages.get
+        p1Closed <- p1.closed.get
+        p2Closed <- p2.closed.get
+      yield
+        assertEquals(
+          msgs1,
+          Vector(
+            ServerMessage.TurnBundle(tick3, Vector.empty),
+            ServerMessage.TurnBundle(tick4, Vector.empty),
+            ServerMessage.TurnBundle(tick5, Vector.empty),
+          ),
+        )
+        assertEquals(p1Closed, false)
+        assertEquals(p2Closed, false)
+
+  test("3-player turn timeout drops stalled player and immediately drains ready turns"):
+    val tick3: Tick = Tick(FirstTurnTick)
+    val p1Cmd3: PlayerCommand = PlayerCommand(tick3, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
+    val p2Cmd3: PlayerCommand = PlayerCommand(tick3, PlayerId(Player2Raw), CommandPayload.StopUnits(Vector(EntityId(2))))
+    val settings: RelaySettings = RelaySettings(turnTimeout = ShortTurnTimeout)
+
+    TestControl.executeEmbed:
+      for
+        manager <- RoomManager.create[IO](settings)
+        p1 <- recordingPeer
+        p2 <- recordingPeer
+        p3 <- recordingPeer
+        c1 <- manager.registerConnection(p1.sink)
+        c2 <- manager.registerConnection(p2.sink)
+        c3 <- manager.registerConnection(p3.sink)
+        _ <- manager.handleMessage(c1, ClientMessage.Hello(ProtocolVersion.Current, "P1", RulesHash))
+        _ <- manager.handleMessage(c2, ClientMessage.Hello(ProtocolVersion.Current, "P2", RulesHash))
+        _ <- manager.handleMessage(c3, ClientMessage.Hello(ProtocolVersion.Current, "P3", RulesHash))
+        _ <- manager.handleMessage(c1, ClientMessage.CreateRoom(ScenarioId, ThreePlayers))
+        out1 <- p1.messages.get
+        code = out1.collectFirst:
+          case ServerMessage.RoomCreated(rc, _) => rc
+        .get
+        _ <- manager.handleMessage(c2, ClientMessage.JoinRoom(code))
+        _ <- manager.handleMessage(c3, ClientMessage.JoinRoom(code))
+        _ <- manager.handleMessage(c1, ClientMessage.SetReady(true))
+        _ <- manager.handleMessage(c2, ClientMessage.SetReady(true))
+        _ <- manager.handleMessage(c3, ClientMessage.SetReady(true))
+        _ <- p1.messages.set(Vector.empty)
+        _ <- p2.messages.set(Vector.empty)
+
+        _ <- manager.handleMessage(c1, ClientMessage.SubmitTurn(tick3, Vector(p1Cmd3), None))
+        _ <- manager.handleMessage(c2, ClientMessage.SubmitTurn(tick3, Vector(p2Cmd3), None))
+        _ <- IO.sleep(ShortTurnTimeout)
+        _ <- manager.sweepTimedOutTurns
+        out1After <- p1.messages.get
+        out2After <- p2.messages.get
+        p3Closed <- p3.closed.get
+        expected = Vector(
+          ServerMessage.PlayerDisconnected(PlayerId(Player3Raw), DisconnectReason.TurnTimeout),
+          ServerMessage.TurnBundle(tick3, Vector(p1Cmd3, p2Cmd3)),
+        )
+      yield
+        assertEquals(out1After, expected)
+        assertEquals(out2After, expected)
+        assertEquals(p3Closed, true)
+
+  test("simultaneous stall by all players closes all sinks and archives/evicts the room"):
+    val settings: RelaySettings = RelaySettings(
+      maxCompletedRecordedMatches = ZeroRetained,
+      turnTimeout = ShortTurnTimeout,
+    )
+
+    TestControl.executeEmbed:
+      for
+        manager <- RoomManager.create[IO](settings)
+        p1 <- recordingPeer
+        p2 <- recordingPeer
+        c1 <- manager.registerConnection(p1.sink)
+        c2 <- manager.registerConnection(p2.sink)
+        _ <- manager.handleMessage(c1, ClientMessage.Hello(ProtocolVersion.Current, "P1", RulesHash))
+        _ <- manager.handleMessage(c2, ClientMessage.Hello(ProtocolVersion.Current, "P2", RulesHash))
+        _ <- manager.handleMessage(c1, ClientMessage.CreateRoom(ScenarioId, TwoPlayers))
+        out1 <- p1.messages.get
+        code = out1.collectFirst:
+          case ServerMessage.RoomCreated(rc, _) => rc
+        .get
+        _ <- manager.handleMessage(c2, ClientMessage.JoinRoom(code))
+        _ <- manager.handleMessage(c1, ClientMessage.SetReady(true))
+        _ <- manager.handleMessage(c2, ClientMessage.SetReady(true))
+
+        // Neither player submits tick 3 before timeout
+        _ <- IO.sleep(ShortTurnTimeout)
+        _ <- manager.sweepTimedOutTurns
+        p1Closed <- p1.closed.get
+        p2Closed <- p2.closed.get
+        rec <- manager.recordedMatch(code)
+        count <- manager.recordedMatchCount
+      yield
+        assertEquals(p1Closed, true)
+        assertEquals(p2Closed, true)
+        assertEquals(rec, None)
+        assertEquals(count, ZeroRetained)
 
 end RoomManagerSuite

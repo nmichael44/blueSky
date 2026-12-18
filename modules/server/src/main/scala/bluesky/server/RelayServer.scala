@@ -2,7 +2,7 @@ package bluesky.server
 
 import bluesky.protocol.{ DisconnectReason, ServerMessage }
 import bluesky.transport.FramedSocket
-import cats.effect.{ Async, Ref, Resource }
+import cats.effect.{ Async, Deferred, Ref, Resource }
 import cats.effect.std.{ Queue, Supervisor }
 import cats.effect.syntax.monadCancel.*
 import cats.syntax.applicativeError.*
@@ -52,6 +52,9 @@ object RelayServer:
       (boundAddress, clientStream) = bound
       _ <- Resource.eval:
         supervisor.supervise:
+          (async.sleep(config.settings.timeoutSweepInterval) >> manager.sweepTimedOutTurns).foreverM
+      _ <- Resource.eval:
+        supervisor.supervise:
           clientStream
             .map(socket => handleClient(socket, manager))
             .parJoin(MaxConcurrentClients)
@@ -67,11 +70,13 @@ object RelayServer:
     fs2.Stream.eval:
       for
         outbound <- Queue.unbounded[F, Option[ServerMessage]]
+        kicked <- Deferred[F, Unit]
         reasonRef <- Ref.of[F, DisconnectReason](DisconnectReason.ClientClosed)
         sink: ClientSink[F] = new ClientSink[F]:
           override def send(message: ServerMessage): F[Unit] = outbound.offer(Some(message))
+          override def close: F[Unit] = kicked.complete(()).void
         connId <- manager.registerConnection(sink)
-        _ <- runClientSession(socket, connId, outbound, reasonRef, manager)
+        _ <- runClientSession(socket, connId, outbound, kicked, reasonRef, manager)
           .guarantee:
             reasonRef.get.flatMap(reason => manager.handleDisconnect(connId, reason))
       yield ()
@@ -81,6 +86,7 @@ object RelayServer:
     socket: Socket[F],
     connId: ConnectionId,
     outbound: Queue[F, Option[ServerMessage]],
+    kicked: Deferred[F, Unit],
     reasonRef: Ref[F, DisconnectReason],
     manager: RoomManager[F],
   ): F[Unit] =
@@ -106,7 +112,7 @@ object RelayServer:
     val managedWriter: Resource[F, Unit] =
       Resource.make(async.start(writeLoop.handleError(_ => ())))(fiber => outbound.offer(None) >> fiber.join.void).void
 
-    managedWriter.use(_ => readLoop.handleError(_ => ()))
+    managedWriter.use(_ => async.race(readLoop.handleError(_ => ()), kicked.get).void)
   end runClientSession
 
 end RelayServer
