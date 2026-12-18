@@ -65,20 +65,26 @@ object Reducer:
 
       case WorldDelta.TagBatchUpdateMovement =>
         val d: WorldDelta.BatchUpdateMovement = delta.asInstanceOf[WorldDelta.BatchUpdateMovement]
-        val updatedEntities =
-          d.transforms.foldLeft(state.entities):
-            case (acc, (key, newTransform)) =>
-              acc.get(key) match
-                case Some(base) => acc.updated(key, base.copy(transform = newTransform))
-                case None       => acc
-        val updatedVelocities =
-          d.velocities.foldLeft(state.velocities):
-            case (acc, (key, newVel)) =>
-              if state.entities.contains(key) then acc.updated(key, newVel) else acc
-        val updatedOrders =
-          d.orders.foldLeft(state.orders):
-            case (acc, (key, newQueue)) =>
-              if state.entities.contains(key) then acc.updated(key, newQueue) else acc
+        val updatedEntities: IntMap[EntityBase] =
+          if d.transforms.isEmpty then state.entities
+          else
+            d.transforms.foldLeft(state.entities):
+              case (acc, (key, newTransform)) =>
+                acc.get(key) match
+                  case Some(base) => acc.updated(key, base.copy(transform = newTransform))
+                  case None       => acc
+        val updatedVelocities: IntMap[Vec2] =
+          if d.velocities.isEmpty then state.velocities
+          else
+            d.velocities.foldLeft(state.velocities):
+              case (acc, (key, newVel)) =>
+                if state.entities.contains(key) then acc.updated(key, newVel) else acc
+        val updatedOrders: IntMap[OrderQueue] =
+          if d.orders.isEmpty then state.orders
+          else
+            d.orders.foldLeft(state.orders):
+              case (acc, (key, newQueue)) =>
+                if state.entities.contains(key) then acc.updated(key, newQueue) else acc
         (
           state.copy(
             entities = updatedEntities,
