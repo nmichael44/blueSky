@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
 from pathlib import Path
 
 MARKER = "<!-- bluesky-benchmark-report -->"
 MIN_DENOM_MS = 0.5
+MAX_CHART_HISTORY = 14
 
 
 def pct_delta(base: float, pr: float) -> float:
@@ -34,9 +37,53 @@ def fmt_delta(base: float, pr: float, warn_pct: float, fail_pct: float) -> str:
     return f"{sign}{d:.1f}%"
 
 
+def sanitize_label(label: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "", label)
+    return cleaned or "commit"
+
+
+def build_trend_chart(pr: dict, base: dict | None, history: list[dict]) -> list[str]:
+    points: list[tuple[str, float, float]] = []
+    if history:
+        for item in history[-MAX_CHART_HISTORY:]:
+            lbl = sanitize_label(str(item.get("shortSha") or item.get("sha", "")[:7]))
+            points.append((lbl, float(item["sequential"]["avgMs"]), float(item["parallel"]["avgMs"])))
+        points.append(("PR", float(pr["sequential"]["avgMs"]), float(pr["parallel"]["avgMs"])))
+    elif base is not None:
+        points.append(("main", float(base["sequential"]["avgMs"]), float(base["parallel"]["avgMs"])))
+        points.append(("PR", float(pr["sequential"]["avgMs"]), float(pr["parallel"]["avgMs"])))
+    else:
+        return [
+            "",
+            "> _Performance trend chart will appear here automatically once `main` records its first baseline._",
+        ]
+
+    x_labels = ", ".join(f'"{lbl}"' for lbl, _, _ in points)
+    seq_vals = ", ".join(f"{seq:.2f}" for _, seq, _ in points)
+    par_vals = ", ".join(f"{par:.2f}" for _, _, par in points)
+    peak = max(max(seq, par) for _, seq, par in points)
+    y_max = max(10, int(math.ceil(peak * 1.15)))
+
+    return [
+        "",
+        "#### Performance Trend (recent `main` commits + this PR)",
+        "```mermaid",
+        "xychart-beta",
+        '    title "Tick Time Trend (ms/tick, lower is better)"',
+        f"    x-axis [{x_labels}]",
+        f'    y-axis "ms / tick" 0 --> {y_max}',
+        f"    line [{seq_vals}]",
+        f"    line [{par_vals}]",
+        "```",
+        "_Series: 1st line (top) = Sequential avg · 2nd line (bottom) = Parallel avg · 20 Hz budget = 50 ms._",
+    ]
+
+
 def build_report(
     pr: dict,
     base: dict | None,
+    history: list[dict],
+    dashboard_url: str | None,
     warn_pct: float,
     fail_pct: float,
     budget_ms: float,
@@ -71,7 +118,10 @@ def build_report(
         status = ":x: **Performance Regression / Check Failed**"
     elif warnings:
         status = ":warning: **Passed with Performance Warning**"
-    elif base is not None and (pct_delta(base["sequential"]["avgMs"], seq_avg) <= -5.0 or pct_delta(base["parallel"]["avgMs"], par_avg) <= -5.0):
+    elif base is not None and (
+        pct_delta(base["sequential"]["avgMs"], seq_avg) <= -5.0
+        or pct_delta(base["parallel"]["avgMs"], par_avg) <= -5.0
+    ):
         status = ":rocket: **Performance Improved**"
     else:
         status = ":white_check_mark: **Performance Check Passed**"
@@ -93,6 +143,18 @@ def build_report(
     if failures or warnings:
         lines.append("")
 
+    phase_rows = [
+        ("FlowFields", "flowFields"),
+        ("Movement", "movement"),
+        ("Combat", "combat"),
+        ("VisionGrid", "visionGrid"),
+        ("Resolution", "resolution"),
+        ("SpatialGrid", "spatialGrid"),
+        ("Command", "command"),
+        ("Economy", "economy"),
+        ("**Total**", "total"),
+    ]
+
     if base is not None:
         lines.extend([
             "#### End-to-End (`50 ms` = 20 Hz budget)",
@@ -108,17 +170,6 @@ def build_report(
             "| Phase | `main` | PR | Delta |",
             "| :--- | ---: | ---: | ---: |",
         ])
-        phase_rows = [
-            ("FlowFields", "flowFields"),
-            ("Movement", "movement"),
-            ("Combat", "combat"),
-            ("VisionGrid", "visionGrid"),
-            ("Resolution", "resolution"),
-            ("SpatialGrid", "spatialGrid"),
-            ("Command", "command"),
-            ("Economy", "economy"),
-            ("**Total**", "total"),
-        ]
         for label, key in phase_rows:
             b_val = base["phasesMs"][key]
             p_val = pr["phasesMs"][key]
@@ -126,7 +177,11 @@ def build_report(
                 f"| {label} | {b_val:.3f} ms | {p_val:.3f} ms | {fmt_delta(b_val, p_val, warn_pct, fail_pct)} |"
             )
 
-        hash_match = "matches `main`" if base["stateHash"] == pr["stateHash"] else f"changed (`{base['stateHash']}` -> `{pr['stateHash']}`)"
+        hash_match = (
+            "matches `main`"
+            if base["stateHash"] == pr["stateHash"]
+            else f"changed (`{base['stateHash']}` -> `{pr['stateHash']}`)"
+        )
         lines.extend([
             "",
             f"**Determinism:** `Sequential == Parallel`: `{pr['bitIdentical']}` | `StateHash`: `{pr['stateHash']}` ({hash_match})",
@@ -146,23 +201,21 @@ def build_report(
             "| :--- | ---: | ---: |",
         ])
         total_ms = pr["phasesMs"]["total"] or 1.0
-        for label, key in [
-            ("FlowFields", "flowFields"),
-            ("Movement", "movement"),
-            ("Combat", "combat"),
-            ("VisionGrid", "visionGrid"),
-            ("Resolution", "resolution"),
-            ("SpatialGrid", "spatialGrid"),
-            ("Command", "command"),
-            ("Economy", "economy"),
-            ("**Total**", "total"),
-        ]:
+        for label, key in phase_rows:
             val = pr["phasesMs"][key]
             lines.append(f"| {label} | {val:.3f} ms | {(val / total_ms) * 100:.1f}% |")
 
         lines.extend([
             "",
             f"**Determinism:** `Sequential == Parallel`: `{pr['bitIdentical']}` | `StateHash`: `{pr['stateHash']}`",
+        ])
+
+    lines.extend(build_trend_chart(pr, base, history))
+
+    if dashboard_url:
+        lines.extend([
+            "",
+            f":chart_with_upwards_trend: [Full Interactive Performance History Dashboard]({dashboard_url})",
         ])
 
     return "\n".join(lines) + "\n", warnings, failures
@@ -172,6 +225,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Compare BlueSky benchmark JSON outputs.")
     parser.add_argument("--pr", required=True, type=Path)
     parser.add_argument("--base", type=Path, default=None)
+    parser.add_argument("--history", type=Path, default=None)
+    parser.add_argument("--dashboard-url", type=str, default=None)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--warn-pct", type=float, default=10.0)
     parser.add_argument("--fail-pct", type=float, default=25.0)
@@ -183,7 +238,21 @@ def main() -> int:
     if args.base is not None and args.base.exists() and args.base.stat().st_size > 0:
         base_data = json.loads(args.base.read_text(encoding="utf-8"))
 
-    report, _, failures = build_report(pr_data, base_data, args.warn_pct, args.fail_pct, args.budget_ms)
+    history_data: list[dict] = []
+    if args.history is not None and args.history.exists() and args.history.stat().st_size > 0:
+        loaded = json.loads(args.history.read_text(encoding="utf-8"))
+        if isinstance(loaded, list):
+            history_data = loaded
+
+    report, _, failures = build_report(
+        pr_data,
+        base_data,
+        history_data,
+        args.dashboard_url,
+        args.warn_pct,
+        args.fail_pct,
+        args.budget_ms,
+    )
     args.output.write_text(report, encoding="utf-8")
     print(report)
     return 1 if failures else 0
