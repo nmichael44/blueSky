@@ -232,5 +232,44 @@
       "visionGrid": 0.3033,
       "total": 3.4126
     }
+  },
+  {
+    "sha": "4a8f93efd69c03eb0987d7d2b704cbdc0d3ae2ec",
+    "shortSha": "4a8f93e",
+    "date": "2026-12-19T01:41:56+02:00",
+    "message": "perf(core): replace digit-by-digit isqrtLong with NLZ-seeded Newton-Raphson (#42)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 531,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-3894047419916616677",
+    "sequential": {
+      "avgMs": 4.5516,
+      "p50Ms": 3.8744,
+      "p95Ms": 7.0114,
+      "p99Ms": 20.6117,
+      "maxMs": 26.3238
+    },
+    "parallel": {
+      "avgMs": 4.4851,
+      "p50Ms": 3.964,
+      "p95Ms": 8.301,
+      "p99Ms": 12.7461,
+      "maxMs": 17.8965
+    },
+    "phasesMs": {
+      "command": 0.0323,
+      "economy": 0.1495,
+      "flowFields": 0.9353,
+      "movement": 2.3363,
+      "combat": 1.3475,
+      "resolution": 0.1745,
+      "spatialGrid": 0.1043,
+      "visionGrid": 0.5545,
+      "total": 5.6343
+    }
   }
 ]
