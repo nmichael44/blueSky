@@ -4,6 +4,7 @@ import bluesky.core.math.Vec2
 import bluesky.core.model.{ EntityId, PlayerId, Tick, UnitOrder }
 import bluesky.core.sim.{ CommandPayload, PlayerCommand }
 import bluesky.protocol.*
+import bluesky.transport.FramedSocket
 import cats.effect.{ IO, Resource }
 import com.comcast.ip4s.{ Host, SocketAddress, host, port }
 import fs2.io.net.{ Network, Socket, SocketOption }

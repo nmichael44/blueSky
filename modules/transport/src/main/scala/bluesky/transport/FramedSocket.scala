@@ -1,4 +1,4 @@
-package bluesky.server
+package bluesky.transport
 
 import bluesky.protocol.{ BinaryCodec, ClientMessage, CodecError, ServerMessage }
 import cats.Monad
@@ -8,17 +8,12 @@ import fs2.Chunk
 import fs2.io.net.Socket
 import scala.annotation.switch
 
-/** Length-prefixed big-endian binary framing over an `fs2.io.net.Socket[F]`. */
+/** Length-prefixed binary framing over an `fs2.io.net.Socket[F]`.
+  *
+  * Delegates all header and payload wire-format encoding/decoding to pure `BinaryCodec`.
+  */
 object FramedSocket:
   private inline val Zero = 0
-  private inline val ByteMask = 0xff
-  private inline val Shift24 = 24
-  private inline val Shift16 = 16
-  private inline val Shift8 = 8
-  private inline val Idx0 = 0
-  private inline val Idx1 = 1
-  private inline val Idx2 = 2
-  private inline val Idx3 = 3
 
   /** Reads one length-prefixed payload frame. Returns `None` on clean EOF before the header. */
   def readFrame[F[_]: { Monad as monad }](socket: Socket[F]): F[Option[Either[CodecError, Array[Byte]]]] =
@@ -30,12 +25,7 @@ object FramedSocket:
           monad.pure(Some(Left(CodecError.UnexpectedEof("frame header"))))
         case ReadResult.TagComplete =>
           val header: Array[Byte] = res.asInstanceOf[ReadResult.Complete].bytes
-          val length: Int =
-            ((header(Idx0) & ByteMask) << Shift24) |
-              ((header(Idx1) & ByteMask) << Shift16) |
-              ((header(Idx2) & ByteMask) << Shift8) |
-              (header(Idx3) & ByteMask)
-          BinaryCodec.validateFrameLength(length) match
+          BinaryCodec.decodeFrameHeader(header) match
             case Left(err) =>
               monad.pure(Some(Left(err)))
             case Right(validLen) =>

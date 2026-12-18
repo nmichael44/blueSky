@@ -279,10 +279,12 @@ blueSky/
     │                          # Fixed math, Vec2, RNG, GameState, StateHash, Rules, Phases, Reducer, Pathfinding.
     ├── protocol/              # Pure Scala 3, depends on: core.
     │                          # Wire message ADTs (ClientMessage, ServerMessage) & versioned binary codecs.
-    ├── engine/                # Depends on: core, protocol. Cats Effect 3 + fs2-io.
+    ├── transport/             # Depends on: protocol. Cats Effect 3 + fs2-io.
+    │                          # Shared length-prefixed TCP framing (FramedSocket) over fs2.io.net.Socket.
+    ├── engine/                # Depends on: core, protocol, transport. Cats Effect 3 + fs2-io.
     │                          # CommandSource[F] (Local, Scripted, NetworkCommandSource), Fixed-timestep loop,
     │                          # SignallingRef, Topic, ParallelStepper, Replays.
-    ├── server/                # Depends on: core, protocol. Cats Effect 3 + fs2-io (NO JavaFX).
+    ├── server/                # Depends on: core, protocol, transport. Cats Effect 3 + fs2-io (NO JavaFX).
     │                          # Standalone headless Lightweight Relay Server (IOApp): rooms, turn aggregation,
     │                          # anti-spoofing, StateHash desync detection, server-side ReplayLog.
     ├── ai/                    # Depends on: core, engine.

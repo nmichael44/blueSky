@@ -190,6 +190,8 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
     forAll(genClientMessage): msg =>
       val payload: Array[Byte] = BinaryCodec.encodeClientPayload(msg)
       val frame: Array[Byte] = BinaryCodec.encodeClientFrame(msg)
+      val header: Array[Byte] = frame.take(BinaryCodec.FrameHeaderBytes)
+      assertEquals(BinaryCodec.decodeFrameHeader(header), Right(payload.length))
       assertEquals(BinaryCodec.decodeClientPayload(payload), Right(msg))
       assertEquals(BinaryCodec.decodeClientFrame(frame), Right(msg))
 
@@ -197,8 +199,37 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
     forAll(genServerMessage): msg =>
       val payload: Array[Byte] = BinaryCodec.encodeServerPayload(msg)
       val frame: Array[Byte] = BinaryCodec.encodeServerFrame(msg)
+      val header: Array[Byte] = frame.take(BinaryCodec.FrameHeaderBytes)
+      assertEquals(BinaryCodec.decodeFrameHeader(header), Right(payload.length))
       assertEquals(BinaryCodec.decodeServerPayload(payload), Right(msg))
       assertEquals(BinaryCodec.decodeServerFrame(frame), Right(msg))
+
+  test("decodeFrameHeader validates header size, endianness, and length bounds"):
+    assertEquals(BinaryCodec.decodeFrameHeader(Array.emptyByteArray), Left(CodecError.UnexpectedEof("frame header")))
+    assertEquals(
+      BinaryCodec.decodeFrameHeader(Array(0.toByte, 0.toByte, 1.toByte)),
+      Left(CodecError.UnexpectedEof("frame header")),
+    )
+    assertEquals(
+      BinaryCodec.decodeFrameHeader(Array(0.toByte, 0.toByte, 0.toByte, 1.toByte, OneExtraByte.toByte)),
+      Left(CodecError.TrailingBytes(1)),
+    )
+    assertEquals(
+      BinaryCodec.decodeFrameHeader(Array(0.toByte, 0.toByte, 0.toByte, 0.toByte)),
+      Left(CodecError.EmptyFrame),
+    )
+    assertEquals(
+      BinaryCodec.decodeFrameHeader(Array(0xff.toByte, 0xff.toByte, 0xff.toByte, 0xfc.toByte)),
+      Left(CodecError.NegativeLength(NegativeFrameLen)),
+    )
+    assertEquals(
+      BinaryCodec.decodeFrameHeader(Array(0.toByte, 0x10.toByte, 0.toByte, 1.toByte)),
+      Left(CodecError.FrameTooLarge(BinaryCodec.MaxFrameBytes + 1, BinaryCodec.MaxFrameBytes)),
+    )
+    assertEquals(
+      BinaryCodec.decodeFrameHeader(Array(0.toByte, 0.toByte, 1.toByte, 0x02.toByte)),
+      Right(258),
+    )
 
   test("validateFrameLength rejects negative, zero, and oversized lengths"):
     assertEquals(BinaryCodec.validateFrameLength(NegativeFrameLen), Left(CodecError.NegativeLength(NegativeFrameLen)))

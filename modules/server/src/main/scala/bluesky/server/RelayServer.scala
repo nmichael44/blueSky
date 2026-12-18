@@ -1,6 +1,7 @@
 package bluesky.server
 
 import bluesky.protocol.{ DisconnectReason, ServerMessage }
+import bluesky.transport.FramedSocket
 import cats.effect.{ Async, Ref, Resource }
 import cats.effect.std.{ Queue, Supervisor }
 import cats.effect.syntax.monadCancel.*
