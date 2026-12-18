@@ -161,28 +161,44 @@ final class RoomManager[F[_]: { Sync as sync }] private (
                         case Some(pid) =>
                           val msg: ServerMessage = ServerMessage.PlayerDisconnected(pid, reason)
                           updatedMembers.valuesIterator.map(m => Outbound(m.sink, msg)).toVector
-                    val updatedRooms: Map[RoomCode, Room[F]] =
-                      if updatedMembers.isEmpty then st.rooms - code
-                      else st.rooms.updated(code, room.copy(members = updatedMembers))
-                    val (updatedRecorded, updatedCompletedOrder, updatedCompletedCount) =
-                      if updatedMembers.isEmpty && st.recordedMatches.contains(code) then
-                        archiveCompletedMatch(code, st.recordedMatches, st.completedMatchOrder, st.completedMatchCount)
-                      else (st.recordedMatches, st.completedMatchOrder, st.completedMatchCount)
-                    val roomUpdateOutbound: Vector[Outbound[F]] =
-                      if updatedMembers.isEmpty || room.inMatch then Vector.empty
+                    val baseState: ServerState[F] = st.copy(sessions = remainingSessions)
+                    if updatedMembers.isEmpty then
+                      val (updatedRecorded, updatedCompletedOrder, updatedCompletedCount) =
+                        if st.recordedMatches.contains(code) then
+                          archiveCompletedMatch(code, st.recordedMatches, st.completedMatchOrder, st.completedMatchCount)
+                        else (st.recordedMatches, st.completedMatchOrder, st.completedMatchCount)
+                      (
+                        baseState.copy(
+                          rooms = st.rooms - code,
+                          recordedMatches = updatedRecorded,
+                          completedMatchOrder = updatedCompletedOrder,
+                          completedMatchCount = updatedCompletedCount,
+                        ),
+                        notifications,
+                      )
+                    else if !room.inMatch then
+                      val updatedRoom: Room[F] = room.copy(members = updatedMembers)
+                      (
+                        baseState.copy(rooms = st.rooms.updated(code, updatedRoom)),
+                        notifications ++ broadcastRoomUpdated(updatedRoom),
+                      )
+                    else if updatedMembers.size < RelaySettings.MinPlayersPerRoom then
+                      val haltedRoom: Room[F] = room.copy(
+                        members = updatedMembers,
+                        halted = true,
+                        pendingTurns = Map.empty,
+                      )
+                      (
+                        baseState.copy(rooms = st.rooms.updated(code, haltedRoom)),
+                        notifications,
+                      )
+                    else
+                      val updatedRoom: Room[F] = room.copy(members = updatedMembers)
+                      if updatedRoom.desynced || updatedRoom.halted then
+                        (baseState.copy(rooms = st.rooms.updated(code, updatedRoom)), notifications)
                       else
-                        val updatedRoom: Room[F] = updatedRooms(code)
-                        broadcastRoomUpdated(updatedRoom)
-                    (
-                      st.copy(
-                        sessions = remainingSessions,
-                        rooms = updatedRooms,
-                        recordedMatches = updatedRecorded,
-                        completedMatchOrder = updatedCompletedOrder,
-                        completedMatchCount = updatedCompletedCount,
-                      ),
-                      notifications ++ roomUpdateOutbound,
-                    )
+                        val (drainedState, drainedOutbound) = drainReadyTurns(baseState, code, updatedRoom)
+                        (drainedState, notifications ++ drainedOutbound)
       .flatMap(dispatchAll)
   end handleDisconnect
 
@@ -253,6 +269,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
                 members = IntMap(assignedId.value -> member),
                 inMatch = false,
                 desynced = false,
+                halted = false,
                 nextBroadcastTick = Tick(settings.inputDelayTicks.toLong),
                 pendingTurns = Map.empty,
               )
@@ -404,7 +421,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
                     val err: ServerMessage =
                       ServerMessage.ProtocolError(ErrorCodes.MatchNotStarted, "Match has not started yet")
                     (st, Vector(Outbound(session.sink, err)))
-                  case Some(room) if room.desynced =>
+                  case Some(room) if room.desynced || room.halted =>
                     (st, Vector.empty[Outbound[F]])
                   case Some(room) =>
                     val minTick: Long = room.nextBroadcastTick.value
@@ -446,12 +463,14 @@ final class RoomManager[F[_]: { Sync as sync }] private (
     val outboundBuilder = Vector.newBuilder[Outbound[F]]
 
     var continue: Boolean = true
-    while continue && !room.desynced do
+    while continue && !room.desynced && !room.halted do
       val tick: Tick = room.nextBroadcastTick
       room.pendingTurns.get(tick) match
         case Some(pending) if isTurnComplete(pending, room.members) =>
           val hashes: Vector[(PlayerId, Long)] =
-            pending.hashesByPlayer.iterator.map((rawId, h) => (PlayerId(rawId), h)).toVector
+            room.members.keysIterator
+              .flatMap(rawId => pending.hashesByPlayer.get(rawId).map(h => (PlayerId(rawId), h)))
+              .toVector
           val distinctHashes: Set[Long] = hashes.iterator.map(_._2).toSet
 
           if distinctHashes.size > OneInt then
@@ -484,7 +503,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
   end drainReadyTurns
 
   private def isTurnComplete(pending: PendingTurn, members: IntMap[RoomMember[F]]): Boolean =
-    members.nonEmpty && members.keysIterator.forall(pending.commandsByPlayer.contains)
+    members.size >= RelaySettings.MinPlayersPerRoom && members.keysIterator.forall(pending.commandsByPlayer.contains)
   end isTurnComplete
 
   private def broadcastRoomUpdated(room: Room[F]): Vector[Outbound[F]] =
@@ -614,6 +633,7 @@ object RoomManager:
     members: IntMap[RoomMember[F]],
     inMatch: Boolean,
     desynced: Boolean,
+    halted: Boolean,
     nextBroadcastTick: Tick,
     pendingTurns: Map[Tick, PendingTurn],
   )
