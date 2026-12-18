@@ -99,7 +99,7 @@ flowchart LR
 ```
 
 ### Runtime Mechanics
-- **Fixed Timestep (20 Hz / 50 ms per tick):** Driven by `Clock[IO].monotonic` with a time accumulator. Simulation logic always advances by exactly `1` logical tick—never variable `dt`—preserving determinism regardless of machine speed.
+- **Fixed Timestep (20 Hz / 50 ms per tick):** Driven by `Clock[IO].monotonic` using **monotonic target-deadline pacing** (`stepUntilDeadline` in `SimulationEngine`). Each tick advances the target deadline by `tickDuration` (`50 ms`), absorbing OS sleep jitter and minor overruns (`<= 2` ticks) with zero cumulative clock drift, while resyncing `deadline = now + tickDuration` after longer stalls (`> 100 ms`, e.g., lockstep network waits) so the engine never fast-forwards a burst of catch-up ticks. Simulation logic always advances by exactly `1` logical tick—never variable `dt`.
 - **Render Interpolation:** `SignallingRef[IO, RenderFrame]` holds `RenderFrame(prev: GameState, curr: GameState, tickTimeNanos: Long)`. The JavaFX `AnimationTimer` runs at 60–144 FPS and linearly interpolates entity positions between `prev` and `curr` based on elapsed fraction `alpha in [0, 1]`. Because `GameState` is immutable, reading snapshots requires **zero locks**.
 - **AI Fibers:** AI agents observe fog-filtered snapshots asynchronously on separate CE3 fibers and submit `PlayerCommand`s into `CommandSource[IO]`—identical to a human player. AI computation never blocks the simulation tick and never breaks determinism.
 - **Structured Concurrency:** A match runs inside a `Resource[IO, MatchHandle]` backed by a CE3 `Supervisor`. Ending a match cleanly cancels all fibers (sim loop, AI bots, event subscribers) with no leaked threads.
@@ -145,17 +145,18 @@ Zero-overhead type safety via Scala 3 `opaque type`:
     velocities: IntMap[Vec2],
     orders: IntMap[OrderQueue],
     combat: IntMap[CombatState],
+    projectiles: IntMap[Projectile],
+    resources: IntMap[ResourceNode],
     harvesters: IntMap[HarvesterState],
     producers: IntMap[ProductionQueue],
     underConstruction: IntMap[ConstructionState],
-    resources: IntMap[ResourceNode],
-    buffs: IntMap[Vector[ActiveBuff]],
-    projectiles: IntMap[Projectile],
 
-    // Derived per-tick structures (rebuilt deterministically in Phase 7)
-    dynamicBlocked: BitSet, // tiles currently occupied by buildings
+    // Derived / memoized structures (excluded from StateHash)
+    dynamicBlocked: BitSet, // authoritative building-blocked tiles (included in StateHash)
     spatialGrid: SpatialGrid,
-    fogOfWar: IntMap[VisionGrid] // per PlayerId
+    fogOfWar: IntMap[VisionGrid], // per PlayerId
+    winner: Option[PlayerId],
+    flowFieldCache: FlowFieldCache = FlowFieldCache.Empty
   )
   ```
 
@@ -194,13 +195,18 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 - **Continuous World Space (`Vec2(Fixed, Fixed)`):** `1.0` world unit = 1 tile width. Units have circular collision `radius: Fixed` and a `MovementLayer` (`Ground` or `Air`).
 
 ### 6.2 Spatial Partitioning (`SpatialGrid`)
-- Coarse uniform grid (e.g., `4×4` tiles per cell) rebuilt once per tick in `VisionAndSpatialPhase` using a local mutable `Array` frozen to `IArray`.
-- Answers *"all entities within radius $R$"* in $O(1)$ local cell lookups, returning results in deterministic `EntityId` order.
+- Coarse uniform grid (`4×4` tiles per cell) rebuilt once per tick in `SpatialPhase` using lazy per-cell buffers (allocating buffers only for populated cells and sharing `EmptyBucket` for empty cells) frozen into unboxed `IArray[IArray[Int]]` buckets.
+- Provides two deterministic query paths:
+  - **`foreachInRadius(center, radius, entities)(visitor: RadiusVisitor)`:** Zero-allocation hot-path traversal used by `MovementPhase.computeSeparation` and `CombatPhase.findNearestEnemy`. Uses a dedicated SAM trait (`RadiusVisitor`) so `rawId: Int` and `distSq: Fixed` (`Long`) pass unboxed on the JVM with zero intermediate `ArrayBuffer`, sorting, or `Vector` allocations.
+  - **`queryRadius(center, radius, entities)`:** Returns `Vector[EntityId]` sorted in strict ascending `EntityId` order for callers requiring global ID ordering (e.g., AoE splash damage).
 
 ### 6.3 Pathfinding & Steering (Flow Fields + Boids Separation)
-- **Flow Fields:** A single BFS/Dijkstra outward from `goalTile` (using local mutable `Array`s inside a pure function) generates a direction vector per tile routing around cliffs and buildings. Cached deterministically by `(goalTile, obstacleVersion)`.
-- **Determinism Rule:** Pathfinding runs **synchronously and budget-capped** inside `MovementPhase` (never asynchronously on arbitrary CE3 fibers) so path availability is 100% identical across machines.
-- **Local Steering:** Blends flow-field direction (or direct line-of-sight when unobstructed) + neighbor separation force from `SpatialGrid` + smooth wall/building sliding.
+- **Flow Fields (`FlowField`):** A single SPFA/BFS outward from `goalTile` (using referentially transparent local `Array`s frozen to `IArray`) computes downhill directions around static walls and `dynamicBlocked` buildings:
+  - Precomputes a flat `IArray[Boolean]` passability mask once per tick (`buildPassabilityMask`, shared across parallel cache-miss computations) to eliminate per-neighbor `BitSet.contains` lookups.
+  - Stores compact `IArray[Byte]` direction indices (`-1` or `0..7` into the 8-neighbor vector table) rather than per-tile `Vec2` object references.
+- **Immutable Memoization (`FlowFieldCache`):** Stored on `GameState` (`IntMap[FlowField]` keyed by packed goal tile index) and invalidated automatically in `O(1)` whenever `GameState.obstacleVersion` increments (building placed or destroyed, also eagerly cleared in `Reducer`). Bounded to `64` entries with deterministic eviction of oldest inactive entries, zero allocations on hit-only ticks, and excluded from `StateHash` so cached and uncached ticks produce bit-identical state.
+- **Determinism Rule:** Pathfinding runs **synchronously** inside `MovementPhase` / `ParallelStepper` (never asynchronously across ticks) so path availability is 100% identical across machines.
+- **Local Steering:** Blends flow-field direction + single-`sqrt` overlap-filtered neighbor separation force (`Fixed` `Long` addition is commutative and associative, so cell traversal order is bit-identical) + smooth axis-separated wall/building sliding. `MovementPhase.mergeShards` passes ordered `Vector[(Int, ...)]` updates directly via `WorldDelta.BatchUpdateMovement` to `Reducer` without intermediate `IntMap` construction.
 
 ### 6.4 Fog of War (`VisionGrid`)
 - Per-player byte/2-bit grid (`Unexplored`, `Shroud`, `Visible`) updated from friendly entities' `sightRange` (respecting elevation/high ground later).
@@ -227,10 +233,10 @@ BlueSky is designed as a **deterministic lockstep multiplayer RTS** backed by a 
 - **What the Relay Server DOES NOT DO:**
   - It **never** executes `Simulation.step`, pathfinding, combat, AI, or rendering—keeping per-match CPU and memory footprint minimal and allowing zero JavaFX dependencies on the server.
 
-### 7.2 Transport & Wire Framing (`modules/protocol`)
+### 7.2 Transport & Wire Framing (`modules/protocol`, `modules/transport`)
 - **Transport (v1):** `fs2-io` **TCP with `TCP_NODELAY = true`** (disabling Nagle's algorithm so small turn packets flush immediately). Because lockstep requires every turn in strict order, TCP provides kernel-managed reliability, ordering, NAT/firewall traversal, and clean disconnect detection (matching StarCraft 2 and Age of Empires II: DE).
-- **Binary Framing:** Length-prefixed big-endian binary frames `[4-byte length][1-byte tag][payload]`, with a `ProtocolVersion` check during the initial handshake.
-- **Transport-Agnostic Codecs:** All wire message ADTs (`ClientMessage`, `ServerMessage`) and pure binary codecs live in `modules/protocol` (depending only on `core`), keeping the transport cleanly swappable (e.g., to a redundant-UDP transport later) without changing `core`, `engine`, or room/turn logic.
+- **Binary Framing & Shared `FramedSocket`:** Length-prefixed big-endian binary frames `[4-byte length][1-byte tag][payload]` implemented once in `modules/transport` (`FramedSocket`, shared by `RelayServer` and `NetworkCommandSource`) on top of pure `BinaryCodec.decodeFrameHeader` and single-pass `writeFrame`.
+- **Zero-Copy Bounds-Checked Codecs:** All wire message ADTs (`ClientMessage`, `ServerMessage`) and pure binary codecs live in `modules/protocol` (depending only on `core`), using a pure bounds-checked `ByteReader` (zero `DataInputStream` / `try-catch` exceptions) with cached constant `Either` results (`RightEmptyVector`, `RightEmptyString`, pre-wrapped singleton payloads) to minimize per-turn allocations.
 
 ### 7.3 Lockstep Turn Flow & Input Delay
 
@@ -274,29 +280,43 @@ Enforcing architectural boundaries at compile time via `build.sbt`:
 
 ```text
 blueSky/
+├── .github/
+│   ├── bench-dashboard/       # Static Chart.js performance dashboard deployed to gh-pages.
+│   ├── scripts/               # compare_bench.py (PR vs main + Mermaid chart) & update_bench_history.py.
+│   └── workflows/             # ci.yml, benchmark.yml (PR gating), benchmark-history.yml (gh-pages).
 ├── build.sbt
 ├── documentation/
 │   └── architecture.md        # This document
 └── modules/
     ├── core/                  # Pure Scala 3 ONLY (NO cats-effect, NO JavaFX, NO networking).
-    │                          # Fixed math, Vec2, RNG, GameState, StateHash, Rules, Phases, Reducer, Pathfinding.
+    │                          # Fixed math, Vec2, RNG, ScenarioRegistry, GameState, StateHash, Rules,
+    │                          # Phases, Reducer, SpatialGrid, FlowField + FlowFieldCache.
     ├── protocol/              # Pure Scala 3, depends on: core.
-    │                          # Wire message ADTs (ClientMessage, ServerMessage) & versioned binary codecs.
+    │                          # Wire message ADTs & zero-copy ByteReader binary codecs.
     ├── transport/             # Depends on: protocol. Cats Effect 3 + fs2-io.
     │                          # Shared length-prefixed TCP framing (FramedSocket) over fs2.io.net.Socket.
     ├── engine/                # Depends on: core, protocol, transport. Cats Effect 3 + fs2-io.
-    │                          # CommandSource[F] (Local, Scripted, NetworkCommandSource), Fixed-timestep loop,
-    │                          # SignallingRef, Topic, ParallelStepper, Replays.
+    │                          # CommandSource[F] (Local, Scripted, NetworkCommandSource), monotonic-deadline
+    │                          # 20 Hz SimulationEngine, SignallingRef, Topic, ParallelStepper, Replays.
     ├── server/                # Depends on: core, protocol, transport. Cats Effect 3 + fs2-io (NO JavaFX).
     │                          # Standalone headless Lightweight Relay Server (IOApp): rooms, turn aggregation,
-    │                          # anti-spoofing, StateHash desync detection, server-side ReplayLog.
+    │                          # anti-spoofing, StateHash desync detection, timeout watchdog, bounded ReplayLog.
     ├── ai/                    # Depends on: core, engine.
     │                          # Asynchronous CE3 AI bot fibers reading fog-filtered snapshots.
-    ├── renderer/              # Depends on: core, engine. OpenJFX (JavaFX).
+    ├── bench/                 # Depends on: core, engine. Headless SC2-scale (160x160, 580-entity full match)
+    │                          # benchmark runner (SimulationBenchmark --json) & StressScenario verification.
+    ├── renderer/              # Depends on: core, engine. OpenJFX (JavaFX) — provisional visual client.
     │                          # Interpolated 2D Canvas, camera pan/zoom, box-select, HUD, NetworkStatus overlay.
     └── app/                   # Depends on: core, engine, ai, renderer, protocol.
                                # IOApp entry point wiring local skirmish or networked multiplayer client.
 ```
+
+### 8.1 CI, Automated PR Benchmarking & Performance Dashboard
+- **Unit & Property Test CI (`.github/workflows/ci.yml`):** Runs `sbt --batch test` across all modules on every PR and push to `main` (Corretto JDK 25, cached sbt, clean `sbt shutdown`).
+- **Same-Runner PR Benchmark Gate (`.github/workflows/benchmark.yml`):** On PRs touching `core`, `engine`, `bench`, or `build.sbt`, runs `SimulationBenchmark --json` (`160×160` arena, 580 initial entities: 500 combat units + 48 mining workers + 18 base/production buildings + periodic tactical retargeting & mid-match building placement, 60 warmup + 120 measured ticks) on **both the PR head and `base.sha` back-to-back on the same VM** to cancel out cloud hardware variance.
+  - Posts/updates a sticky PR comment containing side-by-side `main` vs PR end-to-end and per-phase tables, determinism verification (`Sequential == Parallel` `StateHash`), and an inline **Mermaid `xychart-beta` trend graph**.
+  - **Guardrails:** Warns at `> +10%` slowdown; fails the check at `> +25%` regression, `ParallelStepper` avg `> 50 ms/tick` (20 Hz budget), or `StateHash` divergence.
+- **Historical Performance Dashboard (`.github/workflows/benchmark-history.yml`):** On merges to `main`, appends the benchmark report to `bench-history.json` on the orphan `gh-pages` branch and publishes an interactive Chart.js dashboard at **`https://nmichael44.github.io/blueSky/`**.
 
 ---
 
@@ -313,7 +333,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   4. **Heavy Artillery** (projectiles + AoE splash damage + chained deaths)
 - **Victory:** Elimination (all opponent buildings destroyed).
 
-### Implementation Phases (Completed: Phases 0–6)
+### Implementation Phases (Completed: Phases 0–8)
 
 - [x] **Phase 0 — Foundation & Build Setup**
   - Multi-module `build.sbt` (`core`, `engine`, `ai`, `renderer`, `app`) with Scala `3.10.1`, Java `25.0.3`, sbt `2.1.2`, Cats Effect `3.7.1`, fs2 `3.12.0`, `munit`, `munit-cats-effect`, `cats-effect-testkit`, `munit-scalacheck`, `-language:strictEquality`, `-Yexplicit-nulls`, and `-XX:+UseCompactObjectHeaders` on `app/run`.
@@ -346,7 +366,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - `FogView.forPlayer` (prevents AI maphacking) and asynchronous `SkirmishBot[F]` fiber controlling Red (mining, training, base defense, coordinated `AttackMove` counterattacks) in `Main.scala`.
   - **Test status:** All **17 test suites** across `core`, `engine`, `ai`, and `renderer` passing with zero compiler warnings under `sbt z x`.
 
-### Active Roadmap: Phase 7 — Lightweight Relay Server & Deterministic Lockstep Multiplayer
+### Completed Roadmap: Phase 7 — Lightweight Relay Server & Deterministic Lockstep Multiplayer
 
 - [x] **Phase 7a — Deterministic `StateHash` & Wire Protocol (`modules/core`, `modules/protocol`)**
   - Add pure `StateHash.compute(state: GameState): Long` and `ScenarioId` / `RulesHash` helpers in `core`.
@@ -362,22 +382,51 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - Add client connection/lobby CLI flags (`--server host:port`, `--create`, `--join <code>`) and local player perspective wiring (Player 1 vs. Player 2 Fog of War & command ownership).
   - Surface `NetworkStatus` in the JavaFX HUD (`Waiting for opponent...`, `Desync detected`, `Opponent disconnected`).
 
+### Completed Roadmap: Phase 8 — Architecture Hardening, CI Benchmarking & SC2-Scale Optimizations (PRs #23–#39)
+
+- [x] **Phase 8a — Networking, Relay Server & Codec Hardening (`transport`, `protocol`, `server`, `core`)**
+  - Extracted shared length-prefixed TCP framing into `modules/transport` (`FramedSocket`) with single-pass `BinaryCodec.writeFrame` (PR #23).
+  - Bounded `RoomManager` completed-match `ReplayLog` retention via O(1) FIFO eviction (`maxCompletedRecordedMatches = 256`, PR #24), handled mid-match player disconnects cleanly for both `< 2` and `>= 2` remaining players (PR #26), added a supervised turn-timeout watchdog (`turnTimeout = 15s`, PR #27), and flattened `RoomManager` state transitions (PR #28).
+  - Extracted pure `Scenario`, `ScenarioRegistry`, and `Skirmish80x56` into `modules/core` with `--scenario <id>` CLI support (PR #30).
+  - Replaced `DataInputStream` / `try-catch EOFException` in `BinaryCodec` with a pure bounds-checked `ByteReader`, modular per-message decoder helpers, and cached constant `Either` results for zero-allocation fast paths (PRs #31–#32).
+  - Enforced a strict `<= 120`-character max line length across all Scala sources and added GitHub Actions test CI (PRs #25, #28–#29).
+- [x] **Phase 8b — Full-Game SC2-Scale Benchmark & Automated Performance Pipeline (`bench`, `.github/`)**
+  - Created `modules/bench` (`StressScenario`, `SimulationBenchmark`, `StressScenarioSuite`) modeling a realistic `160×160` full match: 500 combat units across 4 walled/ramped lanes, 48 active workers mining minerals and gas, 18 base/production structures training reinforcements, tactical squad retargeting every 20 ticks, and mid-game building construction every 40 ticks (~23 active flow-field goals/tick, PRs #33, #35).
+  - Added same-runner `PR vs main` GitHub Actions benchmark gating (`benchmark.yml`) with sticky PR delta reports + Mermaid `xychart-beta` trend charts, plus `gh-pages` Chart.js performance history (`benchmark-history.yml`, PRs #34, #38).
+- [x] **Phase 8c — Simulation Hot-Path Optimizations & Pacing Accuracy (`core`, `engine`)**
+  - **FlowField Caching & Compact BFS (PR #36):** Added pure immutable `FlowFieldCache` on `GameState` (keyed by goal tile index + `obstacleVersion`, bounded to 64 entries, excluded from `StateHash`) plus precomputed `IArray[Boolean]` passability masks and compact `IArray[Byte]` directions in `FlowField.compute`. Cut `FlowFields` by **~99%** (`39.19 -> 0.47 ms/tick` locally; `49.24 -> 0.49 ms/tick` on 4-vCPU CI).
+  - **Zero-Allocation Spatial Traversal & Direct Movement Batching (PR #37):** Added unboxed `IArray[IArray[Int]]` buckets, lazy cell allocation in `SpatialGrid.build`, and zero-allocation `SpatialGrid.foreachInRadius` (`RadiusVisitor` SAM); eliminated temporary `Vec2` allocations in `distanceSquaredTo`; rewrote `findNearestEnemy` (lazy `vitals` lookup) and `computeSeparation` (overlap-first filter + single `sqrt`); removed intermediate `IntMap`s in `MovementPhase.mergeShards` / `BatchUpdateMovement`.
+  - **Monotonic Target-Deadline Loop Pacing (PR #39):** Replaced relative per-tick sleeping in `SimulationEngine` with monotonic target-deadline scheduling (`stepUntilDeadline`) and `2 * tickDuration` stall resync, eliminating cumulative 20 Hz clock drift from OS sleep overshoot.
+  - **Cumulative SC2-Scale Benchmark Result (`160×160`, 580 initial entities, bit-identical `StateHash = 3788890565265136432`):**
+    - **Local (32 cores, Java 25):** `SequentialStepper` `45.12 -> 3.08 ms/tick` (**14.6x faster**); `ParallelStepper` `6.19 -> 1.66 ms/tick` (**3.7x faster**, **3.3%** of 50 ms budget).
+    - **GitHub CI (4 vCPU, Java 25):** `SequentialStepper` `42.27 -> ~4–5 ms/tick` (**~9x faster**); `ParallelStepper` `22.04 -> ~3.2–4.1 ms/tick` (**~5.5x faster**, **~8%** of 50 ms budget).
+
 ---
 
-## 10. Other Future Directions (Post-Phase 7)
+## 10. Next Roadmap & Future Directions (Post-Phase 8)
 
-Once networked 1v1 multiplayer is playable end-to-end, future sessions can pick from:
+> **Presentation Layer Note:** JavaFX (`modules/renderer`) is currently treated as a **provisional** visual client while final UI/rendering options (e.g., LibGDX, LWJGL/OpenGL, web canvas, or polished JavaFX) are evaluated. Prioritize **presentation-agnostic** tracks (`core`, `protocol`, `engine`, `server`, `ai`, `bench`) first so improvements carry forward regardless of the final UI layer.
 
-1. **RTS UX & Playability Polish (`modules/renderer`):**
-   - Click-to-place buildings from Workers with green/red tile footprint previews (`Supply Depot`, `Barracks`, `Factory`).
-   - Interactive **Minimap** (click/drag to jump camera, showing Fog of War & unit blips).
-   - Control Groups (`Ctrl+1..9` / `1..9`) and a bottom **Command Card** HUD.
-   - Persistent replay file save/load + **JavaFX Replay Viewer** (pause, 2x/4x speed, scrubbing).
-2. **Gameplay Innovation & Asymmetric Factions (`modules/core`):**
-   - Active abilities & timed buffs (`ActiveBuff`s: cloaking/detection, shields, dash/blink, area denial, or original BlueSky mechanics).
-   - A truly asymmetric 2nd faction with distinct economy/building mechanics.
-   - High-ground vision & combat advantage, capturable neutral objectives/watchtowers.
-3. **Scale, Transport & AI Depth (`modules/core`, `modules/ai`, `modules/server`):**
-   - Flow-Field LRU cache keyed by `(goalTile, obstacleVersion)` + 500-unit multi-core performance benchmarks.
-   - Smarter AI bots (expanding to natural bases, constructing buildings, scouting, microing damaged units).
-   - Optional redundant-UDP transport behind `modules/protocol` if lower packet-loss recovery latency is needed on lossy Wi-Fi.
+### Track 1 — Further Simulation Micro-Optimizations (`modules/core`)
+- **Deduplicate `AttackMove` enemy acquisition scans:** Units executing `UnitOrder.AttackMove` currently invoke `CombatPhase.findNearestEnemy` inside `MovementPhase.runShard` (to decide whether to stop in weapon range or keep marching) and then run a second `findNearestEnemy` scan milliseconds later in `CombatPhase.runUnitShard`. Sharing or caching per-tick target acquisition across movement and combat can shave another chunk off `Movement` + `Combat` (currently ~69% of the `3.1 ms` sequential tick).
+- **Precomputed circular sight masks in `VisionGrid`:** `VisionGrid` is now ~10% of sequential tick time (`~0.34–0.50 ms/tick`). Precomputing circular `(dx, dy)` tile-offset tables per integer `sightRange` avoids scanning bounding squares and per-tile distance checks.
+
+### Track 2 — Persistent Binary Replay Files (`.bsrep`) & Headless Verification (`modules/protocol`, `modules/engine`, `modules/server`)
+- **Versioned binary `ReplayLog` codec:** Serialize `(protocolVersion, scenarioId, seed, rulesHash, finalTick, finalStateHash, nonEmptyTurns)` compactly via `ByteReader` / `BinaryCodec` in `modules/protocol`.
+- **Disk save/load & CLI verifier:** Persist completed matches from `RecordingCommandSource` (client) and `RelayServer` (server) to `.bsrep` files, and add a headless replay runner/verifier command that replays any file at max CPU speed and validates its `finalStateHash` (100% UI-independent).
+
+### Track 3 — Smarter `SkirmishBot` Macro & Micro AI (`modules/ai`)
+- Expand `SkirmishBot.decide` (operating strictly on fog-filtered `FogView.forPlayer` snapshots) beyond basic mineral mining and Marine waves:
+  - **Supply management:** Proactively construct `Supply Depot`s via `PlaceBuilding` when `supplyUsed + margin >= supplyCap`.
+  - **Tech & production progression:** Construct additional `Barracks` and `Factory` structures, assign workers to harvest `Gas` geysers, and train mixed armies (`Marine`, `Scout`, `Artillery Tank`).
+  - **Base expansion & tactical micro:** Take natural mineral/gas expansions, scout enemy bases, focus-fire low-HP targets in range, and rally defenders intelligently.
+
+### Track 4 — Core RTS Gameplay Mechanics (`modules/core`)
+- **High-ground vision & combat advantage:** `StaticMap` already models tile `elevation` and `Tile.Ramp`s—enforce uphill Fog-of-War occlusion (low-ground units cannot see onto higher elevation unless a friendly air unit or high-ground spotter reveals it) and optional uphill combat modifiers.
+- **Active abilities & timed buffs (`ActiveBuff`):** Add `abilitySpecs` and `buffs: IntMap[Vector[ActiveBuff]]` to `GameRules` / `GameState` (e.g., Marine Stimpack speed/cooldown buff, Tank Siege Mode range/splash toggle, shields/armor, cloaking/detection).
+- **Additional tactical unit orders:** `UnitOrder.HoldPosition` (fire in range without chasing) and `UnitOrder.Patrol` (cycle between two waypoints with auto-engagement).
+- **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
+
+### Track 5 — Presentation Layer & Optional Transport (Deferred Until UI Choice Is Finalized)
+- Once the long-term UI/rendering stack is chosen: interactive minimap, worker building-placement ghost previews, control groups (`Ctrl+1..9`), command card HUD, and visual replay scrubber/viewer (2x/4x/pause).
+- Optional redundant-UDP transport implementation behind `modules/protocol` if lower packet-loss recovery latency is needed over lossy Wi-Fi.
