@@ -331,38 +331,49 @@ object BinaryCodec:
   private def readClientMessage(in: ByteReader): Either[CodecError, ClientMessage] =
     in.readUnsignedByte("ClientMessage tag").flatMap: tag =>
       (tag: @switch) match
-        case ClientMessage.TagHello =>
-          for
-            version <- in.readInt("Hello.protocolVersion")
-            playerName <- in.readString("Hello.playerName")
-            rulesHash <- in.readLong("Hello.rulesHash")
-          yield ClientMessage.Hello(version, playerName, rulesHash)
-
-        case ClientMessage.TagCreateRoom =>
-          for
-            scenarioId <- in.readString("CreateRoom.scenarioId")
-            maxPlayers <- in.readInt("CreateRoom.maxPlayers")
-          yield ClientMessage.CreateRoom(scenarioId, maxPlayers)
-
-        case ClientMessage.TagJoinRoom =>
-          in.readString("JoinRoom.roomCode").map(raw => ClientMessage.JoinRoom(RoomCode(raw)))
-
-        case ClientMessage.TagSetReady =>
-          in.readBoolean("SetReady.ready").map(ClientMessage.SetReady(_))
-
-        case ClientMessage.TagSubmitTurn =>
-          for
-            rawTick <- in.readLong("SubmitTurn.tick")
-            commands <- in.readVector("SubmitTurn.commands", MinCommandBytes)(readPlayerCommand)
-            stateHash <- in.readOptionLong("SubmitTurn.stateHash")
-          yield ClientMessage.SubmitTurn(Tick(rawTick), commands, stateHash)
-
-        case ClientMessage.TagPing =>
-          in.readLong("Ping.nonce").map(ClientMessage.Ping(_))
-
-        case other =>
-          Left(CodecError.UnknownTag("ClientMessage", other))
+        case ClientMessage.TagHello      => readHello(in)
+        case ClientMessage.TagCreateRoom => readCreateRoom(in)
+        case ClientMessage.TagJoinRoom   => readJoinRoom(in)
+        case ClientMessage.TagSetReady   => readSetReady(in)
+        case ClientMessage.TagSubmitTurn => readSubmitTurn(in)
+        case ClientMessage.TagPing       => readPing(in)
+        case other                       => Left(CodecError.UnknownTag("ClientMessage", other))
   end readClientMessage
+
+  private def readHello(in: ByteReader): Either[CodecError, ClientMessage] =
+    for
+      version <- in.readInt("Hello.protocolVersion")
+      playerName <- in.readString("Hello.playerName")
+      rulesHash <- in.readLong("Hello.rulesHash")
+    yield ClientMessage.Hello(version, playerName, rulesHash)
+  end readHello
+
+  private def readCreateRoom(in: ByteReader): Either[CodecError, ClientMessage] =
+    for
+      scenarioId <- in.readString("CreateRoom.scenarioId")
+      maxPlayers <- in.readInt("CreateRoom.maxPlayers")
+    yield ClientMessage.CreateRoom(scenarioId, maxPlayers)
+  end readCreateRoom
+
+  private def readJoinRoom(in: ByteReader): Either[CodecError, ClientMessage] =
+    in.readString("JoinRoom.roomCode").map(raw => ClientMessage.JoinRoom(RoomCode(raw)))
+  end readJoinRoom
+
+  private def readSetReady(in: ByteReader): Either[CodecError, ClientMessage] =
+    in.readBoolean("SetReady.ready").map(ClientMessage.SetReady(_))
+  end readSetReady
+
+  private def readSubmitTurn(in: ByteReader): Either[CodecError, ClientMessage] =
+    for
+      rawTick <- in.readLong("SubmitTurn.tick")
+      commands <- in.readVector("SubmitTurn.commands", MinCommandBytes)(readPlayerCommand)
+      stateHash <- in.readOptionLong("SubmitTurn.stateHash")
+    yield ClientMessage.SubmitTurn(Tick(rawTick), commands, stateHash)
+  end readSubmitTurn
+
+  private def readPing(in: ByteReader): Either[CodecError, ClientMessage] =
+    in.readLong("Ping.nonce").map(ClientMessage.Ping(_))
+  end readPing
 
   private def writeServerMessage(out: DataOutputStream, message: ServerMessage): Unit =
     out.writeByte(message.tag)
@@ -430,74 +441,91 @@ object BinaryCodec:
   private def readServerMessage(in: ByteReader): Either[CodecError, ServerMessage] =
     in.readUnsignedByte("ServerMessage tag").flatMap: tag =>
       (tag: @switch) match
-        case ServerMessage.TagWelcome =>
-          in.readInt("Welcome.protocolVersion").map(ServerMessage.Welcome(_))
-
-        case ServerMessage.TagRoomCreated =>
-          for
-            roomCode <- in.readString("RoomCreated.roomCode")
-            assignedId <- in.readInt("RoomCreated.assignedPlayerId")
-          yield ServerMessage.RoomCreated(RoomCode(roomCode), PlayerId(assignedId))
-
-        case ServerMessage.TagRoomUpdated =>
-          for
-            roomCode <- in.readString("RoomUpdated.roomCode")
-            scenarioId <- in.readString("RoomUpdated.scenarioId")
-            maxPlayers <- in.readInt("RoomUpdated.maxPlayers")
-            slots <- in.readVector("RoomUpdated.slots", MinSlotBytes)(readRoomSlot)
-          yield ServerMessage.RoomUpdated(RoomCode(roomCode), scenarioId, maxPlayers, slots)
-
-        case ServerMessage.TagMatchStart =>
-          for
-            roomCode <- in.readString("MatchStart.roomCode")
-            scenarioId <- in.readString("MatchStart.scenarioId")
-            seed <- in.readLong("MatchStart.seed")
-            rulesHash <- in.readLong("MatchStart.rulesHash")
-            assignedId <- in.readInt("MatchStart.assignedPlayerId")
-            playerIds <- in.readVector("MatchStart.playerIds", IntBytes)(_.readInt("PlayerId").map(PlayerId(_)))
-            inputDelayTicks <- in.readInt("MatchStart.inputDelayTicks")
-            hashIntervalTicks <- in.readInt("MatchStart.hashIntervalTicks")
-          yield ServerMessage.MatchStart(
-            RoomCode(roomCode),
-            scenarioId,
-            seed,
-            rulesHash,
-            PlayerId(assignedId),
-            playerIds,
-            inputDelayTicks,
-            hashIntervalTicks,
-          )
-
-        case ServerMessage.TagTurnBundle =>
-          for
-            rawTick <- in.readLong("TurnBundle.tick")
-            commands <- in.readVector("TurnBundle.commands", MinCommandBytes)(readPlayerCommand)
-          yield ServerMessage.TurnBundle(Tick(rawTick), commands)
-
-        case ServerMessage.TagDesyncDetected =>
-          for
-            rawTick <- in.readLong("DesyncDetected.tick")
-            hashes <- in.readVector("DesyncDetected.hashesByPlayer", HashEntryBytes)(readHashEntry)
-          yield ServerMessage.DesyncDetected(Tick(rawTick), hashes)
-
-        case ServerMessage.TagPlayerDisconnected =>
-          for
-            rawPlayerId <- in.readInt("PlayerDisconnected.playerId")
-            reason <- readDisconnectReason(in)
-          yield ServerMessage.PlayerDisconnected(PlayerId(rawPlayerId), reason)
-
-        case ServerMessage.TagPong =>
-          in.readLong("Pong.nonce").map(ServerMessage.Pong(_))
-
-        case ServerMessage.TagProtocolError =>
-          for
-            code <- in.readInt("ProtocolError.code")
-            message <- in.readString("ProtocolError.message")
-          yield ServerMessage.ProtocolError(code, message)
-
-        case other =>
-          Left(CodecError.UnknownTag("ServerMessage", other))
+        case ServerMessage.TagWelcome            => readWelcome(in)
+        case ServerMessage.TagRoomCreated        => readRoomCreated(in)
+        case ServerMessage.TagRoomUpdated        => readRoomUpdated(in)
+        case ServerMessage.TagMatchStart         => readMatchStart(in)
+        case ServerMessage.TagTurnBundle         => readTurnBundle(in)
+        case ServerMessage.TagDesyncDetected     => readDesyncDetected(in)
+        case ServerMessage.TagPlayerDisconnected => readPlayerDisconnected(in)
+        case ServerMessage.TagPong               => readPong(in)
+        case ServerMessage.TagProtocolError      => readProtocolError(in)
+        case other                               => Left(CodecError.UnknownTag("ServerMessage", other))
   end readServerMessage
+
+  private def readWelcome(in: ByteReader): Either[CodecError, ServerMessage] =
+    in.readInt("Welcome.protocolVersion").map(ServerMessage.Welcome(_))
+  end readWelcome
+
+  private def readRoomCreated(in: ByteReader): Either[CodecError, ServerMessage] =
+    for
+      roomCode <- in.readString("RoomCreated.roomCode")
+      assignedId <- in.readInt("RoomCreated.assignedPlayerId")
+    yield ServerMessage.RoomCreated(RoomCode(roomCode), PlayerId(assignedId))
+  end readRoomCreated
+
+  private def readRoomUpdated(in: ByteReader): Either[CodecError, ServerMessage] =
+    for
+      roomCode <- in.readString("RoomUpdated.roomCode")
+      scenarioId <- in.readString("RoomUpdated.scenarioId")
+      maxPlayers <- in.readInt("RoomUpdated.maxPlayers")
+      slots <- in.readVector("RoomUpdated.slots", MinSlotBytes)(readRoomSlot)
+    yield ServerMessage.RoomUpdated(RoomCode(roomCode), scenarioId, maxPlayers, slots)
+  end readRoomUpdated
+
+  private def readMatchStart(in: ByteReader): Either[CodecError, ServerMessage] =
+    for
+      roomCode <- in.readString("MatchStart.roomCode")
+      scenarioId <- in.readString("MatchStart.scenarioId")
+      seed <- in.readLong("MatchStart.seed")
+      rulesHash <- in.readLong("MatchStart.rulesHash")
+      assignedId <- in.readInt("MatchStart.assignedPlayerId")
+      playerIds <- in.readVector("MatchStart.playerIds", IntBytes)(_.readInt("PlayerId").map(PlayerId(_)))
+      inputDelayTicks <- in.readInt("MatchStart.inputDelayTicks")
+      hashIntervalTicks <- in.readInt("MatchStart.hashIntervalTicks")
+    yield ServerMessage.MatchStart(
+      RoomCode(roomCode),
+      scenarioId,
+      seed,
+      rulesHash,
+      PlayerId(assignedId),
+      playerIds,
+      inputDelayTicks,
+      hashIntervalTicks,
+    )
+  end readMatchStart
+
+  private def readTurnBundle(in: ByteReader): Either[CodecError, ServerMessage] =
+    for
+      rawTick <- in.readLong("TurnBundle.tick")
+      commands <- in.readVector("TurnBundle.commands", MinCommandBytes)(readPlayerCommand)
+    yield ServerMessage.TurnBundle(Tick(rawTick), commands)
+  end readTurnBundle
+
+  private def readDesyncDetected(in: ByteReader): Either[CodecError, ServerMessage] =
+    for
+      rawTick <- in.readLong("DesyncDetected.tick")
+      hashes <- in.readVector("DesyncDetected.hashesByPlayer", HashEntryBytes)(readHashEntry)
+    yield ServerMessage.DesyncDetected(Tick(rawTick), hashes)
+  end readDesyncDetected
+
+  private def readPlayerDisconnected(in: ByteReader): Either[CodecError, ServerMessage] =
+    for
+      rawPlayerId <- in.readInt("PlayerDisconnected.playerId")
+      reason <- readDisconnectReason(in)
+    yield ServerMessage.PlayerDisconnected(PlayerId(rawPlayerId), reason)
+  end readPlayerDisconnected
+
+  private def readPong(in: ByteReader): Either[CodecError, ServerMessage] =
+    in.readLong("Pong.nonce").map(ServerMessage.Pong(_))
+  end readPong
+
+  private def readProtocolError(in: ByteReader): Either[CodecError, ServerMessage] =
+    for
+      code <- in.readInt("ProtocolError.code")
+      message <- in.readString("ProtocolError.message")
+    yield ServerMessage.ProtocolError(code, message)
+  end readProtocolError
 
   private def readRoomSlot(in: ByteReader): Either[CodecError, RoomSlot] =
     for
