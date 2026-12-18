@@ -154,5 +154,44 @@
       "visionGrid": 0.3843,
       "total": 4.6646
     }
+  },
+  {
+    "sha": "36e2f7300410f7c4375d91ae544507128ed1ac2e",
+    "shortSha": "36e2f73",
+    "date": "2026-12-18T23:30:37+02:00",
+    "message": "fix(engine): use monotonic target-deadline pacing with stall resync (#39)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 533,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "3788890565265136432",
+    "sequential": {
+      "avgMs": 5.1086,
+      "p50Ms": 4.4665,
+      "p95Ms": 8.3908,
+      "p99Ms": 22.1288,
+      "maxMs": 24.3434
+    },
+    "parallel": {
+      "avgMs": 4.1307,
+      "p50Ms": 3.3661,
+      "p95Ms": 7.9729,
+      "p99Ms": 13.1571,
+      "maxMs": 15.0595
+    },
+    "phasesMs": {
+      "command": 0.0341,
+      "economy": 0.1577,
+      "flowFields": 0.8247,
+      "movement": 2.7304,
+      "combat": 1.506,
+      "resolution": 0.1649,
+      "spatialGrid": 0.0637,
+      "visionGrid": 0.4796,
+      "total": 5.9611
+    }
   }
 ]
