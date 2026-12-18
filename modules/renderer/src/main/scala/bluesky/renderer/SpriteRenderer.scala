@@ -405,7 +405,16 @@ object SpriteRenderer:
 
     gc.save()
     gc.setGlobalAlpha(0.55)
-    drawBuilding(gc, kind, centerSx, centerSy, footprintTiles.toDouble * tilePx, teamColor, underConstruction = false, timeSeconds)
+    drawBuilding(
+      gc,
+      kind,
+      centerSx,
+      centerSy,
+      footprintTiles.toDouble * tilePx,
+      teamColor,
+      underConstruction = false,
+      timeSeconds,
+    )
     gc.restore()
 
     var dy: Int = 0

@@ -158,7 +158,14 @@ object Main extends IOApp:
         mineralCost = ScoutMineralCost,
         gasCost = ScoutGasCost,
         buildTicks = ScoutBuildTicks,
-        weapon = Some(WeaponSpec(damage = Fixed.fromInt(10), range = Fixed.fromInt(6), cooldownTicks = 16, projectileSpeed = Fixed.fromInt(16))),
+        weapon = Some(
+          WeaponSpec(
+            damage = Fixed.fromInt(10),
+            range = Fixed.fromInt(6),
+            cooldownTicks = 16,
+            projectileSpeed = Fixed.fromInt(16),
+          ),
+        ),
         sightRange = Fixed.fromInt(10),
       ),
       UnitSpec(
@@ -172,7 +179,16 @@ object Main extends IOApp:
         mineralCost = TankMineralCost,
         gasCost = TankGasCost,
         buildTicks = TankBuildTicks,
-        weapon = Some(WeaponSpec(damage = Fixed.fromInt(28), range = Fixed.fromInt(8), cooldownTicks = 32, projectileSpeed = Fixed.fromInt(12), splashRadius = Fixed.fromInt(2), acquisitionRange = Fixed.fromInt(9))),
+        weapon = Some(
+          WeaponSpec(
+            damage = Fixed.fromInt(28),
+            range = Fixed.fromInt(8),
+            cooldownTicks = 32,
+            projectileSpeed = Fixed.fromInt(12),
+            splashRadius = Fixed.fromInt(2),
+            acquisitionRange = Fixed.fromInt(9),
+          ),
+        ),
         sightRange = Fixed.fromInt(10),
       ),
       UnitSpec(
@@ -237,50 +253,54 @@ object Main extends IOApp:
 
   private val demoRulesHash: Long = StateHash.rulesHash(demoRules)
 
+  private def spawnResource(kind: ResourceKind, x: Int, y: Int, amount: Int): PlayerCommand =
+    PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(kind, Vec2.fromInts(x, y), amount))
+  end spawnResource
+
   private val initialSpawns: Vector[PlayerCommand] =
     // Main base resources (Player 1 left, Player 2 right)
     val p1Minerals: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(3, 24 + i * 2), MineralPatchAmount))
+      spawnResource(ResourceKind.Minerals, 3, 24 + i * 2, MineralPatchAmount)
     .toVector
 
     val p1Gas: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(5, 22), GasGeyserAmount)),
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(5, 34), GasGeyserAmount)),
+      spawnResource(ResourceKind.Gas, 5, 22, GasGeyserAmount),
+      spawnResource(ResourceKind.Gas, 5, 34, GasGeyserAmount),
     )
 
     val p2Minerals: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(77, 24 + i * 2), MineralPatchAmount))
+      spawnResource(ResourceKind.Minerals, 77, 24 + i * 2, MineralPatchAmount)
     .toVector
 
     val p2Gas: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(75, 22), GasGeyserAmount)),
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(75, 34), GasGeyserAmount)),
+      spawnResource(ResourceKind.Gas, 75, 22, GasGeyserAmount),
+      spawnResource(ResourceKind.Gas, 75, 34, GasGeyserAmount),
     )
 
     // Natural & third expansion mineral/gas sites (north & south on both halves)
     val p1Expansions: Vector[PlayerCommand] =
       val northMin: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
-        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(11 + i * 2, 3), MineralPatchAmount))
+        spawnResource(ResourceKind.Minerals, 11 + i * 2, 3, MineralPatchAmount)
       .toVector
       val southMin: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
-        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(11 + i * 2, 52), MineralPatchAmount))
+        spawnResource(ResourceKind.Minerals, 11 + i * 2, 52, MineralPatchAmount)
       .toVector
       val expGas: Vector[PlayerCommand] = Vector(
-        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(8, 5), GasGeyserAmount)),
-        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(8, 50), GasGeyserAmount)),
+        spawnResource(ResourceKind.Gas, 8, 5, GasGeyserAmount),
+        spawnResource(ResourceKind.Gas, 8, 50, GasGeyserAmount),
       )
       northMin ++ southMin ++ expGas
 
     val p2Expansions: Vector[PlayerCommand] =
       val northMin: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
-        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(61 + i * 2, 3), MineralPatchAmount))
+        spawnResource(ResourceKind.Minerals, 61 + i * 2, 3, MineralPatchAmount)
       .toVector
       val southMin: Vector[PlayerCommand] = (Zero until MineralPatchCount).map: i =>
-        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(61 + i * 2, 52), MineralPatchAmount))
+        spawnResource(ResourceKind.Minerals, 61 + i * 2, 52, MineralPatchAmount)
       .toVector
       val expGas: Vector[PlayerCommand] = Vector(
-        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(72, 5), GasGeyserAmount)),
-        PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(72, 50), GasGeyserAmount)),
+        spawnResource(ResourceKind.Gas, 72, 5, GasGeyserAmount),
+        spawnResource(ResourceKind.Gas, 72, 50, GasGeyserAmount),
       )
       northMin ++ southMin ++ expGas
 
@@ -411,7 +431,8 @@ object Main extends IOApp:
       replayLog <- recorder.snapshotLog
       deterministic: Boolean = ReplayVerifier.verify(startState, demoRules, replayLog, finalState)
       _ <- IO.println(
-        s"Match finished at tick ${finalState.tick.value} | Recorded ${replayLog.commandCount} commands | Replay bit-identical: $deterministic",
+        s"Match finished at tick ${finalState.tick.value} | " +
+          s"Recorded ${replayLog.commandCount} commands | Replay bit-identical: $deterministic",
       )
     yield ()
   end runLocalSkirmish
@@ -431,7 +452,9 @@ object Main extends IOApp:
   private def runNetworkedJoin(cfg: LaunchMode.JoinRoom): IO[Unit] =
     RelayClient.connect[IO](cfg.serverAddress, cfg.playerName, demoRulesHash).use: lobby =>
       for
-        _ <- IO.println(s"Connected to ${cfg.serverAddress} as '${cfg.playerName}', joining room ${cfg.roomCode.value}...")
+        _ <- IO.println(
+          s"Connected to ${cfg.serverAddress} as '${cfg.playerName}', joining room ${cfg.roomCode.value}...",
+        )
         _ <- lobby.joinRoom(cfg.roomCode)
         _ <- lobby.setReady(true)
         netSource <- lobby.awaitMatchStart

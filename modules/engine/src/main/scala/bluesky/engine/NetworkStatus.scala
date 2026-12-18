@@ -36,5 +36,6 @@ final case class MatchSessionInfo(
   hashIntervalTicks: Int,
 )
 
-/** Typed exception raised by `NetworkCommandSource.commandsForTick` when the match terminates due to desync or disconnect. */
-final case class NetworkMatchTerminated(status: NetworkStatus) extends RuntimeException(s"Network match terminated: $status")
+/** Typed exception raised by `NetworkCommandSource.commandsForTick` on desync or disconnect. */
+final case class NetworkMatchTerminated(status: NetworkStatus)
+    extends RuntimeException(s"Network match terminated: $status")

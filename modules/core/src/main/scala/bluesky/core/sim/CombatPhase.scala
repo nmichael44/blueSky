@@ -63,7 +63,12 @@ object CombatPhase:
                 )
               else
                 deltas += WorldDelta.DealDamage(targetId, weapon.damage)
-              events += GameEvent.WeaponFired(attackerId, targetId, base.transform.position, targetBase.transform.position)
+              events += GameEvent.WeaponFired(
+                attackerId,
+                targetId,
+                base.transform.position,
+                targetBase.transform.position,
+              )
             else if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId != Some(targetId) then
               deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, Some(targetId)))
 
@@ -125,7 +130,8 @@ object CombatPhase:
     searchRange: Fixed,
     state: GameState,
   ): Option[(EntityId, EntityBase)] =
-    val candidates: Vector[EntityId] = state.spatialGrid.queryRadius(selfBase.transform.position, searchRange, state.entities)
+    val candidates: Vector[EntityId] =
+      state.spatialGrid.queryRadius(selfBase.transform.position, searchRange, state.entities)
     candidates.iterator
       .flatMap: cid =>
         state.entityOf(cid).collect:

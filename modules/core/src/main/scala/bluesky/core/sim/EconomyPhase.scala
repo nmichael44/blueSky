@@ -113,7 +113,8 @@ object EconomyPhase:
                   )
                 else
                   val taken: Int = math.min(CarryCapacity, resNode.remaining)
-                  val dropoffOpt: Option[(EntityId, EntityBase)] = findNearestDropoff(worker.owner, workerPos, state, rules)
+                  val dropoffOpt: Option[(EntityId, EntityBase)] =
+                    findNearestDropoff(worker.owner, workerPos, state, rules)
                   deltas += WorldDelta.DepleteResource(harvester.resourceId, taken)
                   dropoffOpt match
                     case Some((dropoffId, dropoffBase)) =>
@@ -128,7 +129,10 @@ object EconomyPhase:
                           ),
                         ),
                       )
-                      deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue(Vector(UnitOrder.MoveTo(dropoffBase.transform.position))))
+                      deltas += WorldDelta.SetOrderQueue(
+                        workerId,
+                        OrderQueue(Vector(UnitOrder.MoveTo(dropoffBase.transform.position))),
+                      )
                     case None =>
                       deltas += WorldDelta.SetHarvesterState(workerId, None)
               case _ =>
@@ -137,7 +141,11 @@ object EconomyPhase:
           case HarvestStage.TagReturningToDropoff =>
             val dropoffOpt: Option[(EntityId, EntityBase)] =
               harvester.dropoffId
-                .flatMap(id => state.entityOf(id).filter(b => b.owner == worker.owner && !state.underConstruction.contains(id.value)).map(id -> _))
+                .flatMap: id =>
+                  state
+                    .entityOf(id)
+                    .filter(b => b.owner == worker.owner && !state.underConstruction.contains(id.value))
+                    .map(id -> _)
                 .orElse(findNearestDropoff(worker.owner, workerPos, state, rules))
 
             dropoffOpt match
@@ -160,7 +168,10 @@ object EconomyPhase:
                   )
                   deltas += WorldDelta.SetHarvesterState(workerId, Some(updatedHarvester))
                   state.entityOf(harvester.resourceId).foreach: resBase =>
-                    deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue(Vector(UnitOrder.MoveTo(resBase.transform.position))))
+                    deltas += WorldDelta.SetOrderQueue(
+                      workerId,
+                      OrderQueue(Vector(UnitOrder.MoveTo(resBase.transform.position))),
+                    )
                 else
                   ensureMovingToward(workerId, dropoffBase.transform.position, state, deltas)
               case None =>

@@ -124,12 +124,20 @@ final class EconomySuite extends FunSuite:
 
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(
-        PlayerCommand(Tick(0L), PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(4, 10), MineralPatchAmount)),
+        PlayerCommand(
+          Tick(0L),
+          PlayerId.Neutral,
+          CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(4, 10), MineralPatchAmount),
+        ),
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(7, 10))),
       ),
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(workerId), UnitOrder.Gather(mineralId), queued = false)),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(workerId), UnitOrder.Gather(mineralId), queued = false),
+        ),
       ),
     )
 
@@ -163,7 +171,8 @@ final class EconomySuite extends FunSuite:
     assert(midEvents.contains(GameEvent.BuildingStarted(depotId, depotKind, player1, anchor)))
 
     // Post-completion check
-    val (doneState, doneEvents) = Simulation.runScript(initialMatch(minerals = 200), rules, script, BuildTicks.toLong + 3L)
+    val (doneState, doneEvents) =
+      Simulation.runScript(initialMatch(minerals = 200), rules, script, BuildTicks.toLong + 3L)
     assert(!doneState.underConstruction.contains(depotId.value))
     assertEquals(doneState.playerOf(player1).map(_.supplyCap), Some(DepotSupply))
     assert(doneEvents.contains(GameEvent.BuildingCompleted(depotId, depotKind, player1)))
@@ -176,16 +185,29 @@ final class EconomySuite extends FunSuite:
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(2, 2)))),
       // Try building Factory before Barracks exists -> rejected
-      Tick(1L) -> Vector(PlayerCommand(Tick(1L), player1, CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor))),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor)),
+      ),
       // Build Barracks
-      Tick(2L) -> Vector(PlayerCommand(Tick(2L), player1, CommandPayload.PlaceBuilding(workerId, barracksKind, barracksAnchor))),
+      Tick(2L) -> Vector(
+        PlayerCommand(Tick(2L), player1, CommandPayload.PlaceBuilding(workerId, barracksKind, barracksAnchor)),
+      ),
       // Try building Factory while Barracks is still under construction -> rejected
-      Tick(4L) -> Vector(PlayerCommand(Tick(4L), player1, CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor))),
+      Tick(4L) -> Vector(
+        PlayerCommand(Tick(4L), player1, CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor)),
+      ),
       // Try again after Barracks completes -> accepted!
-      Tick(BuildTicks.toLong + 4L) -> Vector(PlayerCommand(Tick(BuildTicks.toLong + 4L), player1, CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor))),
+      Tick(BuildTicks.toLong + 4L) -> Vector(
+        PlayerCommand(
+          Tick(BuildTicks.toLong + 4L),
+          player1,
+          CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor),
+        ),
+      ),
     )
 
-    val (finalState, events) = Simulation.runScript(initialMatch(minerals = 500, gas = 200), rules, script, BuildTicks.toLong * 2L + 8L)
+    val (finalState, events) =
+      Simulation.runScript(initialMatch(minerals = 500, gas = 200), rules, script, BuildTicks.toLong * 2L + 8L)
     val prereqFailures: Int = events.count:
       case GameEvent.TechPrerequisiteMissing(p, req) => p == player1 && req == barracksKind
       case _                                         => false
@@ -201,12 +223,14 @@ final class EconomySuite extends FunSuite:
     )
 
     // With supplyCap = 0 -> training stalls with SupplyBlocked
-    val (blockedState, blockedEvents) = Simulation.runScript(initialMatch(minerals = 100, supplyCap = 0), rules, script, TrainTicks.toLong + 3L)
+    val (blockedState, blockedEvents) =
+      Simulation.runScript(initialMatch(minerals = 100, supplyCap = 0), rules, script, TrainTicks.toLong + 3L)
     assertEquals(blockedState.entityCount, 1)
     assert(blockedEvents.contains(GameEvent.SupplyBlocked(player1)))
 
     // With supplyCap = 5 -> Marine spawns cleanly!
-    val (okState, _) = Simulation.runScript(initialMatch(minerals = 100, supplyCap = 5), rules, script, TrainTicks.toLong + 3L)
+    val (okState, _) =
+      Simulation.runScript(initialMatch(minerals = 100, supplyCap = 5), rules, script, TrainTicks.toLong + 3L)
     assertEquals(okState.entityCount, 2)
     assertEquals(okState.playerOf(player1).map(_.minerals), Some(100 - MarineCost))
     assertEquals(okState.playerOf(player1).map(_.supplyUsed), Some(1))
@@ -220,16 +244,25 @@ final class EconomySuite extends FunSuite:
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(6, 8)))),
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rally1), queued = false)),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rally1), queued = false),
+        ),
         PlayerCommand(Tick(1L), player1, CommandPayload.TrainUnit(barracksId, marineKind)),
       ),
       Tick(2L) -> Vector(
-        PlayerCommand(Tick(2L), player1, CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rally2), queued = true)),
+        PlayerCommand(
+          Tick(2L),
+          player1,
+          CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rally2), queued = true),
+        ),
       ),
     )
 
     // Right after training finishes, rally point is stored on producer and marine starts moving
-    val (spawnState, _) = Simulation.runScript(initialMatch(minerals = 100, supplyCap = 5), rules, script, TrainTicks.toLong + 2L)
+    val (spawnState, _) =
+      Simulation.runScript(initialMatch(minerals = 100, supplyCap = 5), rules, script, TrainTicks.toLong + 2L)
     assertEquals(spawnState.producers(barracksId.value).rallyPoint, Some(rally1))
     assertEquals(spawnState.producers(barracksId.value).rallyOrders.size, 2)
     assert(spawnState.orders(barracksId.value).isEmpty)
@@ -248,16 +281,29 @@ final class EconomySuite extends FunSuite:
 
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(
-        PlayerCommand(Tick(0L), PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(4, 10), MineralPatchAmount)),
+        PlayerCommand(
+          Tick(0L),
+          PlayerId.Neutral,
+          CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(4, 10), MineralPatchAmount),
+        ),
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
       ),
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(baseId), UnitOrder.Gather(mineralId), queued = false)),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(baseId), UnitOrder.Gather(mineralId), queued = false),
+        ),
         PlayerCommand(Tick(1L), player1, CommandPayload.TrainUnit(baseId, workerKind)),
       ),
     )
 
-    val (finalState, _) = Simulation.runScript(initialMatch(minerals = WorkerCost, supplyCap = 0), rules, script, HarvestLoopTicks + TrainTicks.toLong)
+    val (finalState, _) = Simulation.runScript(
+      initialMatch(minerals = WorkerCost, supplyCap = 0),
+      rules,
+      script,
+      HarvestLoopTicks + TrainTicks.toLong,
+    )
     val deposited: Int = finalState.playerOf(player1).map(_.minerals).getOrElse(0)
     assert(deposited >= 5, s"Expected rallied worker to harvest and deposit minerals, got $deposited")
 
@@ -265,7 +311,13 @@ final class EconomySuite extends FunSuite:
     val barracksId: EntityId = EntityId(1)
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(8, 8)))),
-      Tick(1L) -> Vector(PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(Vec2.fromInts(16, 8)), queued = false))),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(Vec2.fromInts(16, 8)), queued = false),
+        ),
+      ),
       Tick(2L) -> Vector(PlayerCommand(Tick(2L), player1, CommandPayload.StopUnits(Vector(barracksId)))),
     )
 
@@ -284,9 +336,15 @@ final class EconomySuite extends FunSuite:
     )
     diagonals.foreach: rallyTarget =>
       val script: Map[Tick, Vector[PlayerCommand]] = Map(
-        Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10)))),
+        Tick(0L) -> Vector(
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10))),
+        ),
         Tick(1L) -> Vector(
-          PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rallyTarget), queued = false)),
+          PlayerCommand(
+            Tick(1L),
+            player1,
+            CommandPayload.IssueOrder(Vector(barracksId), UnitOrder.MoveTo(rallyTarget), queued = false),
+          ),
           PlayerCommand(Tick(1L), player1, CommandPayload.TrainUnit(barracksId, marineKind)),
         ),
       )

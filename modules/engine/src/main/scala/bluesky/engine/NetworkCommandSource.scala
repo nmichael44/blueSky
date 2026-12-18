@@ -210,7 +210,8 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
     FramedSocket.readServerMessage(socket).flatMap:
       case Some(Right(msg)) => async.pure(msg)
       case Some(Left(err))  => async.raiseError(IllegalStateException(s"Codec error: ${err.message}"))
-      case None             => async.raiseError(NetworkMatchTerminated(NetworkStatus.Disconnected("Server closed connection")))
+      case None =>
+        async.raiseError(NetworkMatchTerminated(NetworkStatus.Disconnected("Server closed connection")))
   end readExpectedServerMessage
 
   /** Creates a new room on the Relay Server and returns the assigned `RoomCode`. */
@@ -240,7 +241,7 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
     FramedSocket.writeClientMessage(socket, ClientMessage.SetReady(ready))
   end setReady
 
-  /** Waits for `ServerMessage.MatchStart`, starts background socket I/O fibers, and returns `NetworkCommandSource[F]`. */
+  /** Waits for `ServerMessage.MatchStart`, starts socket I/O fibers, and returns `NetworkCommandSource[F]`. */
   val awaitMatchStart: F[NetworkCommandSource[F]] =
     def waitLoop: F[ServerMessage.MatchStart] =
       readExpectedServerMessage.flatMap: msg =>
@@ -325,7 +326,7 @@ end RelayLobbyConnection
 /** Entry point for connecting a game client to a BlueSky Lightweight Relay Server over TCP (`TCP_NODELAY`). */
 object RelayClient:
 
-  /** Connects to the Relay Server, completes the `Hello`/`Welcome` handshake, and yields a `RelayLobbyConnection[F]`. */
+  /** Connects to the Relay Server, completes `Hello`/`Welcome`, and yields a `RelayLobbyConnection[F]`. */
   def connect[F[_]: { Async as async, Network as network }](
     address: SocketAddress[Host],
     playerName: String,

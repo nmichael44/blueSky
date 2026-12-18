@@ -136,7 +136,16 @@ final class RoomManagerSuite extends CatsEffectSuite:
 
   private def startThreePlayerMatch(
     manager: RoomManager[IO],
-  ): IO[(RoomCode, ConnectionId, Ref[IO, Vector[ServerMessage]], ConnectionId, Ref[IO, Vector[ServerMessage]], ConnectionId)] =
+  ): IO[
+    (
+      RoomCode,
+      ConnectionId,
+      Ref[IO, Vector[ServerMessage]],
+      ConnectionId,
+      Ref[IO, Vector[ServerMessage]],
+      ConnectionId,
+    ),
+  ] =
     for
       (sink1, msgs1) <- recordingSink
       (sink2, msgs2) <- recordingSink
@@ -169,8 +178,10 @@ final class RoomManagerSuite extends CatsEffectSuite:
   test("1v1 mid-match disconnect halts the match and ignores late SubmitTurn frames"):
     val tick3: Tick = Tick(FirstTurnTick)
     val tick4: Tick = Tick(SecondTurnTick)
-    val p1Cmd3: PlayerCommand = PlayerCommand(tick3, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
-    val p1Cmd4: PlayerCommand = PlayerCommand(tick4, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
+    val p1Cmd3: PlayerCommand =
+      PlayerCommand(tick3, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
+    val p1Cmd4: PlayerCommand =
+      PlayerCommand(tick4, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
 
     for
       manager <- RoomManager.create[IO]()
@@ -198,15 +209,20 @@ final class RoomManagerSuite extends CatsEffectSuite:
       receivedByP1 <- msgs1.get
       recordedOpt <- manager.recordedMatch(code)
     yield
-      assertEquals(receivedByP1, Vector(ServerMessage.PlayerDisconnected(PlayerId(Player2Raw), DisconnectReason.ClientClosed)))
+      assertEquals(
+        receivedByP1,
+        Vector(ServerMessage.PlayerDisconnected(PlayerId(Player2Raw), DisconnectReason.ClientClosed)),
+      )
       assertEquals(recordedOpt.map(_.commandsByTick), Some(Map.empty[Tick, Vector[PlayerCommand]]))
 
   test("3-player mid-match disconnect drains ready turns without deadlocking, then halts when below 2 players"):
     val tick3: Tick = Tick(FirstTurnTick)
     val tick4: Tick = Tick(SecondTurnTick)
     val tick5: Tick = Tick(ThirdTurnTick)
-    val p1Cmd3: PlayerCommand = PlayerCommand(tick3, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
-    val p2Cmd3: PlayerCommand = PlayerCommand(tick3, PlayerId(Player2Raw), CommandPayload.StopUnits(Vector(EntityId(2))))
+    val p1Cmd3: PlayerCommand =
+      PlayerCommand(tick3, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
+    val p2Cmd3: PlayerCommand =
+      PlayerCommand(tick3, PlayerId(Player2Raw), CommandPayload.StopUnits(Vector(EntityId(2))))
 
     for
       manager <- RoomManager.create[IO]()
@@ -239,7 +255,10 @@ final class RoomManagerSuite extends CatsEffectSuite:
       afterP2Disc1 <- msgs1.get
       recordedOpt <- manager.recordedMatch(code)
     yield
-      assertEquals(afterP2Disc1, Vector(ServerMessage.PlayerDisconnected(PlayerId(Player2Raw), DisconnectReason.ClientClosed)))
+      assertEquals(
+        afterP2Disc1,
+        Vector(ServerMessage.PlayerDisconnected(PlayerId(Player2Raw), DisconnectReason.ClientClosed)),
+      )
       assertEquals(recordedOpt.map(_.commandsByTick), Some(Map(tick3 -> Vector(p1Cmd3, p2Cmd3))))
 
   test("3-player mid-match disconnect ignores stale pending stateHash from disconnected player"):
@@ -311,7 +330,10 @@ final class RoomManagerSuite extends CatsEffectSuite:
         p1Closed <- p1.closed.get
         p2ClosedAfter <- p2.closed.get
       yield
-        assertEquals(afterTimeoutMsgs, Vector(ServerMessage.PlayerDisconnected(PlayerId(Player2Raw), DisconnectReason.TurnTimeout)))
+        assertEquals(
+          afterTimeoutMsgs,
+          Vector(ServerMessage.PlayerDisconnected(PlayerId(Player2Raw), DisconnectReason.TurnTimeout)),
+        )
         assertEquals(p1Closed, false)
         assertEquals(p2ClosedAfter, true)
 
@@ -373,8 +395,10 @@ final class RoomManagerSuite extends CatsEffectSuite:
 
   test("3-player turn timeout drops stalled player and immediately drains ready turns"):
     val tick3: Tick = Tick(FirstTurnTick)
-    val p1Cmd3: PlayerCommand = PlayerCommand(tick3, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
-    val p2Cmd3: PlayerCommand = PlayerCommand(tick3, PlayerId(Player2Raw), CommandPayload.StopUnits(Vector(EntityId(2))))
+    val p1Cmd3: PlayerCommand =
+      PlayerCommand(tick3, PlayerId(Player1Raw), CommandPayload.StopUnits(Vector(EntityId(1))))
+    val p2Cmd3: PlayerCommand =
+      PlayerCommand(tick3, PlayerId(Player2Raw), CommandPayload.StopUnits(Vector(EntityId(2))))
     val settings: RelaySettings = RelaySettings(turnTimeout = ShortTurnTimeout)
 
     TestControl.executeEmbed:

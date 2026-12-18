@@ -97,7 +97,10 @@ final class StateHashSuite extends FunSuite:
 
     val nudgedEntity: EntityBase = spawned.entities(1).copy(
       transform = spawned.entities(1).transform.copy(
-        position = Vec2(spawned.entities(1).transform.position.x + Fixed.Epsilon, spawned.entities(1).transform.position.y),
+        position = Vec2(
+          spawned.entities(1).transform.position.x + Fixed.Epsilon,
+          spawned.entities(1).transform.position.y,
+        ),
       ),
     )
     val nudged: GameState = spawned.copy(entities = spawned.entities.updated(1, nudgedEntity))

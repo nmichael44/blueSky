@@ -150,7 +150,10 @@ object Reducer:
         val d: WorldDelta.EnqueueProduction = delta.asInstanceOf[WorldDelta.EnqueueProduction]
         state.producers.get(d.buildingId.value) match
           case Some(existing) =>
-            (state.copy(producers = state.producers.updated(d.buildingId.value, existing.enqueue(d.item))), Vector.empty)
+            (
+              state.copy(producers = state.producers.updated(d.buildingId.value, existing.enqueue(d.item))),
+              Vector.empty,
+            )
           case None =>
             (state, Vector.empty)
 
@@ -263,7 +266,8 @@ object Reducer:
             (OrderQueue.Empty, state.harvesters)
           else
             initialOrders.current match
-              case Some(gather: UnitOrder.Gather) if spec.isWorker && state.resources.contains(gather.resourceId.value) =>
+              case Some(gather: UnitOrder.Gather)
+                  if spec.isWorker && state.resources.contains(gather.resourceId.value) =>
                 val harvester: HarvesterState = HarvesterState(
                   resourceId = gather.resourceId,
                   dropoffId = None,
@@ -340,7 +344,10 @@ object Reducer:
               anchor = anchor,
               builderId = builderId,
             )
-            (baseNext.copy(underConstruction = baseNext.underConstruction.updated(key, construction)), Vector(startedEvent))
+            (
+              baseNext.copy(underConstruction = baseNext.underConstruction.updated(key, construction)),
+              Vector(startedEvent),
+            )
       case _ =>
         (state, Vector(GameEvent.CommandRejected(owner, s"Not a building kind: ${kind.value}")))
   end startBuilding
@@ -391,7 +398,10 @@ object Reducer:
           specOpt.filter(_.isBuilding) match
             case Some(spec) =>
               val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
-              (clearFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles), state.obstacleVersion + OneStep)
+              (
+                clearFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles),
+                state.obstacleVersion + OneStep,
+              )
             case None =>
               (state.dynamicBlocked, state.obstacleVersion)
         val nextState: GameState = state.copy(

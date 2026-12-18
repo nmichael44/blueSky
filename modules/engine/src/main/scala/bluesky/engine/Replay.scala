@@ -59,7 +59,7 @@ object RecordingCommandSource:
   end wrap
 end RecordingCommandSource
 
-/** Verifies that replaying a `ReplayLog` through pure `Simulation.runScript` reproduces `expectedFinalState` bit-for-bit. */
+/** Verifies that replaying a `ReplayLog` via `Simulation.runScript` reproduces `expectedFinalState` bit-for-bit. */
 object ReplayVerifier:
 
   def replay(initialState: GameState, rules: GameRules, log: ReplayLog): GameState =

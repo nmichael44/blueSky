@@ -73,8 +73,16 @@ final class ParallelStepperSuite extends CatsEffectSuite:
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> (p1Spawns ++ p2Spawns),
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(p1Ids, UnitOrder.MoveTo(Vec2.fromInts(26, 10)), queued = false)),
-        PlayerCommand(Tick(1L), player2, CommandPayload.IssueOrder(p2Ids, UnitOrder.MoveTo(Vec2.fromInts(6, 10)), queued = false)),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(p1Ids, UnitOrder.MoveTo(Vec2.fromInts(26, 10)), queued = false),
+        ),
+        PlayerCommand(
+          Tick(1L),
+          player2,
+          CommandPayload.IssueOrder(p2Ids, UnitOrder.MoveTo(Vec2.fromInts(6, 10)), queued = false),
+        ),
       ),
     )
 

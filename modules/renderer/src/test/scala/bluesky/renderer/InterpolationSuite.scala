@@ -19,9 +19,21 @@ final class InterpolationSuite extends FunSuite:
   private val radius: Fixed = Fixed.Half
 
   test("computeAlpha clamps cleanly to [0.0, 1.0]"):
-    assertEqualsDouble(Interpolation.computeAlpha(TickStartNanos - 10L, TickStartNanos, TickDurationNanos), 0.0, Tolerance)
-    assertEqualsDouble(Interpolation.computeAlpha(TickStartNanos + HalfTickNanos, TickStartNanos, TickDurationNanos), 0.5, Tolerance)
-    assertEqualsDouble(Interpolation.computeAlpha(TickStartNanos + TickDurationNanos * 3L, TickStartNanos, TickDurationNanos), 1.0, Tolerance)
+    assertEqualsDouble(
+      Interpolation.computeAlpha(TickStartNanos - 10L, TickStartNanos, TickDurationNanos),
+      0.0,
+      Tolerance,
+    )
+    assertEqualsDouble(
+      Interpolation.computeAlpha(TickStartNanos + HalfTickNanos, TickStartNanos, TickDurationNanos),
+      0.5,
+      Tolerance,
+    )
+    assertEqualsDouble(
+      Interpolation.computeAlpha(TickStartNanos + TickDurationNanos * 3L, TickStartNanos, TickDurationNanos),
+      1.0,
+      Tolerance,
+    )
 
   test("interpolatedPosition linearly blends between previous and current state"):
     val prevBase: EntityBase = EntityBase(kind, owner, Transform(Vec2.fromInts(2, 4), Fixed.Zero, radius))

@@ -94,7 +94,11 @@ final class SkirmishBotSuite extends CatsEffectSuite:
 
   test("FogView hides unseen enemy units while preserving friendly units and resources"):
     val spawns: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 2), 1000)),
+      PlayerCommand(
+        Tick.Zero,
+        PlayerId.Neutral,
+        CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 2), 1000),
+      ),
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(3, 3))),
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(20, 20))),
     )
@@ -106,7 +110,11 @@ final class SkirmishBotSuite extends CatsEffectSuite:
 
   test("SkirmishBot.decide orders idle workers to mine, trains Marines, and launches AttackMove waves"):
     val spawns: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6), 1000)),
+      PlayerCommand(
+        Tick.Zero,
+        PlayerId.Neutral,
+        CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6), 1000),
+      ),
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(11, 6))),
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 6))),
@@ -132,8 +140,16 @@ final class SkirmishBotSuite extends CatsEffectSuite:
 
   test("concurrent AI vs AI fibers with ParallelStepper and RecordingCommandSource replay bit-identically"):
     val initialSpawns: Vector[PlayerCommand] = Vector(
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6), 1500)),
-      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(21, 16), 1500)),
+      PlayerCommand(
+        Tick.Zero,
+        PlayerId.Neutral,
+        CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 6), 1500),
+      ),
+      PlayerCommand(
+        Tick.Zero,
+        PlayerId.Neutral,
+        CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(21, 16), 1500),
+      ),
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(6, 11))),
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 6))),
@@ -152,8 +168,18 @@ final class SkirmishBotSuite extends CatsEffectSuite:
         _ <- initialSpawns.traverse_(queue.submit)
         recorder <- RecordingCommandSource.wrap[IO](Seed, queue)
         engine <- SimulationEngine.createParallel[IO](freshMatch, rules, recorder, shardSize = 4)
-        bot1 = SkirmishBot[IO](BotConfig(player1, Vec2.fromInts(18, 16), attackWaveSize = 2, thinkInterval = 250.millis), rules, engine, queue)
-        bot2 = SkirmishBot[IO](BotConfig(player2, Vec2.fromInts(6, 6), attackWaveSize = 2, thinkInterval = 250.millis), rules, engine, queue)
+        bot1 = SkirmishBot[IO](
+          BotConfig(player1, Vec2.fromInts(18, 16), attackWaveSize = 2, thinkInterval = 250.millis),
+          rules,
+          engine,
+          queue,
+        )
+        bot2 = SkirmishBot[IO](
+          BotConfig(player2, Vec2.fromInts(6, 6), attackWaveSize = 2, thinkInterval = 250.millis),
+          rules,
+          engine,
+          queue,
+        )
         f1 <- bot1.runUntilMatchEnds.start
         f2 <- bot2.runUntilMatchEnds.start
         finalState <- engine.runTicks(AiMatchTicks).guarantee(f1.cancel >> f2.cancel)

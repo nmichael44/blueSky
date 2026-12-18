@@ -114,7 +114,11 @@ final class NetworkCommandSourceSuite extends CatsEffectSuite:
             PlayerCommand(
               Tick.Zero,
               player1,
-              CommandPayload.IssueOrder(Vector(EntityId(1)), UnitOrder.AttackMove(Vec2.fromInts(11, 8)), queued = false),
+              CommandPayload.IssueOrder(
+                Vector(EntityId(1)),
+                UnitOrder.AttackMove(Vec2.fromInts(11, 8)),
+                queued = false,
+              ),
             ),
           )
           final1 <- eng1.runTicks(MatchTicks - 10L)

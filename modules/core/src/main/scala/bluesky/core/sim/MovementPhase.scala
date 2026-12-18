@@ -49,7 +49,8 @@ object MovementPhase:
         (order.tag: @switch) match
           case UnitOrder.TagMoveTo     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
           case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
-          case UnitOrder.TagAttack     => state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
+          case UnitOrder.TagAttack =>
+            state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
           case _                       => None
       targetOpt.foreach: target =>
         state.entities.get(rawId).foreach: base =>
@@ -96,7 +97,22 @@ object MovementPhase:
         (activeTag: @switch) match
           case UnitOrder.TagMoveTo =>
             val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.MoveTo].target
-            stepToward(rawId, base, spec, target, queue, popOnArrival = true, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
+            stepToward(
+              rawId,
+              base,
+              spec,
+              target,
+              queue,
+              popOnArrival = true,
+              maxStep,
+              sepForce,
+              state,
+              rules,
+              flowFields,
+              transformUpdates,
+              velocityUpdates,
+              orderUpdates,
+            )
 
           case UnitOrder.TagAttackMove =>
             val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.AttackMove].target
@@ -104,23 +120,70 @@ object MovementPhase:
               spec.weapon.flatMap(w => CombatPhase.findNearestEnemy(base, w.acquisitionRange, state))
             engagedEnemy match
               case Some((_, enemyBase)) =>
-                val weaponRange: Fixed = spec.weapon.map(_.range).getOrElse(Fixed.Zero) + base.transform.radius + enemyBase.transform.radius
+                val weaponRange: Fixed =
+                  spec.weapon.map(_.range).getOrElse(Fixed.Zero) + base.transform.radius + enemyBase.transform.radius
                 if base.transform.position.distanceSquaredTo(enemyBase.transform.position) <= weaponRange.squared then
                   velocityUpdates += (rawId -> Vec2.Zero)
                 else
-                  stepToward(rawId, base, spec, enemyBase.transform.position, queue, popOnArrival = false, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
+                  stepToward(
+                    rawId,
+                    base,
+                    spec,
+                    enemyBase.transform.position,
+                    queue,
+                    popOnArrival = false,
+                    maxStep,
+                    sepForce,
+                    state,
+                    rules,
+                    flowFields,
+                    transformUpdates,
+                    velocityUpdates,
+                    orderUpdates,
+                  )
               case None =>
-                stepToward(rawId, base, spec, target, queue, popOnArrival = true, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
+                stepToward(
+                  rawId,
+                  base,
+                  spec,
+                  target,
+                  queue,
+                  popOnArrival = true,
+                  maxStep,
+                  sepForce,
+                  state,
+                  rules,
+                  flowFields,
+                  transformUpdates,
+                  velocityUpdates,
+                  orderUpdates,
+                )
 
           case UnitOrder.TagAttack =>
             val targetId: EntityId = queue.current.get.asInstanceOf[UnitOrder.Attack].targetId
             state.entityOf(targetId) match
               case Some(targetBase) if state.vitals.get(targetId.value).exists(_.isAlive) =>
-                val weaponRange: Fixed = spec.weapon.map(_.range).getOrElse(Fixed.Zero) + base.transform.radius + targetBase.transform.radius
+                val weaponRange: Fixed =
+                  spec.weapon.map(_.range).getOrElse(Fixed.Zero) + base.transform.radius + targetBase.transform.radius
                 if base.transform.position.distanceSquaredTo(targetBase.transform.position) <= weaponRange.squared then
                   velocityUpdates += (rawId -> Vec2.Zero)
                 else
-                  stepToward(rawId, base, spec, targetBase.transform.position, queue, popOnArrival = false, maxStep, sepForce, state, rules, flowFields, transformUpdates, velocityUpdates, orderUpdates)
+                  stepToward(
+                    rawId,
+                    base,
+                    spec,
+                    targetBase.transform.position,
+                    queue,
+                    popOnArrival = false,
+                    maxStep,
+                    sepForce,
+                    state,
+                    rules,
+                    flowFields,
+                    transformUpdates,
+                    velocityUpdates,
+                    orderUpdates,
+                  )
               case _ =>
                 orderUpdates += (rawId -> queue.pop)
                 velocityUpdates += (rawId -> Vec2.Zero)
@@ -128,7 +191,15 @@ object MovementPhase:
           case _ =>
             if !sepForce.isZero then
               val idleStep: Vec2 = (sepForce * (maxStep * IdleSeparationScale)).clampLength(maxStep)
-              val movedPos: Vec2 = resolveMove(base.transform.position, idleStep, base.transform.radius, spec.layer, rules.map, state.dynamicBlocked)
+              val movedPos: Vec2 =
+                resolveMove(
+                  base.transform.position,
+                  idleStep,
+                  base.transform.radius,
+                  spec.layer,
+                  rules.map,
+                  state.dynamicBlocked,
+                )
               val actualVel: Vec2 = movedPos - base.transform.position
               if !actualVel.isZero then
                 transformUpdates += (rawId -> base.transform.copy(position = movedPos))
@@ -173,7 +244,15 @@ object MovementPhase:
           val distToTarget: Fixed = toTarget.length
           val stepLen: Fixed = Fixed.min(maxStep, distToTarget)
           dir * stepLen
-      val movedPos: Vec2 = resolveMove(base.transform.position, stepVec, base.transform.radius, spec.layer, rules.map, state.dynamicBlocked)
+      val movedPos: Vec2 =
+        resolveMove(
+          base.transform.position,
+          stepVec,
+          base.transform.radius,
+          spec.layer,
+          rules.map,
+          state.dynamicBlocked,
+        )
       val actualVel: Vec2 = movedPos - base.transform.position
       if !actualVel.isZero then
         transformUpdates += (rawId -> base.transform.copy(position = movedPos))
@@ -238,7 +317,8 @@ object MovementPhase:
     rules: GameRules,
   ): Vec2 =
     val queryRadius: Fixed = selfBase.transform.radius + SeparationMargin
-    val neighbors: Vector[EntityId] = state.spatialGrid.queryRadius(selfBase.transform.position, queryRadius, state.entities)
+    val neighbors: Vector[EntityId] =
+      state.spatialGrid.queryRadius(selfBase.transform.position, queryRadius, state.entities)
 
     var forceX: Fixed = Fixed.Zero
     var forceY: Fixed = Fixed.Zero
@@ -296,7 +376,10 @@ object MovementPhase:
             if !delta.y.isZero && canOccupy(slideY, radius, map, dynamicBlocked) then slideY
             else if !canOccupy(origin, radius, map, dynamicBlocked) then
               val targetTile: TileCoord = map.worldToTile(fullTarget)
-              if map.isWalkable(targetTile.x, targetTile.y) && !dynamicBlocked.contains(map.indexOf(targetTile.x, targetTile.y)) then
+              val isTargetPassable: Boolean =
+                map.isWalkable(targetTile.x, targetTile.y) &&
+                  !dynamicBlocked.contains(map.indexOf(targetTile.x, targetTile.y))
+              if isTargetPassable then
                 fullTarget
               else origin
             else origin

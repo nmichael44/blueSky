@@ -87,14 +87,16 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         val (spatialDeltas, spatialEvents) = SpatialPhase.run(afterRes, rules)
         val (afterSpatial, spatialReduceEvents) = Reducer.applyDeltas(afterRes, spatialDeltas, rules)
         val midEvents: Vector[GameEvent] =
-          combatUnitEvents ++ projEvents ++ combatReduceEvents ++ resEvents ++ resReduceEvents ++ spatialEvents ++ spatialReduceEvents
+          combatUnitEvents ++ projEvents ++ combatReduceEvents ++
+            resEvents ++ resReduceEvents ++ spatialEvents ++ spatialReduceEvents
         (afterSpatial, midEvents)
       (afterSpatial, midEvents) = afterSpatialResult
 
       visionGrids <- computeVisionParallel(afterSpatial, rules)
 
       finalResult <- sync.delay:
-        val (afterVision, visionEvents) = Reducer.applyDeltas(afterSpatial, Vector(WorldDelta.SetFogOfWar(visionGrids)), rules)
+        val (afterVision, visionEvents) =
+          Reducer.applyDeltas(afterSpatial, Vector(WorldDelta.SetFogOfWar(visionGrids)), rules)
         val (finalState, tickEvents) = Reducer.applyDeltas(afterVision, Vector(WorldDelta.AdvanceTick), rules)
         (finalState, events1 ++ moveEvents ++ midEvents ++ visionEvents ++ tickEvents)
     yield finalResult

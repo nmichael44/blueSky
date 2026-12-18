@@ -85,7 +85,7 @@ object CommandCard:
   val PanelWidth: Double = PanelPadding * Two + Columns * ButtonWidth + (Columns - 1) * ButtonGap
   val PanelHeight: Double = PanelPadding * Two + HeaderHeight + Rows * ButtonHeight + (Rows - 1) * ButtonGap
 
-  /** Computes the snapped top-left `TileCoord` anchor centering a `footprintTiles x footprintTiles` building under `(wx, wy)`. */
+  /** Computes the snapped top-left `TileCoord` centering a square `footprintTiles` building under `(wx, wy)`. */
   def placementAnchorFor(worldX: Double, worldY: Double, footprintTiles: Int): TileCoord =
     val offset: Double = footprintTiles.toDouble * Half - Half
     TileCoord(math.floor(worldX - offset).toInt, math.floor(worldY - offset).toInt)
@@ -187,7 +187,15 @@ object CommandCard:
                   val hasMobile: Boolean = selectedOwned.exists((_, _, s) => !s.isBuilding)
                   if hasMobile then
                     val btns: Vector[CardButton] = Vector(
-                      CardButton(KeyCode.A, "A", "Attack-Move", "A + LMB", None, enabled = true, CardAction.ArmAttackMove),
+                      CardButton(
+                        KeyCode.A,
+                        "A",
+                        "Attack-Move",
+                        "A + LMB",
+                        None,
+                        enabled = true,
+                        CardAction.ArmAttackMove,
+                      ),
                       CardButton(KeyCode.S, "S", "Stop", "", None, enabled = true, CardAction.StopSelected),
                     )
                     (s"Squad (${selectedOwned.size})", btns)
