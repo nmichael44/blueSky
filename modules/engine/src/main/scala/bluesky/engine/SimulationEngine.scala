@@ -45,14 +45,12 @@ final class SimulationEngine[F[_]: { Temporal as temporal }] private (
       _ <- stepOnce
       now <- temporal.monotonic
       remaining: FiniteDuration = deadline - now
-      nextDeadline <-
+      nextBase <-
         if remaining > Duration.Zero then
-          temporal.sleep(remaining).as(deadline + tickDuration)
-        else if now - deadline > maxCatchUpLag then
-          temporal.pure(now + tickDuration)
+          temporal.sleep(remaining).as(deadline)
         else
-          temporal.pure(deadline + tickDuration)
-    yield nextDeadline
+          temporal.pure(if now - deadline > maxCatchUpLag then now else deadline)
+    yield nextBase + tickDuration
   end stepUntilDeadline
 
   /** Runs exactly `count` fixed-timestep ticks and returns the resulting `GameState`. */
