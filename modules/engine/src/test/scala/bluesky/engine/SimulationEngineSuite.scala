@@ -15,6 +15,15 @@ final class SimulationEngineSuite extends CatsEffectSuite:
   private inline val ExpectedElapsedMillis = 5000L
   private inline val EventBufferSize = 64
   private inline val RiflemanHp = 45
+  private inline val OverrunTestTicks = 10L
+  private inline val OverrunTickIndex = 2L
+  private inline val OverrunDelayMillis = 65L
+  private inline val ExpectedOverrunElapsedMillis = 500L
+  private inline val StallTestTicks = 6L
+  private inline val StallTickIndex = 2L
+  private inline val StallDelayMillis = 500L
+  private inline val ExpectedStallElapsedMillis = 750L
+  private inline val ExpectedNormalStepMillis = 50L
 
   private val player1: PlayerId = PlayerId(1)
   private val riflemanKind: UnitKindId = UnitKindId(1)
@@ -103,5 +112,50 @@ final class SimulationEngineSuite extends CatsEffectSuite:
 
     TestControl.executeEmbed(engineProgram).map: actualState =>
       assertEquals(actualState, expectedState)
+
+  test("monotonic deadline pacing absorbs minor tick overruns with zero cumulative drift"):
+    val delayedSource: CommandSource[IO] = (tick: Tick) =>
+      if tick.value == OverrunTickIndex then IO.sleep(OverrunDelayMillis.millis).as(Vector.empty)
+      else IO.pure(Vector.empty)
+
+    val program: IO[Long] =
+      for
+        start <- IO.monotonic
+        engine <- SimulationEngine.create[IO](initialMatch, rules, delayedSource)
+        _ <- engine.runTicks(OverrunTestTicks)
+        endTime <- IO.monotonic
+      yield (endTime - start).toMillis
+
+    TestControl.executeEmbed(program).map: elapsedMs =>
+      assertEquals(elapsedMs, ExpectedOverrunElapsedMillis)
+
+  test("monotonic deadline pacing resyncs after a long stall instead of bursting catch-up ticks"):
+    val stalledSource: CommandSource[IO] = (tick: Tick) =>
+      if tick.value == StallTickIndex then IO.sleep(StallDelayMillis.millis).as(Vector.empty)
+      else IO.pure(Vector.empty)
+
+    val program: IO[(Long, Vector[Long])] =
+      for
+        start <- IO.monotonic
+        tickTimesRef <- IO.ref(Vector.empty[Long])
+        onAdvance: (GameState => IO[Unit]) = _ =>
+          IO.monotonic.flatMap(now => tickTimesRef.update(_ :+ (now - start).toMillis))
+        engine <- SimulationEngine.create[IO](
+          initialState = initialMatch,
+          rules = rules,
+          commandSource = stalledSource,
+          onStateAdvanced = Some(onAdvance),
+        )
+        _ <- engine.runTicks(StallTestTicks)
+        endTime <- IO.monotonic
+        times <- tickTimesRef.get
+      yield ((endTime - start).toMillis, times)
+
+    TestControl.executeEmbed(program).map: (elapsedMs, tickTimesMs) =>
+      assertEquals(elapsedMs, ExpectedStallElapsedMillis)
+      assertEquals(tickTimesMs.size, StallTestTicks.toInt)
+      // Ticks after the 500 ms stall resume normal 50 ms cadence (no multi-tick fast-forward burst)
+      assertEquals(tickTimesMs(4) - tickTimesMs(3), ExpectedNormalStepMillis)
+      assertEquals(tickTimesMs(5) - tickTimesMs(4), ExpectedNormalStepMillis)
 
 end SimulationEngineSuite
