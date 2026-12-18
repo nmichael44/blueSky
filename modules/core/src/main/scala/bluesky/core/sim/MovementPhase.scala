@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ FlowField, StaticMap }
+import bluesky.core.world.{ FlowField, FlowFieldCache, StaticMap }
 import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
 
@@ -63,13 +63,52 @@ object MovementPhase:
     builder.result().sortBy(c => (c.y, c.x))
   end collectGoals
 
-  /** Computes all required flow fields sequentially (used by pure `Simulation.step`). */
+  /** Partitions required `goals` into cached `FlowField` hits and uncached misses for `state.obstacleVersion`. */
+  def partitionCachedGoals(
+    goals: Vector[TileCoord],
+    state: GameState,
+    rules: GameRules,
+  ): (Map[TileCoord, FlowField], Vector[TileCoord]) =
+    val hits = Map.newBuilder[TileCoord, FlowField]
+    val misses = Vector.newBuilder[TileCoord]
+    val cache: FlowFieldCache = state.flowFieldCache
+    val version: Int = state.obstacleVersion
+    val map: StaticMap = rules.map
+
+    goals.foreach: goal =>
+      val key: Int = map.indexOf(goal.x, goal.y)
+      cache.get(key, version) match
+        case Some(field) => hits += (goal -> field)
+        case None        => misses += goal
+
+    (hits.result(), misses.result())
+  end partitionCachedGoals
+
+  /** Computes uncached flow fields sequentially, reusing valid entries from `state.flowFieldCache`. */
+  def resolveFlowFieldsSequential(
+    goals: Vector[TileCoord],
+    state: GameState,
+    rules: GameRules,
+  ): (Map[TileCoord, FlowField], Option[FlowFieldCache]) =
+    val (hits, misses) = partitionCachedGoals(goals, state, rules)
+    if misses.isEmpty then (hits, None)
+    else
+      val passable: IArray[Boolean] = FlowField.buildPassabilityMask(rules.map, state.dynamicBlocked)
+      val computed: Vector[(TileCoord, FlowField)] =
+        misses.map(goal => goal -> FlowField.computeWithMask(rules.map, passable, goal))
+      val activeKeys: Vector[Int] = goals.map(g => rules.map.indexOf(g.x, g.y))
+      val updatedCache: FlowFieldCache =
+        state.flowFieldCache.putAll(state.obstacleVersion, state.tick.value, computed, activeKeys, rules.map)
+      (hits ++ computed, Some(updatedCache))
+  end resolveFlowFieldsSequential
+
+  /** Computes all required flow fields sequentially (reusing valid cache entries). */
   def computeFlowFieldsSequential(
     goals: Vector[TileCoord],
     state: GameState,
     rules: GameRules,
   ): Map[TileCoord, FlowField] =
-    goals.iterator.map(goal => goal -> FlowField.compute(rules.map, state.dynamicBlocked, goal)).toMap
+    resolveFlowFieldsSequential(goals, state, rules)._1
   end computeFlowFieldsSequential
 
   /** Runs movement and local separation for a deterministic slice of entity IDs. */
@@ -277,10 +316,14 @@ object MovementPhase:
   /** Sequential entry point used by pure `Simulation.step`. */
   def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
     val goals: Vector[TileCoord] = collectGoals(state, rules)
-    val flowFields: Map[TileCoord, FlowField] = computeFlowFieldsSequential(goals, state, rules)
+    val (flowFields, updatedCacheOpt) = resolveFlowFieldsSequential(goals, state, rules)
     val allIds: Vector[Int] = state.entities.keysIterator.toVector
     val result: MovementShardResult = runShard(allIds, state, rules, flowFields)
-    (mergeShards(Vector(result)), Vector.empty)
+    val moveDeltas: Vector[WorldDelta] = mergeShards(Vector(result))
+    val allDeltas: Vector[WorldDelta] = updatedCacheOpt match
+      case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
+      case None        => moveDeltas
+    (allDeltas, Vector.empty)
   end run
 
   private def computeMoveDirection(

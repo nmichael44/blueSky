@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.StaticMap
+import bluesky.core.world.{ FlowFieldCache, StaticMap }
 import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
 
@@ -213,6 +213,10 @@ object Reducer:
         val d: WorldDelta.SetFogOfWar = delta.asInstanceOf[WorldDelta.SetFogOfWar]
         (state.copy(fogOfWar = d.grids), Vector.empty)
 
+      case WorldDelta.TagSetFlowFieldCache =>
+        val d: WorldDelta.SetFlowFieldCache = delta.asInstanceOf[WorldDelta.SetFlowFieldCache]
+        (state.copy(flowFieldCache = d.cache), Vector.empty)
+
       case WorldDelta.TagSetWinner =>
         val d: WorldDelta.SetWinner = delta.asInstanceOf[WorldDelta.SetWinner]
         if state.winner.isEmpty then (state.copy(winner = Some(d.winner)), Vector(GameEvent.MatchWon(d.winner)))
@@ -241,16 +245,17 @@ object Reducer:
       case Some(spec) =>
         val entityId: EntityId = state.nextEntityId
         val key: Int = entityId.value
-        val (spawnPosition, updatedBlocked, updatedObstacleVer) =
+        val (spawnPosition, updatedBlocked, updatedObstacleVer, updatedCache) =
           if spec.isBuilding then
             val anchor: TileCoord = buildingAnchorFromCenter(position, spec.footprintTiles)
             (
               footprintCenter(anchor, spec.footprintTiles),
               markFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles),
               state.obstacleVersion + OneStep,
+              FlowFieldCache.Empty,
             )
           else
-            (position, state.dynamicBlocked, state.obstacleVersion)
+            (position, state.dynamicBlocked, state.obstacleVersion, state.flowFieldCache)
         val base: EntityBase = EntityBase(
           kind = kind,
           owner = owner,
@@ -297,6 +302,7 @@ object Reducer:
           harvesters = updatedHarvesters,
           producers = updatedProducers,
           dynamicBlocked = updatedBlocked,
+          flowFieldCache = updatedCache,
         )
         val event: GameEvent = GameEvent.EntitySpawned(entityId, kind, owner, spawnPosition)
         (nextState, Vector(event))
@@ -332,6 +338,7 @@ object Reducer:
             velocities = state.velocities.updated(key, Vec2.Zero),
             orders = state.orders.updated(key, OrderQueue.Empty),
             dynamicBlocked = updatedBlocked,
+            flowFieldCache = FlowFieldCache.Empty,
           )
           val startedEvent: GameEvent = GameEvent.BuildingStarted(entityId, kind, owner, anchor)
           if spec.buildTicks <= ZeroAmount then
@@ -394,16 +401,17 @@ object Reducer:
           else ZeroSupply
         val updatedPlayers: IntMap[PlayerState] =
           updatePlayer(state, base.owner, p => p.addSupplyUsed(supplyRefund).addSupplyCap(supplyCapLoss)).players
-        val (updatedBlocked, updatedObstacleVer) =
+        val (updatedBlocked, updatedObstacleVer, updatedCache) =
           specOpt.filter(_.isBuilding) match
             case Some(spec) =>
               val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
               (
                 clearFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles),
                 state.obstacleVersion + OneStep,
+                FlowFieldCache.Empty,
               )
             case None =>
-              (state.dynamicBlocked, state.obstacleVersion)
+              (state.dynamicBlocked, state.obstacleVersion, state.flowFieldCache)
         val nextState: GameState = state.copy(
           obstacleVersion = updatedObstacleVer,
           players = updatedPlayers,
@@ -417,6 +425,7 @@ object Reducer:
           producers = state.producers - key,
           underConstruction = state.underConstruction - key,
           dynamicBlocked = updatedBlocked,
+          flowFieldCache = updatedCache,
         )
         val event: GameEvent = GameEvent.EntityDestroyed(entityId, base.owner, base.transform.position)
         (nextState, Vector(event))

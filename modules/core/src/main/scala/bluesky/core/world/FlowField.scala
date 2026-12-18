@@ -2,6 +2,7 @@ package bluesky.core.world
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.TileCoord
+import java.util.Arrays
 import scala.collection.immutable.BitSet
 
 /** Immutable 2D vector flow field pointing every walkable tile downhill toward `goal`.
@@ -14,7 +15,7 @@ final class FlowField private (
   val height: Int,
   val goal: TileCoord,
   private val distances: IArray[Int],
-  private val directions: IArray[Vec2],
+  private val dirIndices: IArray[Byte],
 ):
   import FlowField.*
 
@@ -27,17 +28,19 @@ final class FlowField private (
   end distanceAt
 
   def directionAt(coord: TileCoord): Vec2 =
-    if inBounds(coord) then directions(indexOf(coord)) else Vec2.Zero
+    if inBounds(coord) then
+      val dirIdx: Int = dirIndices(indexOf(coord)).toInt
+      if dirIdx >= ZeroCoord then NeighborVec(dirIdx) else Vec2.Zero
+    else Vec2.Zero
   end directionAt
 
   /** Returns the lowest-cost neighbor tile from `coord`, or `None` at the goal or unreachable tiles. */
   def nextTileFrom(coord: TileCoord): Option[TileCoord] =
-    val dir: Vec2 = directionAt(coord)
-    if dir.isZero then None
-    else
-      val dx: Int = if dir.x.isPositive then StepOne else if dir.x.isNegative then -StepOne else ZeroCoord
-      val dy: Int = if dir.y.isPositive then StepOne else if dir.y.isNegative then -StepOne else ZeroCoord
-      Some(TileCoord(coord.x + dx, coord.y + dy))
+    if inBounds(coord) then
+      val dirIdx: Int = dirIndices(indexOf(coord)).toInt
+      if dirIdx < ZeroCoord then None
+      else Some(TileCoord(coord.x + NeighborDx(dirIdx), coord.y + NeighborDy(dirIdx)))
+    else None
   end nextTileFrom
 
   private def inBounds(coord: TileCoord): Boolean =
@@ -53,7 +56,7 @@ final class FlowField private (
         height == that.height &&
         goal == that.goal &&
         distances.sameElements(that.distances) &&
-        directions.sameElements(that.directions)
+        dirIndices.sameElements(that.dirIndices)
       case _ =>
         false
   end equals
@@ -77,27 +80,24 @@ object FlowField:
   private inline val DiagonalCost = 14
   private inline val GoalCost = 0
   private inline val UnreachableCost = Int.MaxValue
-  private inline val NeighborCount = 8
-  private inline val CardinalCount = 4
   private inline val MaxGoalSeedRing = 3
   private inline val InvSqrt2Raw = 46341L // round(65536 / sqrt(2))
+  private inline val DirNorth = 0
+  private inline val DirEast = 1
+  private inline val DirSouth = 2
+  private inline val DirWest = 3
+  private inline val DirNorthEast = 4
+  private inline val DirSouthEast = 5
+  private inline val DirSouthWest = 6
+  private inline val DirNorthWest = 7
 
+  private val NoDirection: Byte = -1
   private val InvSqrt2: Fixed = Fixed.fromRaw(InvSqrt2Raw)
   private val NegInvSqrt2: Fixed = -InvSqrt2
 
   // Deterministic 8-neighbor order: N, E, S, W, NE, SE, SW, NW
   private val NeighborDx: IArray[Int] = IArray(0, 1, 0, -1, 1, 1, -1, -1)
   private val NeighborDy: IArray[Int] = IArray(-1, 0, 1, 0, -1, 1, 1, -1)
-  private val NeighborCost: IArray[Int] = IArray(
-    OrthogonalCost,
-    OrthogonalCost,
-    OrthogonalCost,
-    OrthogonalCost,
-    DiagonalCost,
-    DiagonalCost,
-    DiagonalCost,
-    DiagonalCost,
-  )
   private val NeighborVec: IArray[Vec2] = IArray(
     Vec2(Fixed.Zero, Fixed.NegOne),
     Vec2(Fixed.One, Fixed.Zero),
@@ -109,6 +109,19 @@ object FlowField:
     Vec2(NegInvSqrt2, NegInvSqrt2),
   )
 
+  /** Precomputes a flat passability mask for `map` + `dynamicBlocked` so multiple flow fields can share it. */
+  def buildPassabilityMask(map: StaticMap, dynamicBlocked: BitSet): IArray[Boolean] =
+    val totalTiles: Int = map.width * map.height
+    val mask: Array[Boolean] = new Array[Boolean](totalTiles)
+    val tiles: IArray[Tile] = map.tiles
+    var i: Int = ZeroCoord
+    while i < totalTiles do
+      mask(i) = tiles(i).isWalkable
+      i += StepOne
+    dynamicBlocked.foreach: blockedIdx =>
+      if blockedIdx >= ZeroCoord && blockedIdx < totalTiles then mask(blockedIdx) = false
+    IArray.unsafeFromArray(mask)
+  end buildPassabilityMask
 
   /** Computes a deterministic flow field toward `goal` avoiding static and dynamic blocked tiles. */
   def compute(
@@ -116,29 +129,55 @@ object FlowField:
     dynamicBlocked: BitSet,
     goal: TileCoord,
   ): FlowField =
+    computeWithMask(map, buildPassabilityMask(map, dynamicBlocked), goal)
+  end compute
+
+  /** Computes a deterministic flow field using a precomputed passability mask (zero `BitSet` lookups in BFS). */
+  def computeWithMask(
+    map: StaticMap,
+    passable: IArray[Boolean],
+    goal: TileCoord,
+  ): FlowField =
     val width: Int = map.width
     val height: Int = map.height
     val totalTiles: Int = width * height
-    val dist: Array[Int] = Array.fill(totalTiles)(UnreachableCost)
-    val dirs: Array[Vec2] = Array.fill(totalTiles)(Vec2.Zero)
+    val dist: Array[Int] = new Array[Int](totalTiles)
+    val dirIdx: Array[Byte] = new Array[Byte](totalTiles)
+    Arrays.fill(dist, UnreachableCost)
+    Arrays.fill(dirIdx, NoDirection)
 
     if map.inBounds(goal) then
-      val queue: Array[Int] = new Array[Int](totalTiles)
+      val lastX: Int = width - StepOne
+      val lastY: Int = height - StepOne
+      val queueCap: Int = totalTiles + StepOne
+      val queue: Array[Int] = new Array[Int](queueCap)
       val inQueue: Array[Boolean] = new Array[Boolean](totalTiles)
       var head: Int = ZeroCoord
       var tail: Int = ZeroCoord
 
       def enqueueSeed(tx: Int, ty: Int): Unit =
-        if isPassable(map, dynamicBlocked, tx, ty) then
-          val idx: Int = map.indexOf(tx, ty)
-          if dist(idx) == UnreachableCost then
+        if tx >= ZeroCoord && tx < width && ty >= ZeroCoord && ty < height then
+          val idx: Int = ty * width + tx
+          if passable(idx) && dist(idx) == UnreachableCost then
             dist(idx) = GoalCost
             queue(tail) = idx
-            tail = (tail + StepOne) % totalTiles
+            tail += StepOne
+            if tail == queueCap then tail = ZeroCoord
             inQueue(idx) = true
       end enqueueSeed
 
-      if isPassable(map, dynamicBlocked, goal.x, goal.y) then
+      def relaxNeighbor(nIdx: Int, candidateDist: Int): Unit =
+        if candidateDist < dist(nIdx) then
+          dist(nIdx) = candidateDist
+          if !inQueue(nIdx) then
+            queue(tail) = nIdx
+            tail += StepOne
+            if tail == queueCap then tail = ZeroCoord
+            inQueue(nIdx) = true
+      end relaxNeighbor
+
+      val goalIdx: Int = goal.y * width + goal.x
+      if passable(goalIdx) then
         enqueueSeed(goal.x, goal.y)
       else
         // Goal tile is occupied (e.g. a building); seed from the nearest passable ring around it.
@@ -156,62 +195,100 @@ object FlowField:
 
       while head != tail do
         val currentIdx: Int = queue(head)
-        head = (head + StepOne) % totalTiles
+        head += StepOne
+        if head == queueCap then head = ZeroCoord
         inQueue(currentIdx) = false
 
-        val cx: Int = currentIdx % width
         val cy: Int = currentIdx / width
+        val cx: Int = currentIdx - cy * width
         val currentDist: Int = dist(currentIdx)
+        val orthoDist: Int = currentDist + OrthogonalCost
+        val diagDist: Int = currentDist + DiagonalCost
 
-        var n: Int = ZeroCoord
-        while n < NeighborCount do
-          val dx: Int = NeighborDx(n)
-          val dy: Int = NeighborDy(n)
-          val nx: Int = cx + dx
-          val ny: Int = cy + dy
+        val nIdxN: Int = currentIdx - width
+        val nIdxE: Int = currentIdx + StepOne
+        val nIdxS: Int = currentIdx + width
+        val nIdxW: Int = currentIdx - StepOne
 
-          val canStep: Boolean =
-            isPassable(map, dynamicBlocked, nx, ny) &&
-              (n < CardinalCount ||
-                (isPassable(map, dynamicBlocked, cx + dx, cy) && isPassable(map, dynamicBlocked, cx, cy + dy)))
-          if canStep then
-            val nIdx: Int = map.indexOf(nx, ny)
-            val candidateDist: Int = currentDist + NeighborCost(n)
-            if candidateDist < dist(nIdx) then
-              dist(nIdx) = candidateDist
-              if !inQueue(nIdx) then
-                queue(tail) = nIdx
-                tail = (tail + StepOne) % totalTiles
-                inQueue(nIdx) = true
-          n += StepOne
+        val passN: Boolean = cy > ZeroCoord && passable(nIdxN)
+        val passE: Boolean = cx < lastX && passable(nIdxE)
+        val passS: Boolean = cy < lastY && passable(nIdxS)
+        val passW: Boolean = cx > ZeroCoord && passable(nIdxW)
 
-      // Build unit direction vectors pointing to lowest-cost reachable neighbor
+        // Deterministic relaxation order: N, E, S, W, NE, SE, SW, NW
+        if passN then relaxNeighbor(nIdxN, orthoDist)
+        if passE then relaxNeighbor(nIdxE, orthoDist)
+        if passS then relaxNeighbor(nIdxS, orthoDist)
+        if passW then relaxNeighbor(nIdxW, orthoDist)
+        if passE && passN && passable(nIdxN + StepOne) then relaxNeighbor(nIdxN + StepOne, diagDist)
+        if passE && passS && passable(nIdxS + StepOne) then relaxNeighbor(nIdxS + StepOne, diagDist)
+        if passW && passS && passable(nIdxS - StepOne) then relaxNeighbor(nIdxS - StepOne, diagDist)
+        if passW && passN && passable(nIdxN - StepOne) then relaxNeighbor(nIdxN - StepOne, diagDist)
+
+      // Build compact direction indices pointing to lowest-cost reachable neighbor
       var y: Int = ZeroCoord
       while y < height do
+        val rowBase: Int = y * width
         var x: Int = ZeroCoord
         while x < width do
-          val idx: Int = map.indexOf(x, y)
+          val idx: Int = rowBase + x
           val myDist: Int = dist(idx)
           if myDist > GoalCost && myDist < UnreachableCost then
             var bestDist: Int = myDist
-            var bestDir: Vec2 = Vec2.Zero
-            var n: Int = ZeroCoord
-            while n < NeighborCount do
-              val dx: Int = NeighborDx(n)
-              val dy: Int = NeighborDy(n)
-              val nx: Int = x + dx
-              val ny: Int = y + dy
-              val canStep: Boolean =
-                isPassable(map, dynamicBlocked, nx, ny) &&
-                  (n < CardinalCount ||
-                    (isPassable(map, dynamicBlocked, x + dx, y) && isPassable(map, dynamicBlocked, x, y + dy)))
-              if canStep then
-                val nDist: Int = dist(map.indexOf(nx, ny))
-                if nDist < bestDist then
-                  bestDist = nDist
-                  bestDir = NeighborVec(n)
-              n += StepOne
-            dirs(idx) = bestDir
+            var bestDir: Int = NoDirection.toInt
+
+            val nIdxN: Int = idx - width
+            val nIdxE: Int = idx + StepOne
+            val nIdxS: Int = idx + width
+            val nIdxW: Int = idx - StepOne
+
+            val passN: Boolean = y > ZeroCoord && passable(nIdxN)
+            val passE: Boolean = x < lastX && passable(nIdxE)
+            val passS: Boolean = y < lastY && passable(nIdxS)
+            val passW: Boolean = x > ZeroCoord && passable(nIdxW)
+
+            if passN then
+              val d: Int = dist(nIdxN)
+              if d < bestDist then
+                bestDist = d
+                bestDir = DirNorth
+            if passE then
+              val d: Int = dist(nIdxE)
+              if d < bestDist then
+                bestDist = d
+                bestDir = DirEast
+            if passS then
+              val d: Int = dist(nIdxS)
+              if d < bestDist then
+                bestDist = d
+                bestDir = DirSouth
+            if passW then
+              val d: Int = dist(nIdxW)
+              if d < bestDist then
+                bestDist = d
+                bestDir = DirWest
+            if passE && passN && passable(nIdxN + StepOne) then
+              val d: Int = dist(nIdxN + StepOne)
+              if d < bestDist then
+                bestDist = d
+                bestDir = DirNorthEast
+            if passE && passS && passable(nIdxS + StepOne) then
+              val d: Int = dist(nIdxS + StepOne)
+              if d < bestDist then
+                bestDist = d
+                bestDir = DirSouthEast
+            if passW && passS && passable(nIdxS - StepOne) then
+              val d: Int = dist(nIdxS - StepOne)
+              if d < bestDist then
+                bestDist = d
+                bestDir = DirSouthWest
+            if passW && passN && passable(nIdxN - StepOne) then
+              val d: Int = dist(nIdxN - StepOne)
+              if d < bestDist then
+                bestDist = d
+                bestDir = DirNorthWest
+
+            dirIdx(idx) = bestDir.toByte
           x += StepOne
         y += StepOne
 
@@ -220,12 +297,8 @@ object FlowField:
       height = height,
       goal = goal,
       distances = IArray.unsafeFromArray(dist),
-      directions = IArray.unsafeFromArray(dirs),
+      dirIndices = IArray.unsafeFromArray(dirIdx),
     )
-  end compute
-
-  private def isPassable(map: StaticMap, dynamicBlocked: BitSet, x: Int, y: Int): Boolean =
-    map.isWalkable(x, y) && !dynamicBlocked.contains(map.indexOf(x, y))
-  end isPassable
+  end computeWithMask
 
 end FlowField

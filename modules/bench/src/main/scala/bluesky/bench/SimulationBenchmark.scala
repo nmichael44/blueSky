@@ -211,12 +211,16 @@ object SimulationBenchmark extends IOApp:
 
       val goals: Vector[TileCoord] = MovementPhase.collectGoals(afterEcon, rules)
       goalCountSum += goals.size.toLong
-      val flowFields: Map[TileCoord, FlowField] = MovementPhase.computeFlowFieldsSequential(goals, afterEcon, rules)
+      val (flowFields, updatedCacheOpt) = MovementPhase.resolveFlowFieldsSequential(goals, afterEcon, rules)
       val t3: Long = System.nanoTime()
 
       val allIds: Vector[Int] = afterEcon.entities.keysIterator.toVector
       val moveRes: MovementShardResult = MovementPhase.runShard(allIds, afterEcon, rules, flowFields)
-      val (afterMove, _) = Reducer.applyDeltas(afterEcon, MovementPhase.mergeShards(Vector(moveRes)), rules)
+      val moveDeltas: Vector[WorldDelta] = MovementPhase.mergeShards(Vector(moveRes))
+      val allMoveDeltas: Vector[WorldDelta] = updatedCacheOpt match
+        case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
+        case None        => moveDeltas
+      val (afterMove, _) = Reducer.applyDeltas(afterEcon, allMoveDeltas, rules)
       val t4: Long = System.nanoTime()
 
       val (combatDeltas, _) = CombatPhase.run(afterMove, rules)

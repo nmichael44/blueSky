@@ -2,7 +2,7 @@ package bluesky.engine
 
 import bluesky.core.model.{ GameRules, GameState, PlayerId, TileCoord }
 import bluesky.core.sim.*
-import bluesky.core.world.{ FlowField, VisionGrid }
+import bluesky.core.world.{ FlowField, FlowFieldCache, VisionGrid }
 import cats.{ Applicative, Parallel }
 import cats.effect.Sync
 import cats.syntax.flatMap.*
@@ -60,7 +60,8 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
       (afterEconomy, events1) = preMoveResult
 
       goals: Vector[TileCoord] = MovementPhase.collectGoals(afterEconomy, rules)
-      flowFields <- computeFlowFieldsParallel(goals, afterEconomy, rules)
+      flowResult <- computeFlowFieldsParallel(goals, afterEconomy, rules)
+      (flowFields, updatedCacheOpt) = flowResult
 
       entityIds: Vector[Int] = afterEconomy.entities.keysIterator.toVector
       moveShards: Vector[Vector[Int]] = entityIds.grouped(shardSize).toVector
@@ -68,7 +69,10 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
 
       afterMoveResult <- sync.delay:
         val moveDeltas: Vector[WorldDelta] = MovementPhase.mergeShards(moveShardResults)
-        Reducer.applyDeltas(afterEconomy, moveDeltas, rules)
+        val allMoveDeltas: Vector[WorldDelta] = updatedCacheOpt match
+          case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
+          case None        => moveDeltas
+        Reducer.applyDeltas(afterEconomy, allMoveDeltas, rules)
       (afterMove, moveEvents) = afterMoveResult
 
       combatEntityIds: Vector[Int] = afterMove.entities.keysIterator.toVector
@@ -106,13 +110,21 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
     goals: Vector[TileCoord],
     state: GameState,
     rules: GameRules,
-  ): F[Map[TileCoord, FlowField]] =
-    if goals.size <= SingleWorkItemThreshold then
-      sync.delay(MovementPhase.computeFlowFieldsSequential(goals, state, rules))
-    else
-      goals
-        .parTraverse(goal => sync.delay(goal -> FlowField.compute(rules.map, state.dynamicBlocked, goal)))
-        .map(_.toMap)
+  ): F[(Map[TileCoord, FlowField], Option[FlowFieldCache])] =
+    sync.defer:
+      val (hits, misses) = MovementPhase.partitionCachedGoals(goals, state, rules)
+      if misses.isEmpty then sync.pure((hits, None))
+      else if misses.size <= SingleWorkItemThreshold then
+        sync.delay(MovementPhase.resolveFlowFieldsSequential(goals, state, rules))
+      else
+        val passable: IArray[Boolean] = FlowField.buildPassabilityMask(rules.map, state.dynamicBlocked)
+        misses
+          .parTraverse(goal => sync.delay(goal -> FlowField.computeWithMask(rules.map, passable, goal)))
+          .map: computed =>
+            val activeKeys: Vector[Int] = goals.map(g => rules.map.indexOf(g.x, g.y))
+            val updatedCache: FlowFieldCache =
+              state.flowFieldCache.putAll(state.obstacleVersion, state.tick.value, computed, activeKeys, rules.map)
+            (hits ++ computed, Some(updatedCache))
   end computeFlowFieldsParallel
 
   private def runMovementShardsParallel(
