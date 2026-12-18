@@ -4,7 +4,6 @@ import bluesky.core.model.{ GameRules, GameState }
 import bluesky.core.sim.GameEvent
 import cats.Parallel
 import cats.effect.{ Async, Temporal }
-import cats.syntax.applicative.*
 import cats.syntax.flatMap.*
 import cats.syntax.foldable.*
 import cats.syntax.functor.*
@@ -22,6 +21,8 @@ final class SimulationEngine[F[_]: { Temporal as temporal }] private (
 ):
   import SimulationEngine.*
 
+  private val maxCatchUpLag: FiniteDuration = tickDuration * MaxCatchUpTicks
+
   val currentState: F[GameState] = snapshots.get.map(_.current)
 
   /** Advances the simulation by one logical tick, publishing the snapshot and domain events. */
@@ -38,30 +39,41 @@ final class SimulationEngine[F[_]: { Temporal as temporal }] private (
     yield next
   end stepOnce
 
-  /** Advances one tick and sleeps any remaining time within the fixed tick budget. */
-  private val stepPaced: F[GameState] =
+  /** Advances one tick, sleeps until `deadline` if ahead, and returns the next tick's monotonic deadline. */
+  private def stepUntilDeadline(deadline: FiniteDuration): F[FiniteDuration] =
     for
-      start <- temporal.monotonic
-      next <- stepOnce
-      endTime <- temporal.monotonic
-      elapsed: FiniteDuration = endTime - start
-      remaining: FiniteDuration = tickDuration - elapsed
-      _ <- temporal.sleep(remaining).whenA(remaining > Duration.Zero)
-    yield next
-  end stepPaced
+      _ <- stepOnce
+      now <- temporal.monotonic
+      remaining: FiniteDuration = deadline - now
+      nextDeadline <-
+        if remaining > Duration.Zero then
+          temporal.sleep(remaining).as(deadline + tickDuration)
+        else if now - deadline > maxCatchUpLag then
+          temporal.pure(now + tickDuration)
+        else
+          temporal.pure(deadline + tickDuration)
+    yield nextDeadline
+  end stepUntilDeadline
 
   /** Runs exactly `count` fixed-timestep ticks and returns the resulting `GameState`. */
   def runTicks(count: Long): F[GameState] =
-    def loop(remaining: Long): F[GameState] =
+    def loop(remaining: Long, deadline: FiniteDuration): F[GameState] =
       if remaining <= ZeroTicks then currentState
-      else stepPaced >> loop(remaining - OneTick)
+      else stepUntilDeadline(deadline).flatMap(nextDeadline => loop(remaining - OneTick, nextDeadline))
     end loop
 
-    loop(count)
+    if count <= ZeroTicks then currentState
+    else temporal.monotonic.flatMap(start => loop(count, start + tickDuration))
   end runTicks
 
   /** Runs the fixed-timestep simulation loop continuously until cancelled. */
-  val runForever: F[Nothing] = stepPaced.foreverM
+  val runForever: F[Nothing] =
+    def loop(deadline: FiniteDuration): F[Nothing] =
+      stepUntilDeadline(deadline).flatMap(loop)
+    end loop
+
+    temporal.monotonic.flatMap(start => loop(start + tickDuration))
+  end runForever
 
 end SimulationEngine
 
@@ -71,6 +83,7 @@ object SimulationEngine:
   private inline val TickMillis = MillisPerSecond / TicksPerSecond
   private inline val ZeroTicks = 0L
   private inline val OneTick = 1L
+  private inline val MaxCatchUpTicks = 2L
 
   val DefaultTickDuration: FiniteDuration = TickMillis.millis
 
