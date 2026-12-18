@@ -22,7 +22,6 @@ object Fixed:
   private inline val DivFastMin = Long.MinValue >> FractionalBits
   private inline val SqrtFastMax = Long.MaxValue >> FractionalBits
   private inline val LongBits = 64
-  private inline val ZeroInt = 0
   private inline val ParityMask = 1
   private inline val SqrtOneBit = 1L
   private inline val SqrtOddSeedBase = 3L
@@ -146,13 +145,13 @@ object Fixed:
     val bitLength: Int = LongBits - java.lang.Long.numberOfLeadingZeros(n)
     val halfBits: Int = bitLength >>> ShiftOne
     var x: Long =
-      if (bitLength & ParityMask) == ZeroInt then SqrtOneBit << halfBits
+      if (bitLength & ParityMask) == 0 then SqrtOneBit << halfBits
       else (SqrtOddSeedBase << halfBits) >>> ShiftOne
     x = (x + n / x) >>> ShiftOne
     x = (x + n / x) >>> ShiftOne
     x = (x + n / x) >>> ShiftOne
     x = (x + n / x) >>> ShiftOne
-    if java.lang.Long.compareUnsigned(x * x, n) > ZeroInt then x - OneLong else x
+    if java.lang.Long.compareUnsigned(x * x, n) > 0 then x - OneLong else x
   end isqrtLong
 
   private def isqrtBigInt(n: BigInt): Long =
