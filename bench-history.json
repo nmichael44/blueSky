@@ -193,5 +193,44 @@
       "visionGrid": 0.4796,
       "total": 5.9611
     }
+  },
+  {
+    "sha": "21db1056d6ba2527329d25619a395d64b68aba60",
+    "shortSha": "21db105",
+    "date": "2026-12-19T01:19:03+02:00",
+    "message": "perf(core): avoid redundant sqrt calls in MovementPhase (#41)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 531,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-3894047419916616677",
+    "sequential": {
+      "avgMs": 2.8623,
+      "p50Ms": 2.5075,
+      "p95Ms": 4.1608,
+      "p99Ms": 10.7452,
+      "maxMs": 13.1613
+    },
+    "parallel": {
+      "avgMs": 2.3586,
+      "p50Ms": 1.8699,
+      "p95Ms": 5.4444,
+      "p99Ms": 7.3817,
+      "maxMs": 7.6937
+    },
+    "phasesMs": {
+      "command": 0.0212,
+      "economy": 0.1049,
+      "flowFields": 0.4244,
+      "movement": 1.561,
+      "combat": 0.8455,
+      "resolution": 0.1095,
+      "spatialGrid": 0.0427,
+      "visionGrid": 0.3033,
+      "total": 3.4126
+    }
   }
 ]
