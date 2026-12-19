@@ -114,14 +114,14 @@ Zero-overhead type safety via Scala 3 `opaque type`:
 - `opaque type PlayerId = Int` (`0` = Neutral, `1..N` = Players)
 - `opaque type UnitKindId = Int`
 - `opaque type AbilityId = Int`
-- `opaque type Tick = Long`
+- `opaque type Tick = Long` (`Tick.TicksPerSecond = 20` / `Tick.TicksPerSecondFixed` as the single simulation rate source of truth)
 - `opaque type Fixed = Long` (48.16 fixed-point: `1.0 == 65536L`, precision `~0.000015`)
 
 ### 4.2 Static Blueprints (`GameRules`) vs. Dynamic State (`GameState`)
 - **`GameRules` (Immutable, loaded once per match):**
-  - `unitSpecs: IntMap[UnitSpec]` (max HP, shield, energy, armor, move speed, radius, sight range, precomputed shared unboxed `sightMask: IArray[Int]` interned across unit types in `GameRules.fromSpecs`, movement layer, weapon spec, mineral/gas cost, supply cost/provided, build time, building footprint, prerequisites, plus `UnitSpec.Resource` sentinel for neutral resource nodes).
+  - `unitSpecs: IntMap[UnitSpec]` (max HP, shield, energy, armor, move speed, radius, sight range, `visionElevationBonus`, precomputed shared unboxed `sightMask: IArray[Int]` interned across unit types in `GameRules.fromSpecs`, precomputed per-tick movement/combat constants `isBuilding` / `maxStepPerTick` / `maxStepPerTickSq` / `attackReach`, movement layer, weapon spec, mineral/gas cost, supply cost/provided, build time, building footprint, prerequisites, plus `UnitSpec.Resource` sentinel for neutral resource nodes).
   - `abilitySpecs: IntMap[AbilitySpec]`
-  - `terrain: StaticMap` (width, height, base walkability, buildability, elevation, ramps).
+  - `terrain: StaticMap` (width, height, base walkability, buildability, ramps, and precomputed `elevations: IArray[Int]` / `maxElevation` / `hasElevation`).
 - **`GameState` (Immutable, updated every tick):**
   ```scala
   final case class EntityBase(
@@ -172,9 +172,9 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 ### The 7 Phases
 1. **`CommandPhase`:** Validates and ingests this tick's `Vector[PlayerCommand]` (sorted deterministically by `(playerId, index)`), translating them into order queue updates, production requests, build placements, or ability casts.
 2. **`EconomyPhase`:** Advances worker harvesting state machines, building construction progress, production queues, unit spawning, and resource income.
-3. **`MicroFsmPhase`:** Evaluates each unit's `OrderQueue` (`Idle`, `Move`, `AttackMove`, `Attack`, `Gather`, `Build`, `Cast`, `Patrol`) and handles auto-acquiring enemies within acquisition range.
-4. **`MovementPhase`:** Computes/looks up flow fields, blends steering & local separation forces (via `SpatialGrid`), resolves terrain/building collisions, and emits `BatchUpdateTransforms` / velocity updates.
-5. **`CombatPhase`:** Ticks weapon cooldowns, fires hitscan or projectile attacks, advances active projectiles, triggers impacts and AoE splash `DealDamage` deltas, and ticks timed `ActiveBuff` durations.
+3. **`MicroFsmPhase`:** Evaluates each unit's `OrderQueue` (`Idle`, `Move`, `AttackMove`, `Attack`, `Gather`, `Build`, `HoldPosition`, `Patrol`, `Cast`) and handles auto-acquiring enemies within acquisition range and Fog-of-War visibility.
+4. **`MovementPhase`:** Computes/looks up flow fields, blends steering & local separation forces (via `SpatialGrid` inside `ShardRunner`), resolves terrain/building collisions, and emits `BatchUpdateMovement` transform/velocity/order updates.
+5. **`CombatPhase`:** Ticks weapon cooldowns, enforces Fog-of-War target visibility (`VisionGrid.isPositionVisible`), fires hitscan or projectile attacks, advances active projectiles, triggers impacts and AoE splash `DealDamage` deltas, and ticks timed `ActiveBuff` durations.
 6. **`ResolutionPhase`:** Applies all damage deltas, processes entity deaths (`hp <= 0`), runs a bounded fixed-point loop for chained on-death effects (e.g., explosive splash deaths), updates player supply, and checks victory/defeat conditions.
 7. **`VisionAndSpatialPhase`:** Rebuilds `SpatialGrid` and per-player `VisionGrid` (Fog of War) for the next tick using referentially transparent local mutation (`Array` -> frozen `IArray`).
 
@@ -206,11 +206,12 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
   - Stores compact `IArray[Byte]` direction indices (`-1` or `0..7` into the 8-neighbor vector table) rather than per-tile `Vec2` object references.
 - **Immutable Memoization (`FlowFieldCache`):** Stored on `GameState` (`IntMap[FlowField]` keyed by packed goal tile index) and invalidated automatically in `O(1)` whenever `GameState.obstacleVersion` increments (building placed or destroyed, also eagerly cleared in `Reducer`). Bounded to `64` entries with deterministic eviction of oldest inactive entries, zero allocations on hit-only ticks, and excluded from `StateHash` so cached and uncached ticks produce bit-identical state.
 - **Determinism Rule:** Pathfinding runs **synchronously** inside `MovementPhase` / `ParallelStepper` (never asynchronously across ticks) so path availability is 100% identical across machines.
-- **Local Steering & Target Handoff:** Blends flow-field direction + single-`sqrt` overlap-filtered neighbor separation force (`Fixed` `Long` addition is commutative and associative, so cell traversal order is bit-identical) + smooth axis-separated wall/building sliding. Skips redundant `sqrt`/re-normalization when `sepForce.isZero` or `toTargetDistSq >= maxStep.squared`, and uses precomputed `OverlapNudgeUnit` for exact overlaps. `MovementPhase.runShard` also captures `AttackMove` enemy acquisitions into an ephemeral, zero-boxing `AcquiredTargets` table (`IArray[Int]` pairs) handed off directly to `CombatPhase` (eliminating duplicate `SpatialGrid` scans), and `MovementPhase.mergeShards` passes ordered `Vector[(Int, ...)]` updates directly via `WorldDelta.BatchUpdateMovement` to `Reducer` without intermediate `IntMap` construction.
+- **Local Steering & Target Handoff:** `MovementPhase.ShardRunner` blends flow-field direction + single-`sqrt` overlap-filtered neighbor separation force (`Fixed` `Long` addition is commutative and associative, so cell traversal order is bit-identical) + smooth axis-separated wall/building sliding. Uses precomputed `UnitSpec.maxStepPerTick` / `maxStepPerTickSq`, defers separation computation until a unit actually moves (skipping stationary/cooldown-engaged units), avoids redundant `sqrt`/re-normalization when `sepForce.isZero` or `toTargetDistSq >= maxStepPerTickSq`, and uses precomputed `OverlapNudgeUnit` for exact overlaps. `MovementPhase.runShard` also captures `AttackMove` / `Patrol` enemy acquisitions into an ephemeral, zero-boxing `AcquiredTargets` table (`IArray[Int]` pairs) handed off directly to `CombatPhase` (eliminating duplicate `SpatialGrid` scans), and `MovementPhase.mergeShards` passes ordered `Vector[(Int, ...)]` updates directly via `WorldDelta.BatchUpdateMovement` to `Reducer` without intermediate `IntMap` construction.
 
-### 6.4 Fog of War (`VisionGrid`)
-- Per-player byte grid (`Unexplored`, `Shroud`, `Visible`) updated from friendly entities' precomputed, shared row half-width circular sight masks (`base.spec.sightMask`, interned across unit types with equal `sightRange`) stamped via `java.util.Arrays.fill` with zero `IntMap` lookups and zero `Fixed` math in the inner loop (respecting elevation/high ground later).
-- Used both by the JavaFX renderer and to filter `GameState` before passing snapshots to AI fibers (preventing AI maphacking).
+### 6.4 Fog of War (`VisionGrid`) & High-Ground Occlusion
+- Per-player byte grid (`Unexplored`, `Shroud`, `Visible`) updated from friendly entities' precomputed, shared row half-width circular sight masks (`base.spec.sightMask`, interned across unit types with equal `sightRange`) with zero `IntMap` lookups and zero `Fixed` math in the inner loop.
+- **High-Ground Vision Occlusion:** Enforces uphill terrain occlusion via `StaticMap.elevations` and `UnitSpec.visionElevationBonus` (`0` for standard ground units, `+1` for tall Colossus-class units, `MovementLayer.Air` ignores elevation). Preserves the `java.util.Arrays.fill` row fast path whenever `!terrain.hasElevation || Air || unitElevation + visionElevationBonus >= maxElevation`, falling back to per-tile elevation checks only for low-ground spotters on multi-level maps.
+- **Combat & AI Enforcement:** `VisionGrid.isPositionVisible` gates enemy acquisition and `Attack` target locking in both `CombatPhase` and `MovementPhase` (so low-ground units cannot target or shoot unseen high-ground enemies without an air/high-ground spotter), and filters `GameState` snapshots via `FogView.forPlayer` for both the renderer and AI fibers (preventing AI maphacking).
 
 ---
 
@@ -229,7 +230,7 @@ BlueSky is designed as a **deterministic lockstep multiplayer RTS** backed by a 
      - **In lobby:** Removes the disconnected slot and broadcasts an updated `RoomUpdated` roster.
      - **Mid-match with `< 2` players remaining (e.g., 1v1):** Halts the match immediately, clears buffered `pendingTurns`, and ignores any late in-flight `SubmitTurn` frames so no 1-player `TurnBundle`s are broadcast or recorded.
      - **Mid-match with `>= 2` players remaining (e.g., 3+ player FFA/team matches):** Immediately re-evaluates `drainReadyTurns` over the remaining active players (excluding the dropped player's stale pending hashes/commands) so any turn only waiting on the disconnected player broadcasts without deadlocking.
-  6. **Server-Side Replay Recording:** Because the server sees every `TurnBundle`, it records non-empty turns per match (`RecordedMatch`) and retains completed rooms in a bounded FIFO cache (`RelaySettings.maxCompletedRecordedMatches`, default `256`, `0` for immediate eviction on room close) while never evicting active matches.
+  6. **Server-Side Replay Recording:** Because the server sees every `TurnBundle`, it records non-empty turns per match (`RecordedMatch`) in a bounded FIFO cache (`RelaySettings.maxCompletedRecordedMatches`, default `256`, `0` for immediate eviction on room close) while never evicting active matches, and optionally persists archived matches to `.bsrep` binary replay files on disk when configured with `--replay-dir <dir>` (opt-in, disabled by default).
 - **What the Relay Server DOES NOT DO:**
   - It **never** executes `Simulation.step`, pathfinding, combat, AI, or rendering—keeping per-match CPU and memory footprint minimal and allowing zero JavaFX dependencies on the server.
 
@@ -292,31 +293,33 @@ blueSky/
     │                          # Fixed math, Vec2, RNG, ScenarioRegistry, GameState, StateHash, Rules,
     │                          # Phases, Reducer, SpatialGrid, FlowField + FlowFieldCache.
     ├── protocol/              # Pure Scala 3, depends on: core.
-    │                          # Wire message ADTs & zero-copy ByteReader binary codecs.
+    │                          # Wire message ADTs, zero-copy ByteReader binary codecs, and ReplayCodec (.bsrep v1).
     ├── transport/             # Depends on: protocol. Cats Effect 3 + fs2-io.
     │                          # Shared length-prefixed TCP framing (FramedSocket) over fs2.io.net.Socket.
     ├── engine/                # Depends on: core, protocol, transport. Cats Effect 3 + fs2-io.
     │                          # CommandSource[F] (Local, Scripted, NetworkCommandSource), monotonic-deadline
-    │                          # 20 Hz SimulationEngine, SignallingRef, Topic, ParallelStepper, Replays.
+    │                          # 20 Hz SimulationEngine, SignallingRef, Topic, ParallelStepper,
+    │                          # ReplayStorage, ReplayVerifier, and ReplayFormatter.
     ├── server/                # Depends on: core, protocol, transport. Cats Effect 3 + fs2-io (NO JavaFX).
     │                          # Standalone headless Lightweight Relay Server (IOApp): rooms, turn aggregation,
-    │                          # anti-spoofing, StateHash desync detection, timeout watchdog, bounded ReplayLog.
+    │                          # anti-spoofing, StateHash desync detection, timeout watchdog, opt-in --replay-dir.
     ├── ai/                    # Depends on: core, engine.
     │                          # Asynchronous CE3 AI bot fibers reading fog-filtered snapshots.
     ├── bench/                 # Depends on: core, engine. Headless SC2-scale (160x160, 580-entity full match)
-    │                          # benchmark runner (SimulationBenchmark --json) & StressScenario verification.
+    │                          # warm-JIT benchmark runner (SimulationBenchmark --json) & StressScenario verification.
     ├── renderer/              # Depends on: core, engine. OpenJFX (JavaFX) — provisional visual client.
     │                          # Interpolated 2D Canvas, camera pan/zoom, box-select, HUD, NetworkStatus overlay.
     └── app/                   # Depends on: core, engine, ai, renderer, protocol.
-                               # IOApp entry point wiring local skirmish or networked multiplayer client.
+                               # IOApp entry point: local skirmish, networked multiplayer, opt-in --replay-dir,
+                               # and headless --verify / --inspect CLI tools for .bsrep replays.
 ```
 
 ### 8.1 CI, Automated PR Benchmarking & Performance Dashboard
 - **Unit & Property Test CI (`.github/workflows/ci.yml`):** Runs `sbt --batch test` across all modules on every PR and push to `main` (Corretto JDK 25, cached sbt, clean `sbt shutdown`).
-- **Same-Runner PR Benchmark Gate (`.github/workflows/benchmark.yml`):** On PRs touching `core`, `engine`, `bench`, or `build.sbt`, runs `SimulationBenchmark --json` (`160×160` arena, 580 initial entities: 500 combat units + 48 mining workers + 18 base/production buildings + periodic tactical retargeting & mid-match building placement, 60 warmup + 120 measured ticks) on **both the PR head and `base.sha` back-to-back on the same VM** to cancel out cloud hardware variance.
+- **Same-Runner PR Benchmark Gate (`.github/workflows/benchmark.yml`):** On PRs touching `core`, `engine`, `bench`, or `build.sbt`, runs `SimulationBenchmark --json` (`160×160` arena, 580 initial entities: 500 combat units + 48 mining workers + 18 base/production buildings + periodic tactical retargeting & mid-match building placement; 2-round untimed C2 JIT warmup followed by 60 warmup + 120 measured ticks for steppers and per-phase breakdown) on **both the PR head and `base.sha` back-to-back on the same VM** to cancel out cloud hardware variance.
   - Posts/updates a sticky PR comment containing side-by-side `main` vs PR end-to-end and per-phase tables, determinism verification (`Sequential == Parallel` `StateHash`), and an inline **Mermaid `xychart-beta` trend graph**.
   - **Guardrails:** Warns at `> +10%` slowdown; fails the check at `> +25%` regression, `ParallelStepper` avg `> 50 ms/tick` (20 Hz budget), or `StateHash` divergence.
-- **Historical Performance Dashboard (`.github/workflows/benchmark-history.yml`):** On merges to `main`, appends the benchmark report to `bench-history.json` on the orphan `gh-pages` branch and publishes an interactive Chart.js dashboard at **`https://nmichael44.github.io/blueSky/`**.
+- **Historical Performance Dashboard (`.github/workflows/benchmark-history.yml`):** On merges to `main`, appends the benchmark report to `bench-history.json` on the orphan `gh-pages` branch and publishes an interactive auto-scaled Chart.js dashboard (filtering the pre-cache `e06d238` outlier and toggling the 50 ms budget line off by default) at **`https://nmichael44.github.io/blueSky/`**.
 
 ---
 
@@ -333,7 +336,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   4. **Heavy Artillery** (projectiles + AoE splash damage + chained deaths)
 - **Victory:** Elimination (all opponent buildings destroyed).
 
-### Implementation Phases (Completed: Phases 0–9)
+### Implementation Phases (Completed: Phases 0–10)
 
 - [x] **Phase 0 — Foundation & Build Setup**
   - Multi-module `build.sbt` (`core`, `engine`, `ai`, `renderer`, `app`) with Scala `3.10.1`, Java `25.0.3`, sbt `2.1.2`, Cats Effect `3.7.1`, fs2 `3.12.0`, `munit`, `munit-cats-effect`, `cats-effect-testkit`, `munit-scalacheck`, `-language:strictEquality`, `-Yexplicit-nulls`, and `-XX:+UseCompactObjectHeaders` on `app/run`.
@@ -415,15 +418,30 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - [x] **Cumulative Phase 9 SC2-Scale Benchmark Result (`160×160`, 580 initial entities, `StateHash = 469744669577161888`, 32 passing test suites):**
   - **Local (32 cores, Java 25):** `SequentialStepper` avg `45.12 -> 2.07 ms/tick` (**21.8× faster** vs. Phase 8 baseline; `p50 = 1.66 ms/tick`); `ParallelStepper` avg `6.19 -> 1.39 ms/tick` (**2.8%** of 50 ms budget; best `1.32 ms/tick`).
 
+### Completed Roadmap: Phase 10 — Tactical Orders, High-Ground FoW, `.bsrep` Persistent Replays & Warm-JIT Bench (PRs #51–#58)
+
+- [x] **Tactical Unit Orders (`HoldPosition` & `Patrol`) (`core`, `protocol`, `renderer`, PR #51)**
+  - Added `UnitOrder.HoldPosition` (fire on enemies in weapon range without chasing) and `UnitOrder.Patrol(target, returnPoint)` (cycle between origin and destination while auto-engaging visible threats), `OrderQueue.replaceHead`, same-tick `pendingOrders` chaining in `CommandPhase.run`, rally patrol resolution in `Reducer.spawnEntity`, `StateHash` / `BinaryCodec` support, and `H` / `P` hotkeys + patrol route visuals in `renderer`.
+- [x] **High-Ground Vision Occlusion & FoW Combat Visibility (`core`, `renderer`, PR #55)**
+  - Added `Tile.openAt` / `wallAt` / `rampAt`, precomputed `StaticMap.elevations` / `maxElevation` / `hasElevation` / `elevationAt`, and `UnitSpec.visionElevationBonus` (`0` ground, `+1` Colossus-class, `Air` ignores elevation; included in `StateHash.rulesHash`).
+  - Updated `VisionGrid.update` to enforce uphill occlusion while preserving the `java.util.Arrays.fill` fast path when `!hasElevation || Air || unitElev + bonus >= maxElevation`, enforced `VisionGrid.isPositionVisible` in `CombatPhase` and `MovementPhase`, elevated P1/P2 main-base plateaus (`elevation = 1`) in `Skirmish80x56`, and added high-ground shading in `SpriteRenderer` / `MapTextureCache`.
+- [x] **`MovementPhase` Refactor, Precomputed `UnitSpec` Constants & Warm-JIT Benchmarking (`core`, `engine`, `bench`, `.github/`, PRs #52–#54, #56–#57)**
+  - Extracted `MovementPhase.ShardRunner` (`-121` net lines), deferred separation/step calculations until a unit moves, removed redundant `combined.isZero`/`dir.isZero` checks, centralized `Tick.TicksPerSecond` / `Tick.TicksPerSecondFixed` in `Ids.scala`, and precomputed `isBuilding`, `maxStepPerTick`, `maxStepPerTickSq`, and `attackReach` on `UnitSpec`.
+  - Added a 2-round untimed C2 JIT warmup pass in `SimulationBenchmark` before measuring steppers and per-phase breakdown, and excluded the pre-cache `e06d238` outlier / auto-scaled Y-axes on the Chart.js dashboard.
+  - **Steady-State Warm-JIT Benchmark Result (`160×160`, 580 entities, bit-identical `StateHash = 469744669577161888`):**
+    - **Local (32 cores, Java 25):** `SequentialStepper` `~1.84–1.86 ms/tick`; `ParallelStepper` `~0.85–0.87 ms/tick` (**1.7%** of 50 ms budget, **2.15×** parallel speedup).
+    - **GitHub CI (4 vCPU, Java 25):** `ParallelStepper` dropped from `2.89 -> ~1.77–1.95 ms/tick` (**~3.5–3.9%** of 50 ms budget).
+- [x] **Persistent Binary Replay Files (`.bsrep`), Headless Verifier & Inspector (`protocol`, `engine`, `server`, `app`, PR #58)**
+  - Added versioned binary `ReplayFile` / `ReplayCodec` (`"BSRP"` magic, format v1, `.bsrep` extension, ascending-tick deterministic encoding, bounds-checked `ByteReader` decoding) in `modules/protocol`.
+  - Added `ReplayStorage` (`save`, `load`, `defaultFileName`), `ReplayVerifier.verifyFile` (`@switch`-tagged `ReplayVerificationResult`), and `ReplayFormatter.format` in `modules/engine`.
+  - Made `.bsrep` persistence **opt-in** (`--replay-dir <dir>`, disabled by default) on both `RelayServer` (on match archive) and `app` client (on match end), and added headless `--verify <file.bsrep>` and `--inspect <file.bsrep>` CLI modes in `modules/app`.
+  - Verified with **33 passing test suites**, including ScalaCheck round-trip codec tests and a live `Skirmish80x56` 1v1 integration test proving Player 1 and Player 2 `.bsrep` files are 100% byte-for-byte identical and match the Relay Server `.bsrep` file.
+
 ---
 
-## 10. Next Roadmap & Future Directions (Post-Phase 9)
+## 10. Next Roadmap & Future Directions (Post-Phase 10)
 
 > **Presentation Layer Note:** JavaFX (`modules/renderer`) is currently treated as a **provisional** visual client while final UI/rendering options (e.g., LibGDX, LWJGL/OpenGL, web canvas, or polished JavaFX) are evaluated. Prioritize **presentation-agnostic** tracks (`core`, `protocol`, `engine`, `server`, `ai`, `bench`) first so improvements carry forward regardless of the final UI layer.
-
-### Track 2 — Persistent Binary Replay Files (`.bsrep`) & Headless Verification (`modules/protocol`, `modules/engine`, `modules/server`)
-- **Versioned binary `ReplayLog` codec:** Serialize `(protocolVersion, scenarioId, seed, rulesHash, finalTick, finalStateHash, nonEmptyTurns)` compactly via `ByteReader` / `BinaryCodec` in `modules/protocol`.
-- **Disk save/load & CLI verifier:** Persist completed matches from `RecordingCommandSource` (client) and `RelayServer` (server) to `.bsrep` files, and add a headless replay runner/verifier command that replays any file at max CPU speed and validates its `finalStateHash` (100% UI-independent).
 
 ### Track 3 — Smarter `SkirmishBot` Macro & Micro AI (`modules/ai`)
 - Expand `SkirmishBot.decide` (operating strictly on fog-filtered `FogView.forPlayer` snapshots) beyond basic mineral mining and Marine waves:
@@ -431,12 +449,12 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - **Tech & production progression:** Construct additional `Barracks` and `Factory` structures, assign workers to harvest `Gas` geysers, and train mixed armies (`Marine`, `Scout`, `Artillery Tank`).
   - **Base expansion & tactical micro:** Take natural mineral/gas expansions, scout enemy bases, focus-fire low-HP targets in range, and rally defenders intelligently.
 
-### Track 4 — Core RTS Gameplay Mechanics (`modules/core`)
-- **High-ground vision & combat advantage:** `StaticMap` already models tile `elevation` and `Tile.Ramp`s—enforce uphill Fog-of-War occlusion (low-ground units cannot see onto higher elevation unless a friendly air unit or high-ground spotter reveals it) and optional uphill combat modifiers.
-- **Active abilities & timed buffs (`ActiveBuff`):** Add `abilitySpecs` and `buffs: IntMap[Vector[ActiveBuff]]` to `GameRules` / `GameState` (e.g., Marine Stimpack speed/cooldown buff, Tank Siege Mode range/splash toggle, shields/armor, cloaking/detection).
-- **Additional tactical unit orders:** `UnitOrder.HoldPosition` (fire in range without chasing) and `UnitOrder.Patrol` (cycle between two waypoints with auto-engagement).
+### Track 4 — Advanced Core RTS Gameplay Mechanics (`modules/core`)
+- **Active abilities & timed buffs (`ActiveBuff`):** Add `abilitySpecs`, `CommandPayload.CastAbility`, and `buffs: IntMap[Vector[ActiveBuff]]` to `GameRules` / `GameState` (e.g., Marine Stimpack speed/cooldown buff, Tank Siege Mode range/splash toggle, shields/armor, cloaking/detection).
+- **Persistent ground/area effects (`ActiveZone`):** First-class timed AoE zone component (`zones: IntMap[ActiveZone]`) for spells like Psionic Storm, Force Fields, and EMP pulses (distinct from units/projectiles).
+- **Optional uphill combat modifiers:** Configurable miss chance or damage reduction for low-ground units firing up at spotted high-ground targets (building on Phase 10 high-ground FoW occlusion).
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
 
 ### Track 5 — Presentation Layer & Optional Transport (Deferred Until UI Choice Is Finalized)
-- Once the long-term UI/rendering stack is chosen: interactive minimap, worker building-placement ghost previews, control groups (`Ctrl+1..9`), command card HUD, and visual replay scrubber/viewer (2x/4x/pause).
+- Once the long-term UI/rendering stack is chosen: visual `.bsrep` replay playback/scrubber (`2x`/`4x`/pause), clickable resource node inspector, windowed edge-scrolling, worker building-placement ghost previews, control groups (`Ctrl+1..9`), and polished command card HUD.
 - Optional redundant-UDP transport implementation behind `modules/protocol` if lower packet-loss recovery latency is needed over lossy Wi-Fi.
