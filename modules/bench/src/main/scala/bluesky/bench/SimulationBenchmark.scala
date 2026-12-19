@@ -16,6 +16,7 @@ import java.util.Locale
 object SimulationBenchmark extends IOApp:
   private inline val DefaultWarmupTicks = 60
   private inline val DefaultMeasuredTicks = 120
+  private inline val JitWarmupRounds = 2
   private inline val TickBudgetMs = 50.0
   private inline val NanosPerMs = 1_000_000.0
   private inline val PercentScale = 100.0
@@ -117,6 +118,9 @@ object SimulationBenchmark extends IOApp:
     val cores: Int = Runtime.getRuntime.nn.availableProcessors()
     val javaVer: String = System.getProperty("java.version").nn
 
+    val seqStepper: SimulationStepper[IO] = SequentialStepper[IO]()
+    val parStepper: SimulationStepper[IO] = ParallelStepper[IO]()
+
     for
       _ <- IO.println("=== BlueSky SC2-Scale Simulation Benchmark ===")
       _ <- IO.println(
@@ -131,13 +135,14 @@ object SimulationBenchmark extends IOApp:
       )
       _ <- IO.println("")
 
-      // JIT warmup + per-phase breakdown
+      // Untimed C2 JIT warmup so per-phase breakdown and both steppers measure steady-state compiled code
+      _ <- warmupJvm(seqStepper, parStepper, initialState, rules, cfg)
+
+      // End-to-end Sequential vs Parallel measurements + warm per-phase breakdown
+      seqStats <- measureStepper("SequentialStepper", seqStepper, initialState, rules, cfg)
+      parStats <- measureStepper("ParallelStepper", parStepper, initialState, rules, cfg)
       phaseTotals <- IO.blocking(measurePhaseBreakdown(initialState, rules, cfg))
       _ <- printPhaseBreakdown(phaseTotals)
-
-      // End-to-end Sequential vs Parallel measurements
-      seqStats <- measureStepper("SequentialStepper", SequentialStepper[IO](), initialState, rules, cfg)
-      parStats <- measureStepper("ParallelStepper", ParallelStepper[IO](), initialState, rules, cfg)
       _ <- printComparison(seqStats, parStats)
       _ <- cfg.jsonOutput match
         case Some(path) => writeJsonReport(path, cfg, initialState.entityCount, cores, phaseTotals, seqStats, parStats)
@@ -146,6 +151,27 @@ object SimulationBenchmark extends IOApp:
       if seqStats.finalHash == parStats.finalHash then ExitCode.Success
       else ExitCode.Error
   end runBenchmark
+
+  private def warmupJvm(
+    seqStepper: SimulationStepper[IO],
+    parStepper: SimulationStepper[IO],
+    initial: GameState,
+    rules: GameRules,
+    cfg: BenchConfig,
+  ): IO[Unit] =
+    def runRound(remaining: Int): IO[Unit] =
+      if remaining <= 0 then IO.unit
+      else
+        for
+          _ <- IO.blocking(measurePhaseBreakdown(initial, rules, cfg))
+          _ <- measureStepper("WarmupSeq", seqStepper, initial, rules, cfg)
+          _ <- measureStepper("WarmupPar", parStepper, initial, rules, cfg)
+          _ <- runRound(remaining - 1)
+        yield ()
+    end runRound
+
+    runRound(JitWarmupRounds)
+  end warmupJvm
 
   private def measureStepper(
     label: String,
