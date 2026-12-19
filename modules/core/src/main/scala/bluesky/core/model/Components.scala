@@ -64,7 +64,7 @@ final case class WeaponSpec(
   projectileSpeed: Fixed = Fixed.Zero,
   splashRadius: Fixed = Fixed.Zero,
   acquisitionRange: Fixed = Fixed.fromInt(7),
-):
+) derives CanEqual:
   def isProjectile: Boolean = projectileSpeed.isPositive
   def hasSplash: Boolean = splashRadius.isPositive
 end WeaponSpec
