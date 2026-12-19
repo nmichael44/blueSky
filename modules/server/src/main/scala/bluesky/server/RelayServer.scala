@@ -1,6 +1,6 @@
 package bluesky.server
 
-import bluesky.protocol.{ DisconnectReason, ServerMessage }
+import bluesky.protocol.{ DisconnectReason, ReplayCodec, ServerMessage }
 import bluesky.transport.FramedSocket
 import cats.effect.{ Async, Deferred, Ref, Resource }
 import cats.effect.std.{ Queue, Supervisor }
@@ -10,12 +10,16 @@ import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import com.comcast.ip4s.{ Host, Port, SocketAddress, host, port }
 import fs2.io.net.{ Network, Socket, SocketOption }
+import java.nio.file.{ Files, Path }
+import java.time.{ Instant, ZoneOffset }
+import java.time.format.DateTimeFormatter
 
 /** Startup configuration for the headless TCP Lightweight Relay Server. */
 final case class RelayServerConfig(
   host: Host = RelayServerConfig.DefaultHost,
   port: Port = RelayServerConfig.DefaultPort,
   settings: RelaySettings = RelaySettings(),
+  replayDir: Option[Path] = None,
 )
 
 object RelayServerConfig:
@@ -33,6 +37,8 @@ final case class BoundRelayServer[F[_]](
 object RelayServer:
   private inline val CodecErrorCode = 100
   private inline val MaxConcurrentClients = 1024
+  private val TimestampFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").nn.withZone(ZoneOffset.UTC).nn
 
   /** Starts the Relay Server inside a structured-concurrency `Resource`.
     *
@@ -41,8 +47,11 @@ object RelayServer:
   def resource[F[_]: { Async as async, Network as network }](
     config: RelayServerConfig = RelayServerConfig(),
   ): Resource[F, BoundRelayServer[F]] =
+    val archiveHandler: Option[RecordedMatch => F[Unit]] =
+      config.replayDir.map(dir => recorded => saveRecordedMatch[F](dir, recorded).handleError(_ => ()))
+
     for
-      manager <- Resource.eval(RoomManager.create[F](config.settings))
+      manager <- Resource.eval(RoomManager.create[F](config.settings, onMatchArchivedOpt = archiveHandler))
       supervisor <- Supervisor[F](await = false)
       bound <- network.serverResource(
         address = Some(config.host),
@@ -114,5 +123,17 @@ object RelayServer:
 
     managedWriter.use(_ => async.race(readLoop.handleError(_ => ()), kicked.get).void)
   end runClientSession
+
+  private def saveRecordedMatch[F[_]: { Async as async }](dir: Path, recorded: RecordedMatch): F[Unit] =
+    val bytes: Array[Byte] = ReplayCodec.encode(recorded.toReplayFile)
+    async.blocking:
+      val ts: String = TimestampFormatter.format(Instant.now()).nn
+      val safeScenario: String = recorded.scenarioId.replaceAll("[^A-Za-z0-9_-]", "_").nn
+      val safeRoom: String = recorded.roomCode.value.replaceAll("[^A-Za-z0-9_-]", "_").nn
+      val fileName: String = s"$ts-$safeScenario-$safeRoom${ReplayCodec.FileExtension}"
+      Files.createDirectories(dir)
+      Files.write(dir.resolve(fileName).nn, bytes)
+      ()
+  end saveRecordedMatch
 
 end RelayServer

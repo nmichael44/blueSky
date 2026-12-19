@@ -2,10 +2,14 @@ package bluesky.engine
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.sim.{ CommandPayload, PlayerCommand }
+import bluesky.core.scenario.Skirmish80x56
+import bluesky.core.sim.{ CommandPayload, PlayerCommand, StateHash }
 import bluesky.core.world.StaticMap
-import cats.effect.IO
+import bluesky.protocol.ReplayFile
+import cats.effect.{ IO, Resource }
 import cats.syntax.foldable.*
+import java.nio.file.{ Files, Path }
+import java.time.Instant
 import munit.CatsEffectSuite
 
 final class ReplaySuite extends CatsEffectSuite:
@@ -68,5 +72,75 @@ final class ReplaySuite extends CatsEffectSuite:
       assertEquals(log.totalTicks, TicksToRun)
       assertEquals(log.commandCount, 3)
       assert(ReplayVerifier.verify(initialMatch, rules, log, finalState))
+
+  test("ReplayStorage persists .bsrep files and ReplayVerifier.verifyFile validates hash, rules, and scenario"):
+    val tempDirRes: Resource[IO, Path] =
+      Resource.make(IO.blocking(Files.createTempDirectory("bluesky-replay-test").nn)): dir =>
+        Resource
+          .fromAutoCloseable(IO.blocking(Files.list(dir).nn))
+          .use(s => IO.blocking(s.forEach(p => Files.deleteIfExists(p)))) >>
+          IO.blocking(Files.deleteIfExists(dir)).void
+
+    val scenario = Skirmish80x56
+    val startState: GameState = scenario.buildInitialState(Seed)
+
+    tempDirRes.use: dir =>
+      for
+        queue <- LocalCommandQueue.create[IO]
+        recorder <- RecordingCommandSource.wrap[IO](Seed, queue)
+        engine <- SimulationEngine.createParallel[IO](startState, scenario.rules, recorder)
+        _ <- queue.submit(
+          PlayerCommand(
+            Tick(1L),
+            Skirmish80x56.Player1,
+            CommandPayload.IssueOrder(Vector(EntityId(28)), UnitOrder.HoldPosition, queued = false),
+          ),
+        )
+        finalState <- (0L until 15L).foldLeft(engine.currentState)((acc, _) => acc.flatMap(_ => engine.stepOnce))
+        log <- recorder.snapshotLog
+        expectedHash: Long = StateHash.compute(finalState)
+        replayFile: ReplayFile = log.toReplayFile(scenario.id, scenario.rulesHash, Some(expectedHash))
+        fileName: String = ReplayStorage.defaultFileName(scenario.id, "Alice / Test!", Instant.EPOCH)
+        _ = assertEquals(fileName, "19700101-000000-skirmish-80x56-Alice___Test_.bsrep")
+        savedPath <- ReplayStorage.save[IO](dir.resolve(fileName).nn, replayFile)
+        loadedEither <- ReplayStorage.load[IO](savedPath)
+      yield
+        assertEquals(loadedEither, Right(replayFile))
+        val loaded: ReplayFile = loadedEither.toOption.get
+
+        // Valid replay verifies bit-identically
+        assertEquals(
+          ReplayVerifier.verifyFile(loaded),
+          ReplayVerificationResult.Verified(scenario.id, log.totalTicks, log.commandCount, expectedHash),
+        )
+
+        // Server-style replay without expected hash replays cleanly
+        assertEquals(
+          ReplayVerifier.verifyFile(loaded.copy(finalStateHash = None)),
+          ReplayVerificationResult.ReplayedWithoutExpectedHash(
+            scenario.id,
+            log.totalTicks,
+            log.commandCount,
+            expectedHash,
+          ),
+        )
+
+        // Corrupted state hash is caught
+        assertEquals(
+          ReplayVerifier.verifyFile(loaded.copy(finalStateHash = Some(expectedHash ^ 1L))),
+          ReplayVerificationResult.StateHashMismatch(scenario.id, log.totalTicks, expectedHash ^ 1L, expectedHash),
+        )
+
+        // Rules hash mismatch is caught before running simulation
+        assertEquals(
+          ReplayVerifier.verifyFile(loaded.copy(rulesHash = scenario.rulesHash ^ 1L)),
+          ReplayVerificationResult.RulesHashMismatch(scenario.id, scenario.rulesHash ^ 1L, scenario.rulesHash),
+        )
+
+        // Unknown scenario is reported cleanly
+        assertEquals(
+          ReplayVerifier.verifyFile(loaded.copy(scenarioId = "no-such-map")),
+          ReplayVerificationResult.UnknownScenario("no-such-map"),
+        )
 
 end ReplaySuite

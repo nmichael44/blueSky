@@ -6,10 +6,13 @@ import bluesky.core.sim.{ CommandPayload, PlayerCommand }
 import bluesky.protocol.*
 import bluesky.transport.FramedSocket
 import cats.effect.{ IO, Resource }
+import cats.syntax.apply.*
 import com.comcast.ip4s.{ Host, SocketAddress, host, port }
 import fs2.io.net.{ Network, Socket, SocketOption }
+import java.nio.file.{ Files, Path }
 import munit.CatsEffectSuite
 import scala.concurrent.duration.DurationLong
+import scala.jdk.CollectionConverters.*
 
 final class RelayServerSuite extends CatsEffectSuite:
   private inline val ScenarioId = "skirmish-64x64"
@@ -298,5 +301,74 @@ final class RelayServerSuite extends CatsEffectSuite:
       yield
         assertEquals(disc, ServerMessage.PlayerDisconnected(PlayerId(2), DisconnectReason.TurnTimeout))
         assertEquals(frozenRead, None)
+
+  test("server disables replay saving by default and writes .bsrep only when replayDir is configured"):
+    assertEquals(RelayServerConfig().replayDir, None)
+
+    def listDir(dir: Path): IO[List[Path]] =
+      Resource
+        .fromAutoCloseable(IO.blocking(Files.list(dir).nn))
+        .use(s => IO.blocking(s.iterator().nn.asScala.toList))
+    end listDir
+
+    val tempDirRes: Resource[IO, Path] =
+      Resource.make(IO.blocking(Files.createTempDirectory("bluesky-server-replay-test").nn)): dir =>
+        listDir(dir).flatMap(paths => IO.blocking(paths.foreach(Files.deleteIfExists))) >>
+          IO.blocking(Files.deleteIfExists(dir)).void
+
+    tempDirRes.use: dir =>
+      val cfg: RelayServerConfig = RelayServerConfig(
+        host = host"127.0.0.1",
+        port = port"0",
+        settings = RelaySettings(inputDelayTicks = InputDelay, hashIntervalTicks = HashInterval),
+        replayDir = Some(dir),
+      )
+
+      val moveOrder: UnitOrder = UnitOrder.MoveTo(Vec2.fromInts(10, 12))
+      val tick3: Tick = Tick(InputDelay.toLong)
+      val p1Cmd: PlayerCommand =
+        PlayerCommand(tick3, PlayerId(1), CommandPayload.IssueOrder(Vector(EntityId(1)), moveOrder, queued = false))
+
+      RelayServer.resource[IO](cfg).use: bound =>
+        for
+          roomCode <- (connect(bound.address), connect(bound.address)).tupled.use: (c1, c2) =>
+            for
+              _ <- handshake(c1, "Alice")
+              _ <- handshake(c2, "Bob")
+              _ <- send(c1, ClientMessage.CreateRoom(ScenarioId, TwoPlayers))
+              created <- expectServer(c1)
+              code = created.asInstanceOf[ServerMessage.RoomCreated].roomCode
+              _ <- expectServer(c1)
+              _ <- send(c2, ClientMessage.JoinRoom(code))
+              _ <- expectServer(c1)
+              _ <- expectServer(c2)
+              _ <- send(c1, ClientMessage.SetReady(true))
+              _ <- expectServer(c1)
+              _ <- expectServer(c2)
+              _ <- send(c2, ClientMessage.SetReady(true))
+              _ <- expectServer(c1)
+              _ <- expectServer(c2)
+              _ <- expectServer(c1) // MatchStart
+              _ <- expectServer(c2) // MatchStart
+              _ <- send(c1, ClientMessage.SubmitTurn(tick3, Vector(p1Cmd), None))
+              _ <- send(c2, ClientMessage.SubmitTurn(tick3, Vector.empty, None))
+              _ <- expectServer(c1) // TurnBundle
+              _ <- expectServer(c2) // TurnBundle
+            yield code
+          files <-
+            def waitForFiles(attemptsLeft: Int): IO[List[Path]] =
+              listDir(dir).flatMap: found =>
+                if found.nonEmpty || attemptsLeft <= 0 then IO.pure(found)
+                else IO.sleep(25.millis) >> waitForFiles(attemptsLeft - 1)
+            end waitForFiles
+            waitForFiles(40)
+          _ = assertEquals(files.size, 1)
+          _ = assert(files.head.getFileName.toString.endsWith(ReplayCodec.FileExtension))
+          rawBytes <- IO.blocking(Files.readAllBytes(files.head).nn)
+          decoded = ReplayCodec.decode(rawBytes)
+          recordedOpt <- bound.manager.recordedMatch(roomCode)
+        yield
+          assert(recordedOpt.isDefined)
+          assertEquals(decoded, Right(recordedOpt.get.toReplayFile))
 
 end RelayServerSuite

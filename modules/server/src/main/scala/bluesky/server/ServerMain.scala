@@ -2,10 +2,11 @@ package bluesky.server
 
 import cats.effect.{ ExitCode, IO, IOApp }
 import com.comcast.ip4s.{ Host, Port }
+import java.nio.file.Path
 
 /** Standalone headless entry point for the BlueSky Lightweight Relay Server.
   *
-  * Usage: `sbt "server/run --host 0.0.0.0 --port 7777 --input-delay 3 --hash-interval 20"`
+  * Usage: `sbt "server/run --host 0.0.0.0 --port 7777 --input-delay 3 --hash-interval 20 [--replay-dir replays]"`
   */
 object ServerMain extends IOApp:
   private inline val Zero = 0
@@ -13,6 +14,7 @@ object ServerMain extends IOApp:
   private inline val FlagPort = "--port"
   private inline val FlagInputDelay = "--input-delay"
   private inline val FlagHashInterval = "--hash-interval"
+  private inline val FlagReplayDir = "--replay-dir"
 
   override def run(args: List[String]): IO[ExitCode] =
     parseConfig(args) match
@@ -48,6 +50,10 @@ object ServerMain extends IOApp:
           value.toIntOption.filter(_ > Zero) match
             case Some(i) => loop(tail, acc.copy(settings = acc.settings.copy(hashIntervalTicks = i)))
             case None    => Left(s"Invalid hash-interval: $value")
+        case FlagReplayDir :: value :: tail =>
+          val trimmed: String = value.trim.nn
+          if trimmed.isEmpty then Left("Replay directory for --replay-dir cannot be empty")
+          else loop(tail, acc.copy(replayDir = Some(Path.of(trimmed).nn)))
         case other :: _ =>
           Left(s"Unrecognized or incomplete flag: $other")
     end loop

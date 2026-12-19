@@ -2,6 +2,7 @@ package bluesky.app
 
 import bluesky.protocol.RoomCode
 import com.comcast.ip4s.{ SocketAddress, ipv4, port }
+import java.nio.file.Path
 import munit.FunSuite
 
 final class ClientCliConfigSuite extends FunSuite:
@@ -39,5 +40,22 @@ final class ClientCliConfigSuite extends FunSuite:
     assert(ClientCliConfig.parse(List("--server", "not-a-host-port", "--create")).isLeft)
     assert(ClientCliConfig.parse(List("--server", "127.0.0.1:7777")).isLeft)
     assert(ClientCliConfig.parse(List("--unknown")).isLeft)
+
+  test("parses --replay-dir, --no-replay, and --verify flags and rejects invalid combinations"):
+    assertEquals(
+      ClientCliConfig.parse(List("--replay-dir", "my-replays")),
+      Right(LaunchMode.LocalSkirmish(replayDir = Some(Path.of("my-replays").nn))),
+    )
+    assertEquals(
+      ClientCliConfig.parse(List("--no-replay", "--create", "--name", "Alice")),
+      Right(LaunchMode.HostRoom(ClientCliConfig.DefaultServerAddress, "Alice", replayDir = None)),
+    )
+    assertEquals(
+      ClientCliConfig.parse(List("--verify", "replays/match.bsrep")),
+      Right(LaunchMode.VerifyReplay(Path.of("replays/match.bsrep").nn)),
+    )
+    assert(ClientCliConfig.parse(List("--replay-dir", "dir", "--no-replay")).isLeft)
+    assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--create")).isLeft)
+    assert(ClientCliConfig.parse(List("--verify", "   ")).isLeft)
 
 end ClientCliConfigSuite
