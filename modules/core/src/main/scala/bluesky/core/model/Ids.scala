@@ -1,5 +1,7 @@
 package bluesky.core.model
 
+import bluesky.core.math.Fixed
+
 opaque type EntityId = Int
 
 object EntityId:
@@ -69,10 +71,12 @@ end AbilityId
 opaque type Tick = Long
 
 object Tick:
+  inline val PerSecond = 20
   private inline val ZeroValue = 0L
   private inline val Step = 1L
 
   val Zero: Tick = ZeroValue
+  val PerSecondFixed: Fixed = Fixed.fromInt(PerSecond)
 
   def apply(value: Long): Tick = value
 

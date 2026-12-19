@@ -34,7 +34,7 @@ final case class UnitSpec(
   sightMask: IArray[Int],
 ) derives CanEqual:
   val isBuilding: Boolean = footprintTiles > 0
-  val maxStepPerTick: Fixed = moveSpeed / UnitSpec.TicksPerSecondFixed
+  val maxStepPerTick: Fixed = moveSpeed / Tick.PerSecondFixed
   val maxStepPerTickSq: Fixed = maxStepPerTick.squared
   val attackReach: Fixed =
     weapon match
@@ -101,8 +101,6 @@ final case class UnitSpec(
 end UnitSpec
 
 object UnitSpec:
-  inline val TicksPerSecond = 20
-  val TicksPerSecondFixed: Fixed = Fixed.fromInt(TicksPerSecond)
   private inline val HashPrime = 31
   private inline val ResourceUnitKindId = -1
   private inline val ResourceRadiusNum = 3L

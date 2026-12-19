@@ -101,7 +101,7 @@ object CombatPhase:
           .getOrElse(proj.targetPos)
 
         val toTarget: Vec2 = aimPos - proj.position
-        val stepDist: Fixed = proj.speed / UnitSpec.TicksPerSecondFixed
+        val stepDist: Fixed = proj.speed / Tick.PerSecondFixed
 
         if toTarget.lengthSquared <= stepDist.squared then
           // Impact!
