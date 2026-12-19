@@ -349,5 +349,44 @@
       "visionGrid": 0.4739,
       "total": 5.6788
     }
+  },
+  {
+    "sha": "425674ec342114c8b327c92fed2f18b6fe6e81f8",
+    "shortSha": "425674e",
+    "date": "2026-12-19T11:25:23+02:00",
+    "message": "perf(core): deduplicate AttackMove enemy scans between MovementPhase and CombatPhase (#45)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "23491845388946987",
+    "sequential": {
+      "avgMs": 2.8987,
+      "p50Ms": 2.4002,
+      "p95Ms": 3.5874,
+      "p99Ms": 16.2507,
+      "maxMs": 20.1633
+    },
+    "parallel": {
+      "avgMs": 3.5035,
+      "p50Ms": 2.9786,
+      "p95Ms": 6.8208,
+      "p99Ms": 13.2419,
+      "maxMs": 13.3483
+    },
+    "phasesMs": {
+      "command": 0.0313,
+      "economy": 0.1793,
+      "flowFields": 0.631,
+      "movement": 2.0743,
+      "combat": 0.351,
+      "resolution": 0.1497,
+      "spatialGrid": 0.0631,
+      "visionGrid": 0.4709,
+      "total": 3.9505
+    }
   }
 ]
