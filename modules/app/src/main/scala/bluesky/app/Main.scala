@@ -6,18 +6,23 @@ import bluesky.core.model.{ GameState, PlayerId }
 import bluesky.core.scenario.{ Scenario, ScenarioRegistry, Skirmish80x56 }
 import bluesky.core.sim.StateHash
 import bluesky.engine.*
+import bluesky.protocol.ReplayFile
 import bluesky.renderer.{ Camera, JavaFxClient }
 import cats.effect.{ ExitCode, IO, IOApp }
 import cats.syntax.applicativeError.*
+import java.nio.file.{ Files, Path }
 import scala.annotation.switch
 
-/** BlueSky RTS client entry point supporting both local AI skirmish and Relay Server 1v1 multiplayer.
+/** BlueSky RTS client entry point supporting local AI skirmishes, Relay Server 1v1, and headless replay verification.
   *
-  * Local skirmish: `sbt "app/run"`
-  * Host 1v1 room:  `sbt "app/run --server 127.0.0.1:7777 --create --name Alice"`
-  * Join 1v1 room:  `sbt "app/run --server 127.0.0.1:7777 --join <CODE> --name Bob"`
+  * Local skirmish:  `sbt "app/run"`
+  * Host 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --create --name Alice"`
+  * Join 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --join <CODE> --name Bob"`
+  * Verify replay:   `sbt "app/run --verify replays/<match>.bsrep"`
+  * Inspect replay:  `sbt "app/run --inspect replays/<match>.bsrep"`
   */
 object Main extends IOApp:
+  private inline val NanosPerMs = 1_000_000.0
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
 
@@ -47,25 +52,32 @@ object Main extends IOApp:
       case Left(err) =>
         IO.consoleForIO.errorln(s"Invalid arguments: $err").as(ExitCode.Error)
       case Right(mode) =>
-        val program: IO[Unit] = (mode.tag: @switch) match
+        val program: IO[ExitCode] = (mode.tag: @switch) match
           case LaunchMode.TagLocalSkirmish =>
             val local: LaunchMode.LocalSkirmish = mode.asInstanceOf[LaunchMode.LocalSkirmish]
-            resolveScenario(local.scenarioId).flatMap(runLocalSkirmish)
+            resolveScenario(local.scenarioId)
+              .flatMap(runLocalSkirmish(_, local.replayDir))
+              .as(ExitCode.Success)
           case LaunchMode.TagHostRoom =>
             val host: LaunchMode.HostRoom = mode.asInstanceOf[LaunchMode.HostRoom]
-            runNetworkedHost(host)
+            runNetworkedHost(host).as(ExitCode.Success)
           case LaunchMode.TagJoinRoom =>
             val join: LaunchMode.JoinRoom = mode.asInstanceOf[LaunchMode.JoinRoom]
-            runNetworkedJoin(join)
+            runNetworkedJoin(join).as(ExitCode.Success)
+          case LaunchMode.TagVerifyReplay =>
+            val verify: LaunchMode.VerifyReplay = mode.asInstanceOf[LaunchMode.VerifyReplay]
+            runVerifyReplay(verify.replayPath)
+          case LaunchMode.TagInspectReplay =>
+            val inspect: LaunchMode.InspectReplay = mode.asInstanceOf[LaunchMode.InspectReplay]
+            runInspectReplay(inspect.replayPath)
           case other =>
             IO.raiseError(IllegalStateException(s"Unhandled LaunchMode tag: $other"))
 
         program
-          .as(ExitCode.Success)
           .handleErrorWith(err => IO.consoleForIO.errorln(s"Startup failed: ${err.getMessage}").as(ExitCode.Error))
   end run
 
-  private def runLocalSkirmish(scenario: Scenario): IO[Unit] =
+  private def runLocalSkirmish(scenario: Scenario, replayDir: Option[Path]): IO[Unit] =
     val startState: GameState = scenario.buildInitialState(Skirmish80x56.DefaultSeed)
     val redBotConfig: BotConfig = BotConfig(
       playerId = player2,
@@ -90,11 +102,13 @@ object Main extends IOApp:
         .guarantee(aiFiber.cancel >> simFiber.cancel)
       finalState <- engine.currentState
       replayLog <- recorder.snapshotLog
+      finalHash: Long = StateHash.compute(finalState)
       deterministic: Boolean = ReplayVerifier.verify(startState, scenario.rules, replayLog, finalState)
       _ <- IO.println(
         s"Match finished at tick ${finalState.tick.value} | " +
           s"Recorded ${replayLog.commandCount} commands | Replay bit-identical: $deterministic",
       )
+      _ <- saveReplayIfEnabled(replayDir, scenario, replayLog, finalHash, label = "local")
     yield ()
   end runLocalSkirmish
 
@@ -107,7 +121,7 @@ object Main extends IOApp:
           _ <- IO.println(s"Created room: ${code.value}  (waiting for opponent to join with --join ${code.value})")
           _ <- lobby.setReady(true)
           netSource <- lobby.awaitMatchStart
-          _ <- runNetworkedMatch(netSource, cfg.playerName)
+          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir)
         yield ()
   end runNetworkedHost
 
@@ -121,11 +135,15 @@ object Main extends IOApp:
           _ <- lobby.joinRoom(cfg.roomCode)
           _ <- lobby.setReady(true)
           netSource <- lobby.awaitMatchStart
-          _ <- runNetworkedMatch(netSource, cfg.playerName)
+          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir)
         yield ()
   end runNetworkedJoin
 
-  private def runNetworkedMatch(netSource: NetworkCommandSource[IO], playerName: String): IO[Unit] =
+  private def runNetworkedMatch(
+    netSource: NetworkCommandSource[IO],
+    playerName: String,
+    replayDir: Option[Path],
+  ): IO[Unit] =
     val session: MatchSessionInfo = netSource.session
     resolveScenario(session.scenarioId).flatMap: scenario =>
       val startState: GameState = scenario.buildInitialState(session.seed)
@@ -137,10 +155,11 @@ object Main extends IOApp:
             s"You are Player ${session.localPlayerId.value} | seed=${session.seed} " +
             s"inputDelay=${session.inputDelayTicks} ticks",
         )
+        recorder <- RecordingCommandSource.wrap[IO](session.seed, netSource)
         engine <- SimulationEngine.createParallel[IO](
           initialState = startState,
           rules = scenario.rules,
-          commandSource = netSource,
+          commandSource = recorder,
           onStateAdvanced = Some(netSource.onStateAdvanced),
         )
         simFiber <- engine.runForever.handleError(_ => ()).start
@@ -156,10 +175,126 @@ object Main extends IOApp:
           )
           .guarantee(simFiber.cancel)
         finalState <- engine.currentState
+        replayLog <- recorder.snapshotLog
+        finalHash: Long = StateHash.compute(finalState)
         _ <- IO.println(
-          s"Multiplayer match ended at tick ${finalState.tick.value} | StateHash=${StateHash.compute(finalState)}",
+          s"Multiplayer match ended at tick ${finalState.tick.value} | StateHash=$finalHash",
+        )
+        _ <- saveReplayIfEnabled(
+          replayDir,
+          scenario,
+          replayLog,
+          finalHash,
+          label = s"${session.roomCode.value}-$playerName",
         )
       yield ()
   end runNetworkedMatch
+
+  private def saveReplayIfEnabled(
+    replayDir: Option[Path],
+    scenario: Scenario,
+    replayLog: ReplayLog,
+    finalHash: Long,
+    label: String,
+  ): IO[Unit] =
+    replayDir.fold(IO.unit): dir =>
+      if replayLog.totalTicks <= 0L then IO.unit
+      else
+        val replayFile: ReplayFile =
+          replayLog.toReplayFile(scenario.id, scenario.rulesHash, Some(finalHash))
+        val targetPath: Path = dir.resolve(ReplayStorage.defaultFileName(scenario.id, label)).nn
+        ReplayStorage
+          .save[IO](targetPath, replayFile)
+          .flatMap(saved => IO.println(s"Saved replay: $saved (${replayFile.commandCount} commands)"))
+          .handleErrorWith(err => IO.consoleForIO.errorln(s"Failed to save replay: ${err.getMessage}"))
+  end saveReplayIfEnabled
+
+  private def runVerifyReplay(path: Path): IO[ExitCode] =
+    for
+      exists <- IO.blocking(Files.exists(path))
+      code <-
+        if !exists then
+          IO.consoleForIO.errorln(s"Replay file not found: $path").as(ExitCode.Error)
+        else
+          ReplayStorage.load[IO](path).flatMap:
+            case Left(err) =>
+              IO.consoleForIO.errorln(s"Invalid replay file '$path': ${err.message}").as(ExitCode.Error)
+            case Right(replay) =>
+              for
+                t0 <- IO.monotonic
+                result <- IO.blocking(ReplayVerifier.verifyFile(replay))
+                t1 <- IO.monotonic
+                elapsedMs: Double = (t1 - t0).toNanos.toDouble / NanosPerMs
+                exit <- reportVerification(path, result, elapsedMs)
+              yield exit
+    yield code
+  end runVerifyReplay
+
+  private def reportVerification(
+    path: Path,
+    result: ReplayVerificationResult,
+    elapsedMs: Double,
+  ): IO[ExitCode] =
+    (result.tag: @switch) match
+      case ReplayVerificationResult.TagVerified =>
+        val v: ReplayVerificationResult.Verified = result.asInstanceOf[ReplayVerificationResult.Verified]
+        IO.println(
+          f"VERIFIED: $path | scenario=${v.scenarioId} | ticks=${v.totalTicks} | " +
+            f"commands=${v.commandCount} | StateHash=${v.computedHash} | elapsed=$elapsedMs%.1f ms",
+        ).as(ExitCode.Success)
+
+      case ReplayVerificationResult.TagReplayedWithoutExpectedHash =>
+        val r: ReplayVerificationResult.ReplayedWithoutExpectedHash =
+          result.asInstanceOf[ReplayVerificationResult.ReplayedWithoutExpectedHash]
+        IO.println(
+          f"REPLAYED (no expected hash): $path | scenario=${r.scenarioId} | ticks=${r.totalTicks} | " +
+            f"commands=${r.commandCount} | computed StateHash=${r.computedHash} | elapsed=$elapsedMs%.1f ms",
+        ).as(ExitCode.Success)
+
+      case ReplayVerificationResult.TagRulesHashMismatch =>
+        val m: ReplayVerificationResult.RulesHashMismatch =
+          result.asInstanceOf[ReplayVerificationResult.RulesHashMismatch]
+        IO.consoleForIO
+          .errorln(
+            s"FAILED (rules mismatch): $path | scenario=${m.scenarioId} | " +
+              s"file rulesHash=${m.expectedRulesHash} != current rulesHash=${m.actualRulesHash}",
+          )
+          .as(ExitCode.Error)
+
+      case ReplayVerificationResult.TagStateHashMismatch =>
+        val m: ReplayVerificationResult.StateHashMismatch =
+          result.asInstanceOf[ReplayVerificationResult.StateHashMismatch]
+        IO.consoleForIO
+          .errorln(
+            s"FAILED (desync): $path | scenario=${m.scenarioId} | ticks=${m.totalTicks} | " +
+              s"expected StateHash=${m.expectedHash} != computed StateHash=${m.computedHash}",
+          )
+          .as(ExitCode.Error)
+
+      case ReplayVerificationResult.TagUnknownScenario =>
+        val u: ReplayVerificationResult.UnknownScenario =
+          result.asInstanceOf[ReplayVerificationResult.UnknownScenario]
+        IO.consoleForIO
+          .errorln(s"FAILED (unknown scenario): $path | scenario='${u.scenarioId}'")
+          .as(ExitCode.Error)
+
+      case other =>
+        IO.raiseError(IllegalStateException(s"Unhandled ReplayVerificationResult tag: $other"))
+  end reportVerification
+
+  private def runInspectReplay(path: Path): IO[ExitCode] =
+    for
+      exists <- IO.blocking(Files.exists(path))
+      code <-
+        if !exists then
+          IO.consoleForIO.errorln(s"Replay file not found: $path").as(ExitCode.Error)
+        else
+          ReplayStorage.load[IO](path).flatMap:
+            case Left(err) =>
+              IO.consoleForIO.errorln(s"Invalid replay file '$path': ${err.message}").as(ExitCode.Error)
+            case Right(replay) =>
+              IO.print(ReplayFormatter.format(replay)).as(ExitCode.Success)
+    yield code
+  end runInspectReplay
 
 end Main

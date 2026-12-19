@@ -27,6 +27,13 @@ enum CodecError(val tag: Int, val message: String):
       extends CodecError(CodecError.TagUnexpectedEof, s"Unexpected end of input while reading $context")
   case TrailingBytes(remaining: Int)
       extends CodecError(CodecError.TagTrailingBytes, s"Unexpected $remaining trailing bytes in frame")
+  case InvalidMagic
+      extends CodecError(CodecError.TagInvalidMagic, "Invalid replay file header magic (expected 'BSRP')")
+  case UnsupportedFormatVersion(found: Int, expected: Int)
+      extends CodecError(
+        CodecError.TagUnsupportedFormatVersion,
+        s"Unsupported replay format version $found (expected $expected)",
+      )
 end CodecError
 
 object CodecError:
@@ -38,6 +45,8 @@ object CodecError:
   inline val TagUnknownTag = 5
   inline val TagUnexpectedEof = 6
   inline val TagTrailingBytes = 7
+  inline val TagInvalidMagic = 8
+  inline val TagUnsupportedFormatVersion = 9
 end CodecError
 
 /** Pure, deterministic, length-prefixed big-endian binary codec for BlueSky wire messages.
@@ -58,10 +67,10 @@ object BinaryCodec:
   private inline val IntBytes = 4
   private inline val LongBytes = 8
   private inline val MinSlotBytes = 9
-  private inline val MinCommandBytes = 13
+  private[protocol] inline val MinCommandBytes = 13
   private inline val HashEntryBytes = 12
-  private inline val TagNone = 0
-  private inline val TagSome = 1
+  private[protocol] inline val TagNone = 0
+  private[protocol] inline val TagSome = 1
   private inline val InitialBufferBytes = 128
   private inline val ByteMask = 0xff
   private inline val UnsignedIntMask = 0xffffffffL
@@ -148,7 +157,7 @@ object BinaryCodec:
     else Right(length)
   end validateFrameLength
 
-  private def writePayload(write: DataOutputStream => Unit): Array[Byte] =
+  private[protocol] def writePayload(write: DataOutputStream => Unit): Array[Byte] =
     val baos: ByteArrayOutputStream = ByteArrayOutputStream(InitialBufferBytes)
     val out: DataOutputStream = DataOutputStream(baos)
     write(out)
@@ -214,7 +223,7 @@ object BinaryCodec:
   end readSlice
 
   /** Bounds-checked, exception-free cursor over a slice of an `Array[Byte]`. */
-  private final class ByteReader(bytes: Array[Byte], private var pos: Int, end: Int):
+  private[protocol] final class ByteReader(bytes: Array[Byte], private var pos: Int, end: Int):
     def remaining: Int = end - pos
 
     def readUnsignedByte(context: String): Either[CodecError, Int] =
@@ -568,13 +577,13 @@ object BinaryCodec:
     yield (PlayerId(rawPlayerId), hash)
   end readHashEntry
 
-  private def writePlayerCommand(out: DataOutputStream, command: PlayerCommand): Unit =
+  private[protocol] def writePlayerCommand(out: DataOutputStream, command: PlayerCommand): Unit =
     out.writeLong(command.tick.value)
     out.writeInt(command.playerId.value)
     writeCommandPayload(out, command.payload)
   end writePlayerCommand
 
-  private def readPlayerCommand(in: ByteReader): Either[CodecError, PlayerCommand] =
+  private[protocol] def readPlayerCommand(in: ByteReader): Either[CodecError, PlayerCommand] =
     for
       rawTick <- in.readLong("PlayerCommand.tick")
       rawPlayerId <- in.readInt("PlayerCommand.playerId")
@@ -798,13 +807,16 @@ object BinaryCodec:
     out.writeInt(coord.y)
   end writeTileCoord
 
-  private def writeString(out: DataOutputStream, value: String): Unit =
+  private[protocol] def writeString(out: DataOutputStream, value: String): Unit =
     val bytes: Array[Byte] = value.getBytes(StandardCharsets.UTF_8).nn
     out.writeInt(bytes.length)
     out.write(bytes)
   end writeString
 
-  private def writeVector[A](out: DataOutputStream, items: Vector[A])(write: (DataOutputStream, A) => Unit): Unit =
+  private[protocol] def writeVector[A](
+    out: DataOutputStream,
+    items: Vector[A],
+  )(write: (DataOutputStream, A) => Unit): Unit =
     out.writeInt(items.size)
     items.foreach(item => write(out, item))
   end writeVector

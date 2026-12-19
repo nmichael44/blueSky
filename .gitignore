@@ -54,3 +54,7 @@ project/metals.sbt
 
 .idea/
 .run/
+
+### Local Replays ###
+replays/
+*.bsrep

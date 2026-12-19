@@ -36,7 +36,23 @@ final case class RecordedMatch(
   rulesHash: Long,
   playerIds: Vector[PlayerId],
   commandsByTick: Map[Tick, Vector[PlayerCommand]],
-)
+):
+  def totalTicks: Long =
+    commandsByTick.keysIterator.map(_.value + 1L).maxOption.getOrElse(0L)
+  end totalTicks
+
+  def toReplayFile: ReplayFile =
+    ReplayFile(
+      formatVersion = ReplayCodec.FormatVersion,
+      scenarioId = scenarioId,
+      seed = seed,
+      rulesHash = rulesHash,
+      totalTicks = totalTicks,
+      finalStateHash = None,
+      commandsByTick = commandsByTick,
+    )
+  end toReplayFile
+end RecordedMatch
 
 /** Configuration controlling Relay Server match parameters. */
 final case class RelaySettings(
@@ -97,6 +113,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
   settings: RelaySettings,
   random: Random[F],
   stateRef: Ref[F, RoomManager.ServerState[F]],
+  onMatchArchived: RecordedMatch => F[Unit],
 ):
   import RoomManager.*
 
@@ -150,7 +167,10 @@ final class RoomManager[F[_]: { Sync as sync }] private (
   /** Cleans up a disconnected client, notifies remaining players in their room, and removes empty rooms. */
   def handleDisconnect(connId: ConnectionId, reason: DisconnectReason): F[Unit] =
     sync.monotonic.flatMap: now =>
-      stateRef.modify(disconnectState(_, connId, reason, now.toNanos)).flatMap(dispatchAll)
+      stateRef
+        .modify(disconnectState(_, connId, reason, now.toNanos))
+        .flatMap: (outbound, archivedOpt) =>
+          dispatchAll(outbound) >> archivedOpt.traverse_(onMatchArchived)
   end handleDisconnect
 
   /** Scans active matches and disconnects players whose current turn has stalled past `settings.turnTimeout`. */
@@ -158,8 +178,8 @@ final class RoomManager[F[_]: { Sync as sync }] private (
     sync.monotonic.flatMap: now =>
       stateRef
         .modify(sweepTimedOutState(_, now.toNanos, settings.turnTimeout.toNanos))
-        .flatMap: (outbound, toClose) =>
-          dispatchAll(outbound) >> toClose.traverse_(_.close)
+        .flatMap: (outbound, toClose, archived) =>
+          dispatchAll(outbound) >> toClose.traverse_(_.close) >> archived.traverse_(onMatchArchived)
   end sweepTimedOutTurns
 
   /** Returns the server-recorded match log for `roomCode`, if still retained. */
@@ -448,15 +468,15 @@ final class RoomManager[F[_]: { Sync as sync }] private (
     connId: ConnectionId,
     reason: DisconnectReason,
     nowNanos: Long,
-  ): (ServerState[F], Vector[Outbound[F]]) =
+  ): (ServerState[F], (Vector[Outbound[F]], Option[RecordedMatch])) =
     st.sessions.get(connId) match
       case None =>
-        (st, Vector.empty)
+        (st, (Vector.empty, None))
       case Some(session) =>
         val baseState: ServerState[F] = st.copy(sessions = st.sessions - connId)
         session.roomCode.flatMap(code => st.rooms.get(code).map(code -> _)) match
           case None =>
-            (baseState, Vector.empty)
+            (baseState, (Vector.empty, None))
           case Some((code, room)) =>
             val updatedMembers: IntMap[RoomMember[F]] =
               session.playerId.fold(room.members)(pid => room.members - pid.value)
@@ -466,17 +486,20 @@ final class RoomManager[F[_]: { Sync as sync }] private (
                 case Some(pid) =>
                   val msg: ServerMessage = ServerMessage.PlayerDisconnected(pid, reason)
                   updatedMembers.valuesIterator.map(m => Outbound(m.sink, msg)).toVector
-            applyMemberDeparture(baseState, code, room, updatedMembers, notifications, nowNanos)
+            val (nextState, outbound, archivedOpt) =
+              applyMemberDeparture(baseState, code, room, updatedMembers, notifications, nowNanos)
+            (nextState, (outbound, archivedOpt))
   end disconnectState
 
   private def sweepTimedOutState(
     initialState: ServerState[F],
     nowNanos: Long,
     timeoutNanos: Long,
-  ): (ServerState[F], (Vector[Outbound[F]], Vector[ClientSink[F]])) =
+  ): (ServerState[F], (Vector[Outbound[F]], Vector[ClientSink[F]], Vector[RecordedMatch])) =
     var state: ServerState[F] = initialState
     val outboundBuilder = Vector.newBuilder[Outbound[F]]
     val closeBuilder = Vector.newBuilder[ClientSink[F]]
+    val archivedBuilder = Vector.newBuilder[RecordedMatch]
 
     val codes: Vector[RoomCode] = initialState.rooms.keysIterator.toVector
     codes.foreach: code =>
@@ -504,12 +527,13 @@ final class RoomManager[F[_]: { Sync as sync }] private (
                 val msg: ServerMessage = ServerMessage.PlayerDisconnected(member.playerId, DisconnectReason.TurnTimeout)
                 updatedMembers.valuesIterator.map(other => Outbound(other.sink, msg))
 
-            val (nextState, roomOutbound) =
+            val (nextState, roomOutbound, archivedOpt) =
               applyMemberDeparture(state.copy(sessions = sessions), code, room, updatedMembers, notifications, nowNanos)
             state = nextState
             outboundBuilder ++= roomOutbound
+            archivedOpt.foreach(archivedBuilder += _)
 
-    (state, (outboundBuilder.result(), closeBuilder.result()))
+    (state, (outboundBuilder.result(), closeBuilder.result(), archivedBuilder.result()))
   end sweepTimedOutState
 
   private def applyMemberDeparture(
@@ -519,10 +543,11 @@ final class RoomManager[F[_]: { Sync as sync }] private (
     updatedMembers: IntMap[RoomMember[F]],
     notifications: Vector[Outbound[F]],
     nowNanos: Long,
-  ): (ServerState[F], Vector[Outbound[F]]) =
+  ): (ServerState[F], Vector[Outbound[F]], Option[RecordedMatch]) =
     if updatedMembers.isEmpty then
+      val archivedRecord: Option[RecordedMatch] = baseState.recordedMatches.get(code)
       val (updatedRecorded, updatedOrder, updatedCount) =
-        if baseState.recordedMatches.contains(code) then
+        if archivedRecord.isDefined then
           archiveCompletedMatch(
             code,
             baseState.recordedMatches,
@@ -538,23 +563,25 @@ final class RoomManager[F[_]: { Sync as sync }] private (
           completedMatchCount = updatedCount,
         ),
         notifications,
+        archivedRecord,
       )
     else if !room.inMatch then
       val updatedRoom: Room[F] = room.copy(members = updatedMembers)
       (
         baseState.copy(rooms = baseState.rooms.updated(code, updatedRoom)),
         notifications ++ broadcastRoomUpdated(updatedRoom),
+        None,
       )
     else if updatedMembers.size < RelaySettings.MinPlayersPerRoom then
       val haltedRoom: Room[F] = room.copy(members = updatedMembers, halted = true, pendingTurns = Map.empty)
-      (baseState.copy(rooms = baseState.rooms.updated(code, haltedRoom)), notifications)
+      (baseState.copy(rooms = baseState.rooms.updated(code, haltedRoom)), notifications, None)
     else
       val updatedRoom: Room[F] = room.copy(members = updatedMembers)
       if updatedRoom.desynced || updatedRoom.halted then
-        (baseState.copy(rooms = baseState.rooms.updated(code, updatedRoom)), notifications)
+        (baseState.copy(rooms = baseState.rooms.updated(code, updatedRoom)), notifications, None)
       else
         val (drainedState, drainedOutbound) = drainReadyTurns(baseState, code, updatedRoom, nowNanos)
-        (drainedState, notifications ++ drainedOutbound)
+        (drainedState, notifications ++ drainedOutbound, None)
   end applyMemberDeparture
 
   private def resolveUnassignedSession(
@@ -807,14 +834,16 @@ object RoomManager:
     )
   end emptyState
 
-  def create[F[_]: { Sync }](
+  def create[F[_]: { Sync as sync }](
     settings: RelaySettings = RelaySettings(),
     randomOpt: Option[Random[F]] = None,
+    onMatchArchivedOpt: Option[RecordedMatch => F[Unit]] = None,
   ): F[RoomManager[F]] =
+    val onMatchArchived: RecordedMatch => F[Unit] = onMatchArchivedOpt.getOrElse(_ => sync.unit)
     for
-      rng <- randomOpt.fold(Random.scalaUtilRandom[F])(Sync[F].pure)
+      rng <- randomOpt.fold(Random.scalaUtilRandom[F])(sync.pure)
       ref <- Ref.of[F, ServerState[F]](emptyState[F])
-    yield RoomManager(settings, rng, ref)
+    yield RoomManager(settings, rng, ref, onMatchArchived)
   end create
 
 end RoomManager
