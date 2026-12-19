@@ -427,5 +427,44 @@
       "visionGrid": 0.3607,
       "total": 3.4444
     }
+  },
+  {
+    "sha": "0f37520a859639f02f0a1856d18ad17213289123",
+    "shortSha": "0f37520",
+    "date": "2026-12-19T14:27:02+02:00",
+    "message": "refactor(core): store UnitSpec directly on EntityBase to eliminate per-tick specOf lookups (#48)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "469744669577161888",
+    "sequential": {
+      "avgMs": 2.8796,
+      "p50Ms": 2.3183,
+      "p95Ms": 4.8615,
+      "p99Ms": 15.3259,
+      "maxMs": 20.9289
+    },
+    "parallel": {
+      "avgMs": 3.2828,
+      "p50Ms": 2.7158,
+      "p95Ms": 5.9411,
+      "p99Ms": 11.8942,
+      "maxMs": 15.336
+    },
+    "phasesMs": {
+      "command": 0.0247,
+      "economy": 0.1211,
+      "flowFields": 0.7087,
+      "movement": 2.1652,
+      "combat": 0.2806,
+      "resolution": 0.1179,
+      "spatialGrid": 0.0581,
+      "visionGrid": 0.4759,
+      "total": 3.9523
+    }
   }
 ]
