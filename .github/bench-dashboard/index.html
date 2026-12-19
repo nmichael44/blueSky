@@ -113,6 +113,7 @@
   <script>
     const BUDGET_MS = 50.0;
     const REPO_URL = "https://github.com/nmichael44/blueSky";
+    const EXCLUDED_CHART_SHAS = new Set(["e06d238"]);
 
     function fmtMs(v) { return typeof v === "number" ? v.toFixed(2) + " ms" : "—"; }
     function fmtPhase(v) { return typeof v === "number" ? v.toFixed(3) : "—"; }
@@ -225,14 +226,16 @@
         </div>
       `;
 
-      const labels = history.map(h => h.shortSha);
+      const filteredHistory = history.filter(h => !EXCLUDED_CHART_SHAS.has(h.shortSha));
+      const chartHistory = filteredHistory.length > 0 ? filteredHistory : history;
+      const labels = chartHistory.map(h => h.shortSha);
       const commonOptions = {
         responsive: true,
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         onClick: (_, elements) => {
           if (elements.length > 0) {
-            const item = history[elements[0].index];
+            const item = chartHistory[elements[0].index];
             window.open(`${REPO_URL}/commit/${encodeURIComponent(item.sha)}`, "_blank", "noopener");
           }
         },
@@ -241,7 +244,7 @@
           tooltip: {
             callbacks: {
               title: items => {
-                const h = history[items[0].dataIndex];
+                const h = chartHistory[items[0].dataIndex];
                 return `${h.shortSha} — ${h.message || h.date}`;
               }
             }
@@ -263,11 +266,11 @@
         data: {
           labels,
           datasets: [
-            { label: "Sequential avg", data: history.map(h => h.sequential.avgMs), borderColor: "#58a6ff", backgroundColor: "#58a6ff", tension: 0.2 },
-            { label: "Sequential p95", data: history.map(h => h.sequential.p95Ms), borderColor: "#79c0ff", borderDash: [4, 4], tension: 0.2, hidden: true },
-            { label: "Parallel avg", data: history.map(h => h.parallel.avgMs), borderColor: "#3fb950", backgroundColor: "#3fb950", tension: 0.2 },
-            { label: "Parallel p95", data: history.map(h => h.parallel.p95Ms), borderColor: "#7ee787", borderDash: [4, 4], tension: 0.2, hidden: true },
-            { label: "20 Hz Budget (50 ms)", data: history.map(() => BUDGET_MS), borderColor: "#f85149", borderDash: [6, 6], pointRadius: 0, fill: false }
+            { label: "Sequential avg", data: chartHistory.map(h => h.sequential.avgMs), borderColor: "#58a6ff", backgroundColor: "#58a6ff", tension: 0.2 },
+            { label: "Sequential p95", data: chartHistory.map(h => h.sequential.p95Ms), borderColor: "#79c0ff", borderDash: [4, 4], tension: 0.2, hidden: true },
+            { label: "Parallel avg", data: chartHistory.map(h => h.parallel.avgMs), borderColor: "#3fb950", backgroundColor: "#3fb950", tension: 0.2 },
+            { label: "Parallel p95", data: chartHistory.map(h => h.parallel.p95Ms), borderColor: "#7ee787", borderDash: [4, 4], tension: 0.2, hidden: true },
+            { label: "20 Hz Budget (50 ms)", data: chartHistory.map(() => BUDGET_MS), borderColor: "#f85149", borderDash: [6, 6], pointRadius: 0, fill: false, hidden: true }
           ]
         },
         options: commonOptions
@@ -280,7 +283,7 @@
           labels,
           datasets: phaseNames.map(([label, key], idx) => ({
             label,
-            data: history.map(h => h.phasesMs[key]),
+            data: chartHistory.map(h => h.phasesMs[key]),
             borderColor: phaseColors[idx % phaseColors.length],
             backgroundColor: phaseColors[idx % phaseColors.length],
             tension: 0.2,

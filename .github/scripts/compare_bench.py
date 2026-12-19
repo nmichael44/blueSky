@@ -13,6 +13,7 @@ from pathlib import Path
 MARKER = "<!-- bluesky-benchmark-report -->"
 MIN_DENOM_MS = 0.5
 MAX_CHART_HISTORY = 14
+EXCLUDED_CHART_SHAS = {"e06d238"}
 
 
 def pct_delta(base: float, pr: float) -> float:
@@ -45,7 +46,9 @@ def sanitize_label(label: str) -> str:
 def build_trend_chart(pr: dict, base: dict | None, history: list[dict]) -> list[str]:
     points: list[tuple[str, float, float]] = []
     if history:
-        for item in history[-MAX_CHART_HISTORY:]:
+        filtered = [item for item in history if str(item.get("shortSha") or item.get("sha", "")[:7]) not in EXCLUDED_CHART_SHAS]
+        chart_items = filtered if filtered else history
+        for item in chart_items[-MAX_CHART_HISTORY:]:
             lbl = sanitize_label(str(item.get("shortSha") or item.get("sha", "")[:7]))
             points.append((lbl, float(item["sequential"]["avgMs"]), float(item["parallel"]["avgMs"])))
         points.append(("PR", float(pr["sequential"]["avgMs"]), float(pr["parallel"]["avgMs"])))
@@ -62,7 +65,7 @@ def build_trend_chart(pr: dict, base: dict | None, history: list[dict]) -> list[
     seq_vals = ", ".join(f"{seq:.2f}" for _, seq, _ in points)
     par_vals = ", ".join(f"{par:.2f}" for _, _, par in points)
     peak = max(max(seq, par) for _, seq, par in points)
-    y_max = max(10, int(math.ceil(peak * 1.15)))
+    y_max = max(5, int(math.ceil(peak * 1.15)))
 
     return [
         "",
