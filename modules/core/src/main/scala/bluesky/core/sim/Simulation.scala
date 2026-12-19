@@ -349,8 +349,7 @@ object VisionPhase:
   def runForPlayer(playerId: PlayerId, state: GameState, rules: GameRules): VisionGrid =
     VisionGrid.update(
       previous = state.fogOfWar.get(playerId.value),
-      mapWidth = rules.map.width,
-      mapHeight = rules.map.height,
+      map = rules.map,
       owner = playerId,
       entities = state.entities,
     )

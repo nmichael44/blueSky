@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ StaticMap, VisionGrid }
+import bluesky.core.world.{ StaticMap, Tile, VisionGrid }
 import munit.FunSuite
 
 final class CombatAndVisionSuite extends FunSuite:
@@ -319,7 +319,7 @@ final class CombatAndVisionSuite extends FunSuite:
   test("Patrol engages enemies via AcquiredTargets handoff, resumes route, and is bit-identical across runs"):
     val startPos: Vec2 = Vec2.fromInts(4, 10)
     val patrolTarget: Vec2 = Vec2.fromInts(16, 10)
-    val enemyPos: Vec2 = Vec2.fromInts(10, 12)
+    val enemyPos: Vec2 = Vec2.fromInts(9, 13)
     val duelistId: EntityId = EntityId.First
     val dummyId: EntityId = duelistId.next
 
@@ -354,5 +354,82 @@ final class CombatAndVisionSuite extends FunSuite:
     )
     assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
     assertEquals(eventsA, eventsB)
+
+  test("high-ground unit shoots down freely while low-ground unit requires high-ground or air spotting"):
+    val cliffMap: StaticMap = StaticMap.fromBuilder(MapSize, MapSize): (x, _) =>
+      if x < 10 then Tile.openAt(0)
+      else if x == 10 then Tile.wallAt(1)
+      else Tile.openAt(1)
+
+    val airScoutKind: UnitKindId = UnitKindId(4)
+    val toughDuelist: UnitSpec = UnitSpec(
+      kind = duelistKind,
+      name = "Duelist",
+      maxHp = Fixed.fromInt(100),
+      moveSpeed = Fixed.fromInt(4),
+      radius = Fixed.fromRatio(3L, 8L),
+      supplyCost = 1,
+      layer = MovementLayer.Ground,
+      weapon = Some(
+        WeaponSpec(damage = Fixed.fromInt(MarineDamage), range = Fixed.fromInt(5), cooldownTicks = CooldownTicks),
+      ),
+      sightRange = Fixed.fromInt(8),
+    )
+    val airScout: UnitSpec = UnitSpec(
+      kind = airScoutKind,
+      name = "Scout",
+      maxHp = Fixed.fromInt(75),
+      moveSpeed = Fixed.fromInt(6),
+      radius = Fixed.Half,
+      supplyCost = 2,
+      layer = MovementLayer.Air,
+      sightRange = Fixed.fromInt(8),
+    )
+    val cliffRules: GameRules = GameRules.fromSpecs(Seq(toughDuelist, airScout), cliffMap)
+
+    val p1Id: EntityId = EntityId.First
+    val p2Id: EntityId = p1Id.next
+    val lowPos: Vec2 = Vec2.fromInts(8, 10)
+    val highPos: Vec2 = Vec2.fromInts(12, 10) // dist 4 <= weapon range 5, separated by cliff wall at x=10
+
+    // Without spotting, P2 (high ground) fires at P1 (low ground), while P1 cannot fire back or hold Attack order
+    val unspottedScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, lowPos)),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(duelistKind, highPos)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(p1Id), UnitOrder.Attack(p2Id), false)),
+      ),
+    )
+    val (afterUnspotted, unspottedEvents) = Simulation.runScript(freshMatch, cliffRules, unspottedScript, 4L)
+    assert(unspottedEvents.exists:
+      case GameEvent.WeaponFired(a, t, _, _) => a == p2Id && t == p1Id
+      case _                                 => false
+    )
+    assert(!unspottedEvents.exists:
+      case GameEvent.WeaponFired(a, _, _, _) => a == p1Id
+      case _                                 => false
+    )
+    assertEquals(afterUnspotted.orders.get(p1Id.value), Some(OrderQueue.Empty))
+
+    // Once Player 1 spawns an Air Scout spotting the plateau, Player 1's low-ground Duelist fires up the cliff
+    // (CommandPhase sorts spawns by playerId: P1 Duelist = 1, P1 Air Scout = 2, P2 Duelist = 3)
+    val spottedP2Id: EntityId = EntityId(3)
+    val spottedScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, lowPos)),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(airScoutKind, Vec2.fromInts(10, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(duelistKind, highPos)),
+      ),
+    )
+    val (spottedA, spottedEventsA) = Simulation.runScript(freshMatch, cliffRules, spottedScript, 3L)
+    val (spottedB, spottedEventsB) = Simulation.runScript(freshMatch, cliffRules, spottedScript, 3L)
+    assert(spottedEventsA.exists:
+      case GameEvent.WeaponFired(a, t, _, _) => a == p1Id && t == spottedP2Id
+      case _                                 => false
+    )
+    assertEquals(StateHash.compute(spottedA), StateHash.compute(spottedB))
+    assertEquals(spottedEventsA, spottedEventsB)
 
 end CombatAndVisionSuite

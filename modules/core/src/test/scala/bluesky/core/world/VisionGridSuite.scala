@@ -6,7 +6,7 @@ import munit.FunSuite
 import scala.collection.immutable.IntMap
 
 final class VisionGridSuite extends FunSuite:
-  private inline val ExpectedUnitSpecArity = 20
+  private inline val ExpectedUnitSpecArity = 21
 
   private val player1: PlayerId = PlayerId(1)
   private val kindA: UnitKindId = UnitKindId(1)
@@ -75,6 +75,8 @@ final class VisionGridSuite extends FunSuite:
 
     val different: UnitSpec = specWithSight(kindA, Fixed.fromInt(25))
     assertNotEquals(s1, different)
+    val tallBonus: UnitSpec = s1.copy(visionElevationBonus = 1)
+    assertNotEquals(s1, tallBonus)
 
   test("VisionGrid.update matches exact tile-centered Euclidean circle for integer, fractional, and large radii"):
     val mapSize: Int = 50
@@ -93,7 +95,8 @@ final class VisionGridSuite extends FunSuite:
       val entities: IntMap[EntityBase] = IntMap(
         1 -> EntityBase(spec, player1, Transform(unitPos, Fixed.Zero, Fixed.Half)),
       )
-      val grid: VisionGrid = VisionGrid.update(None, mapSize, mapSize, player1, entities)
+      val openMap: StaticMap = StaticMap.open(mapSize, mapSize)
+      val grid: VisionGrid = VisionGrid.update(None, openMap, player1, entities)
       val rSq: Fixed = sight.squared
 
       for
@@ -116,15 +119,97 @@ final class VisionGridSuite extends FunSuite:
       1 -> EntityBase(spec, player1, Transform(Vec2.fromInts(0, 0), Fixed.Zero, Fixed.Half)),
       2 -> EntityBase(spec, player1, Transform(Vec2.fromInts(mapSize - 1, mapSize - 1), Fixed.Zero, Fixed.Half)),
     )
-    val first: VisionGrid = VisionGrid.update(None, mapSize, mapSize, player1, cornerUnits)
+    val cornerMap: StaticMap = StaticMap.open(mapSize, mapSize)
+    val first: VisionGrid = VisionGrid.update(None, cornerMap, player1, cornerUnits)
     assertEquals(first.visibilityAt(0, 0), VisionGrid.Visible)
     assertEquals(first.visibilityAt(4, 0), VisionGrid.Visible)
     assertEquals(first.visibilityAt(mapSize - 1, mapSize - 1), VisionGrid.Visible)
     assertEquals(first.visibilityAt(6, 6), VisionGrid.Unexplored)
 
-    val second: VisionGrid = VisionGrid.update(Some(first), mapSize, mapSize, player1, IntMap.empty)
+    val second: VisionGrid = VisionGrid.update(Some(first), cornerMap, player1, IntMap.empty)
     assertEquals(second.visibilityAt(0, 0), VisionGrid.Shroud)
     assertEquals(second.visibilityAt(mapSize - 1, mapSize - 1), VisionGrid.Shroud)
     assertEquals(second.visibilityAt(6, 6), VisionGrid.Unexplored)
+
+  test("VisionGrid enforces multi-level elevation occlusion for ground, tall (+1), and air units"):
+    // 3-tier map: x in 0..5 -> elev 0, x in 6..11 -> elev 1, x in 12..17 -> elev 2
+    val tieredMap: StaticMap = StaticMap.fromBuilder(18, 12): (x, _) =>
+      if x < 6 then Tile.openAt(0)
+      else if x < 12 then Tile.openAt(1)
+      else Tile.openAt(2)
+
+    assert(tieredMap.hasElevation)
+    assertEquals(tieredMap.maxElevation, 2)
+
+    val groundSpec: UnitSpec = specWithSight(kindA, Fixed.fromInt(10))
+    val tallSpec: UnitSpec = UnitSpec(
+      kind = kindB,
+      name = "Colossus",
+      maxHp = Fixed.fromInt(200),
+      moveSpeed = Fixed.fromInt(3),
+      radius = Fixed.One,
+      supplyCost = 6,
+      layer = MovementLayer.Ground,
+      sightRange = Fixed.fromInt(10),
+      visionElevationBonus = 1,
+    )
+    val airSpec: UnitSpec = UnitSpec(
+      kind = kindFracA,
+      name = "Scout",
+      maxHp = Fixed.fromInt(75),
+      moveSpeed = Fixed.fromInt(6),
+      radius = Fixed.Half,
+      supplyCost = 2,
+      layer = MovementLayer.Air,
+      sightRange = Fixed.fromInt(10),
+    )
+
+    // Ground unit at elev 0 (4, 6) sees elev 0, cannot see elev 1 or elev 2
+    val lowGroundUnits: IntMap[EntityBase] = IntMap(
+      1 -> EntityBase(groundSpec, player1, Transform(Vec2.fromInts(4, 6), Fixed.Zero, Fixed.Half)),
+    )
+    val lowVision: VisionGrid = VisionGrid.update(None, tieredMap, player1, lowGroundUnits)
+    assert(lowVision.isVisible(4, 6))
+    assert(lowVision.isVisible(5, 6))
+    assert(!lowVision.isVisible(6, 6))
+    assert(!lowVision.isVisible(12, 6))
+
+    // Ground unit at elev 1 (8, 6) sees down to elev 0 and elev 1, cannot see elev 2
+    val midGroundUnits: IntMap[EntityBase] = IntMap(
+      1 -> EntityBase(groundSpec, player1, Transform(Vec2.fromInts(8, 6), Fixed.Zero, Fixed.Half)),
+    )
+    val midVision: VisionGrid = VisionGrid.update(None, tieredMap, player1, midGroundUnits)
+    assert(midVision.isVisible(4, 6))
+    assert(midVision.isVisible(8, 6))
+    assert(midVision.isVisible(11, 6))
+    assert(!midVision.isVisible(12, 6))
+
+    // Ground unit at elev 2 (13, 6) sees down across all lower elevations
+    val topGroundUnits: IntMap[EntityBase] = IntMap(
+      1 -> EntityBase(groundSpec, player1, Transform(Vec2.fromInts(13, 6), Fixed.Zero, Fixed.Half)),
+    )
+    val topVision: VisionGrid = VisionGrid.update(None, tieredMap, player1, topGroundUnits)
+    assert(topVision.isVisible(5, 6))
+    assert(topVision.isVisible(8, 6))
+    assert(topVision.isVisible(13, 6))
+
+    // Tall (+1) unit at elev 0 (4, 6) sees elev 0 and elev 1, but NOT elev 2 (two cliffs up)
+    val tallUnits: IntMap[EntityBase] = IntMap(
+      1 -> EntityBase(tallSpec, player1, Transform(Vec2.fromInts(4, 6), Fixed.Zero, Fixed.One)),
+    )
+    val tallVision: VisionGrid = VisionGrid.update(None, tieredMap, player1, tallUnits)
+    assert(tallVision.isVisible(4, 6))
+    assert(tallVision.isVisible(8, 6))
+    assert(tallVision.isVisible(11, 6))
+    assert(!tallVision.isVisible(12, 6))
+
+    // Air unit at elev 0 (4, 6) ignores elevation and sees elev 0, 1, and 2 within sight radius
+    val airUnits: IntMap[EntityBase] = IntMap(
+      1 -> EntityBase(airSpec, player1, Transform(Vec2.fromInts(4, 6), Fixed.Zero, Fixed.Half)),
+    )
+    val airVision: VisionGrid = VisionGrid.update(None, tieredMap, player1, airUnits)
+    assert(airVision.isVisible(4, 6))
+    assert(airVision.isVisible(8, 6))
+    assert(airVision.isVisible(12, 6))
 
 end VisionGridSuite

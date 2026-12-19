@@ -28,6 +28,7 @@ object Skirmish80x56 extends Scenario:
   private inline val BaseRidgeEndY = 38
   private inline val BaseRampStartY = 25
   private inline val BaseRampEndY = 30
+  private inline val HighGroundElevation = 1
 
   private inline val WorkerHp = 45
   private inline val MarineHp = 45
@@ -110,16 +111,22 @@ object Skirmish80x56 extends Scenario:
       val inNorthGap: Boolean = y >= NorthGapStartY && y <= NorthGapEndY
       val inMidGap: Boolean = y >= MidGapStartY && y <= MidGapEndY
       val inSouthGap: Boolean = y >= SouthGapStartY && y <= SouthGapEndY
+      val inBaseSideX: Boolean = x < LeftRidgeX || x > RightRidgeX
       val inBaseRidgeX: Boolean = x == LeftRidgeX || x == RightRidgeX
-      val inBaseRidgeY: Boolean = y >= BaseRidgeStartY && y <= BaseRidgeEndY
+      val inBaseInnerY: Boolean = y > BaseRidgeStartY && y < BaseRidgeEndY
+      val onBaseCapY: Boolean = y == BaseRidgeStartY || y == BaseRidgeEndY
       val inBaseRamp: Boolean = y >= BaseRampStartY && y <= BaseRampEndY
 
       if inCenterWall then
         if inNorthGap || inMidGap || inSouthGap then Tile.Ramp
         else Tile.Wall
-      else if inBaseRidgeX && inBaseRidgeY then
-        if inBaseRamp then Tile.Ramp
-        else Tile.Wall
+      else if (inBaseSideX || inBaseRidgeX) && onBaseCapY then
+        Tile.wallAt(HighGroundElevation)
+      else if inBaseRidgeX && inBaseInnerY then
+        if inBaseRamp then Tile.rampAt(HighGroundElevation)
+        else Tile.wallAt(HighGroundElevation)
+      else if inBaseSideX && inBaseInnerY then
+        Tile.openAt(HighGroundElevation)
       else Tile.Open
 
   override val rules: GameRules = GameRules.fromSpecs(

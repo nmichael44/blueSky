@@ -38,6 +38,10 @@ final class ScenarioRegistrySuite extends FunSuite:
     assert(!state1.spatialGrid.isEmpty)
     assert(state1.fogOfWar.contains(Skirmish80x56.Player1.value))
     assert(state1.fogOfWar.contains(Skirmish80x56.Player2.value))
+    assert(Skirmish80x56.rules.map.hasElevation)
+    assertEquals(Skirmish80x56.rules.map.elevationAt(10, 28), 1)
+    assertEquals(Skirmish80x56.rules.map.elevationAt(70, 28), 1)
+    assertEquals(Skirmish80x56.rules.map.elevationAt(40, 28), 0)
 
   test("homeBaseFor returns player base anchor and falls back to map center for unknown player"):
     val p1Home: Vec2 = Skirmish80x56.homeBaseFor(Skirmish80x56.Player1)

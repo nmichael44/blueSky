@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.world.VisionGrid
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
@@ -137,13 +138,14 @@ object CombatPhase:
     (unitResult.deltas ++ projDeltas, unitResult.events ++ projEvents)
   end run
 
-  /** Finds the nearest living enemy within `searchRange` of `base` (using zero-allocation `SpatialGrid` traversal). */
+  /** Finds the nearest visible living enemy within `searchRange` of `base` (using zero-allocation `SpatialGrid`). */
   def findNearestEnemy(
     selfBase: EntityBase,
     searchRange: Fixed,
     state: GameState,
   ): Option[(EntityId, EntityBase)] =
     val selfOwner: PlayerId = selfBase.owner
+    val visionOpt: Option[VisionGrid] = state.fogOfWar.get(selfOwner.value)
     var bestId: Int = NoEntityId
     var bestBase: EntityBase | Null = null
     var bestDistSq: Fixed = Fixed.MaxValue
@@ -153,7 +155,10 @@ object CombatPhase:
         if !otherBase.owner.isNeutral && otherBase.owner != selfOwner then
           val isBetter: Boolean =
             bestId == NoEntityId || distSq < bestDistSq || (distSq == bestDistSq && rawId < bestId)
-          if isBetter && state.vitals.get(rawId).exists(_.isAlive) then
+          if isBetter &&
+            state.vitals.get(rawId).exists(_.isAlive) &&
+            isPositionVisibleTo(otherBase.transform.position, visionOpt)
+          then
             bestId = rawId
             bestBase = otherBase
             bestDistSq = distSq
@@ -209,7 +214,14 @@ object CombatPhase:
   ): Boolean =
     !targetBase.owner.isNeutral &&
     targetBase.owner != attackerOwner &&
-    state.vitals.get(targetId.value).exists(_.isAlive)
+    state.vitals.get(targetId.value).exists(_.isAlive) &&
+    isPositionVisibleTo(targetBase.transform.position, state.fogOfWar.get(attackerOwner.value))
   end isHostileLivingTarget
+
+  private def isPositionVisibleTo(pos: Vec2, visionOpt: Option[VisionGrid]): Boolean =
+    visionOpt match
+      case None         => true
+      case Some(vision) => vision.isPositionVisible(pos)
+  end isPositionVisibleTo
 
 end CombatPhase
