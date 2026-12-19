@@ -265,4 +265,94 @@ final class CombatAndVisionSuite extends FunSuite:
       case _                                 => false
     )
 
+  test("HoldPosition fires at in-range enemies without chasing out-of-range enemies"):
+    val holdPos: Vec2 = Vec2.fromInts(10, 10)
+    val outOfRangePos: Vec2 = Vec2(Fixed.fromRatio(33L, 2L), Fixed.fromInt(10)) // dist 6.5 > effective 5.75, <= acq 7
+    val duelistId: EntityId = EntityId.First
+
+    val noChaseScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, holdPos)),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, outOfRangePos)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(duelistId), UnitOrder.HoldPosition, queued = false),
+        ),
+      ),
+    )
+    val (afterNoChase, noChaseEvents) = Simulation.runScript(freshMatch, rules, noChaseScript, 15L)
+    assertEquals(afterNoChase.entityOf(duelistId).get.transform.position, holdPos)
+    assert(!noChaseEvents.exists:
+      case _: GameEvent.WeaponFired => true
+      case _                        => false
+    )
+
+    // When a larger enemy is in weapon range while a smaller enemy is closer center-to-center but out of range,
+    // HoldPosition skips the out-of-range enemy and shoots the in-range Tank without moving.
+    val nearMissDummyPos: Vec2 = Vec2(Fixed.fromRatio(159L, 10L), Fixed.fromInt(10)) // dist 5.9 > 5 + 0.375 + 0.375
+    val inRangeTankPos: Vec2 = Vec2(Fixed.fromInt(16), Fixed.fromInt(10)) // dist 6.0 <= 5 + 0.375 + 0.75 = 6.125
+    val tankId: EntityId = EntityId(3)
+    val rangeSelectScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, holdPos)),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, nearMissDummyPos)),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(tankKind, inRangeTankPos)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(duelistId), UnitOrder.HoldPosition, queued = false),
+        ),
+      ),
+    )
+    val (afterRangeSelect, rangeEvents) = Simulation.runScript(freshMatch, rules, rangeSelectScript, 3L)
+    assertEquals(afterRangeSelect.entityOf(duelistId).get.transform.position, holdPos)
+    assert(rangeEvents.exists:
+      case GameEvent.WeaponFired(a, t, _, _) => a == duelistId && t == tankId
+      case _                                 => false
+    )
+
+  test("Patrol engages enemies via AcquiredTargets handoff, resumes route, and is bit-identical across runs"):
+    val startPos: Vec2 = Vec2.fromInts(4, 10)
+    val patrolTarget: Vec2 = Vec2.fromInts(16, 10)
+    val enemyPos: Vec2 = Vec2.fromInts(10, 12)
+    val duelistId: EntityId = EntityId.First
+    val dummyId: EntityId = duelistId.next
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, startPos)),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, enemyPos)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(duelistId), UnitOrder.Patrol(patrolTarget), queued = false),
+        ),
+      ),
+    )
+
+    // Verify MovementPhase records Patrol acquisition in AcquiredTargets once enemy is within acquisitionRange
+    val (afterSetup, _) = Simulation.runScript(freshMatch, rules, script, 2L)
+    val (moveDeltas, _, acquired) = MovementPhase.runWithTargets(afterSetup, rules)
+    assertEquals(acquired.lookup(duelistId.value), dummyId.value)
+    assert(moveDeltas.nonEmpty)
+
+    // Full run: Duelist kills Dummy, reaches patrolTarget, and reverses back toward startPos
+    val (stateA, eventsA) = Simulation.runScript(freshMatch, rules, script, 100L)
+    val (stateB, eventsB) = Simulation.runScript(freshMatch, rules, script, 100L)
+
+    assert(stateA.entityOf(dummyId).isEmpty, "Expected patrolling Duelist to destroy enemy Dummy")
+    assertEquals(
+      stateA.orders.get(duelistId.value).flatMap(_.current),
+      Some(UnitOrder.Patrol(startPos, Some(patrolTarget))),
+    )
+    assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
+    assertEquals(eventsA, eventsB)
+
 end CombatAndVisionSuite

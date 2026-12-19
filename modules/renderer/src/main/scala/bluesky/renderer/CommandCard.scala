@@ -13,6 +13,8 @@ enum CardAction(val tag: Int):
   case ArmAttackMove extends CardAction(CardAction.TagArmAttackMove)
   case StopSelected extends CardAction(CardAction.TagStopSelected)
   case CancelBuildMode extends CardAction(CardAction.TagCancelBuildMode)
+  case HoldPositionSelected extends CardAction(CardAction.TagHoldPositionSelected)
+  case ArmPatrol extends CardAction(CardAction.TagArmPatrol)
 end CardAction
 
 object CardAction:
@@ -21,6 +23,8 @@ object CardAction:
   inline val TagArmAttackMove = 2
   inline val TagStopSelected = 3
   inline val TagCancelBuildMode = 4
+  inline val TagHoldPositionSelected = 5
+  inline val TagArmPatrol = 6
 end CardAction
 
 /** Single button displayed in the bottom-right RTS Command Card HUD. */
@@ -194,6 +198,16 @@ object CommandCard:
                         None,
                         enabled = true,
                         CardAction.ArmAttackMove,
+                      ),
+                      CardButton(KeyCode.P, "P", "Patrol", "P + LMB", None, enabled = true, CardAction.ArmPatrol),
+                      CardButton(
+                        KeyCode.H,
+                        "H",
+                        "Hold Pos",
+                        "",
+                        None,
+                        enabled = true,
+                        CardAction.HoldPositionSelected,
                       ),
                       CardButton(KeyCode.S, "S", "Stop", "", None, enabled = true, CardAction.StopSelected),
                     )

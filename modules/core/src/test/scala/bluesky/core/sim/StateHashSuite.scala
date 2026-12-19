@@ -111,6 +111,22 @@ final class StateHashSuite extends FunSuite:
     )
     assertNotEquals(StateHash.compute(damaged), spawnedHash)
 
+    val holdState: GameState = spawned.copy(
+      orders = spawned.orders.updated(1, OrderQueue(Vector(UnitOrder.HoldPosition))),
+    )
+    val patrolNoOrigin: GameState = spawned.copy(
+      orders = spawned.orders.updated(1, OrderQueue(Vector(UnitOrder.Patrol(Vec2.fromInts(8, 8))))),
+    )
+    val patrolWithOrigin: GameState = spawned.copy(
+      orders = spawned.orders.updated(
+        1,
+        OrderQueue(Vector(UnitOrder.Patrol(Vec2.fromInts(8, 8), Some(Vec2.fromInts(3, 3))))),
+      ),
+    )
+    assertNotEquals(StateHash.compute(holdState), spawnedHash)
+    assertNotEquals(StateHash.compute(patrolNoOrigin), StateHash.compute(holdState))
+    assertNotEquals(StateHash.compute(patrolWithOrigin), StateHash.compute(patrolNoOrigin))
+
   test("StateHash is independent of IntMap construction order"):
     val p1: PlayerState = PlayerState(player1, InitialMinerals, InitialGas, ZeroSupply, SupplyCap)
     val p2: PlayerState = PlayerState(player2, InitialMinerals, InitialGas, ZeroSupply, SupplyCap)

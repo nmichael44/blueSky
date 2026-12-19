@@ -278,6 +278,15 @@ object StateHash:
           val b: UnitOrder.Build = order.asInstanceOf[UnitOrder.Build]
           int(b.buildingKind.value)
           tileCoord(b.anchor)
+        case UnitOrder.TagHoldPosition => ()
+        case UnitOrder.TagPatrol =>
+          val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
+          vec2(p.target)
+          p.returnPoint match
+            case None => int(TagNone)
+            case Some(origin) =>
+              int(TagSome)
+              vec2(origin)
         case other =>
           throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
     end unitOrder

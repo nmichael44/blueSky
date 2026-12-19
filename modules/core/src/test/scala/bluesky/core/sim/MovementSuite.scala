@@ -175,4 +175,98 @@ final class MovementSuite extends FunSuite:
     assertEquals(afterSettle.entityOf(EntityId.First).get.transform.position, target)
     assertEquals(afterSettle.orders.get(EntityId.First.value), Some(OrderQueue.Empty))
 
+  test("HoldPosition keeps a unit stationary and resists idle boids separation"):
+    val overlapPos: Vec2 = Vec2.fromInts(3, 10)
+    val holderId: EntityId = EntityId.First
+    val neighborId: EntityId = holderId.next
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(groundKind, overlapPos)),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(groundKind, overlapPos)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(holderId), UnitOrder.HoldPosition, queued = false),
+        ),
+      ),
+    )
+
+    val (afterHold, _) = Simulation.runScript(freshState, rules, script, 2L)
+    val lockedPos: Vec2 = afterHold.entityOf(holderId).get.transform.position
+    val (afterMoreTicks, _) = Simulation.runScript(afterHold, rules, Map.empty, ClumpSpreadTicks)
+
+    assertEquals(afterMoreTicks.entityOf(holderId).get.transform.position, lockedPos)
+    assertEquals(afterMoreTicks.velocities.get(holderId.value), Some(Vec2.Zero))
+    assertEquals(afterMoreTicks.orders.get(holderId.value).flatMap(_.current), Some(UnitOrder.HoldPosition))
+    assert(
+      afterMoreTicks.entityOf(neighborId).get.transform.position.distanceTo(lockedPos) > Fixed.fromRatio(1L, 4L),
+      "Expected free neighbor to separate away from HoldPosition unit",
+    )
+
+  test("Patrol cycles continuously between origin and target, and chains from Shift-queued waypoints"):
+    val start: Vec2 = Vec2.fromInts(3, 10)
+    val target: Vec2 = Vec2.fromInts(6, 10)
+    val unitId: EntityId = EntityId.First
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(fastKind, start))),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(unitId), UnitOrder.Patrol(target), queued = false),
+        ),
+      ),
+    )
+
+    // Tick 0 spawns, tick 1 issues Patrol(target, Some(start)) and steps; fastKind moves 0.5/tick -> 6 ticks per leg
+    var current: GameState = freshState
+    var sawReversedToStart: Boolean = false
+    var sawReversedBackToTarget: Boolean = false
+    var t: Long = 0L
+    while t < 25L do
+      val cmds: Vector[PlayerCommand] = script.getOrElse(current.tick, Vector.empty)
+      val (next, _) = Simulation.step(current, cmds, rules)
+      next.orders.get(unitId.value).flatMap(_.current) match
+        case Some(UnitOrder.Patrol(tPos, Some(retPos))) if tPos == start && retPos == target =>
+          sawReversedToStart = true
+        case Some(UnitOrder.Patrol(tPos, Some(retPos))) if sawReversedToStart && tPos == target && retPos == start =>
+          sawReversedBackToTarget = true
+        case _ => ()
+      current = next
+      t += 1L
+
+    assert(sawReversedToStart, "Expected Patrol to reverse from target back to start")
+    assert(sawReversedBackToTarget, "Expected Patrol to reverse again from start back to target")
+
+    // Shift-queued MoveTo(wpA) then Patrol(wpB) anchors returnPoint at wpA
+    val wpA: Vec2 = Vec2.fromInts(5, 10)
+    val wpB: Vec2 = Vec2.fromInts(7, 10)
+    val queuedScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(fastKind, start))),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(unitId), UnitOrder.MoveTo(wpA), false)),
+        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(unitId), UnitOrder.Patrol(wpB), true)),
+      ),
+    )
+    val (afterQueue, _) = Simulation.runScript(freshState, rules, queuedScript, 2L)
+    assertEquals(
+      afterQueue.orders.get(unitId.value).map(_.orders),
+      Some(Vector(UnitOrder.MoveTo(wpA), UnitOrder.Patrol(wpB, Some(wpA)))),
+    )
+
+    // Degenerate patrol to own position stays stable with zero velocity
+    val selfPatrolScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(fastKind, start))),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(unitId), UnitOrder.Patrol(start), false)),
+      ),
+    )
+    val (afterSelfPatrol, _) = Simulation.runScript(freshState, rules, selfPatrolScript, 6L)
+    assertEquals(afterSelfPatrol.entityOf(unitId).get.transform.position, start)
+    assertEquals(afterSelfPatrol.velocities.get(unitId.value), Some(Vec2.Zero))
+
 end MovementSuite

@@ -52,9 +52,10 @@ object MovementPhase:
         (order.tag: @switch) match
           case UnitOrder.TagMoveTo     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
           case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
+          case UnitOrder.TagPatrol     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
           case UnitOrder.TagAttack =>
             state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
-          case _                       => None
+          case _ => None
       targetOpt.foreach: target =>
         state.entities.get(rawId).foreach: base =>
           val isMovingGround: Boolean =
@@ -133,60 +134,62 @@ object MovementPhase:
           val spec: UnitSpec = base.spec
           val maxStep: Fixed = spec.moveSpeed / TicksPerSecondFixed
           val queue: OrderQueue = state.orders.getOrElse(rawId, OrderQueue.Empty)
-          val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
-
           val activeTag: Int = queue.current.map(_.tag).getOrElse(UnitOrder.TagStop)
-          (activeTag: @switch) match
-            case UnitOrder.TagMoveTo =>
-              val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.MoveTo].target
-              stepToward(
-                rawId,
-                base,
-                spec,
-                target,
-                queue,
-                popOnArrival = true,
-                maxStep,
-                sepForce,
-                state,
-                rules,
-                flowFields,
-                transformUpdates,
-                velocityUpdates,
-                orderUpdates,
-              )
 
-            case UnitOrder.TagAttackMove =>
-              val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.AttackMove].target
-              val engagedEnemy: Option[(EntityId, EntityBase)] =
-                spec.weapon match
-                  case Some(weapon) =>
-                    val found: Option[(EntityId, EntityBase)] =
-                      CombatPhase.findNearestEnemy(base, weapon.acquisitionRange, state)
-                    val enemyRawId: Int = found match
-                      case Some((enemyId, _)) => enemyId.value
-                      case None               => AcquiredTargets.NoTarget
-                    acquiredAttackers += rawId
-                    acquiredEnemyIds += enemyRawId
-                    found
+          if activeTag == UnitOrder.TagHoldPosition then
+            if state.velocities.get(rawId).exists(!_.isZero) then
+              velocityUpdates += (rawId -> Vec2.Zero)
+          else
+            val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
+            (activeTag: @switch) match
+              case UnitOrder.TagMoveTo =>
+                val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.MoveTo].target
+                stepToward(
+                  rawId,
+                  base,
+                  spec,
+                  target,
+                  queue,
+                  popOnArrival = true,
+                  maxStep,
+                  sepForce,
+                  state,
+                  rules,
+                  flowFields,
+                  transformUpdates,
+                  velocityUpdates,
+                  orderUpdates,
+                )
+
+              case UnitOrder.TagAttackMove =>
+                val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.AttackMove].target
+                val engagedEnemy: Option[(EntityId, EntityBase)] =
+                  scanEnemyForMove(rawId, base, spec, state, acquiredAttackers, acquiredEnemyIds)
+                engagedEnemy match
+                  case Some((_, enemyBase)) =>
+                    engageEnemyOrChase(
+                      rawId,
+                      base,
+                      spec,
+                      enemyBase,
+                      queue,
+                      maxStep,
+                      sepForce,
+                      state,
+                      rules,
+                      flowFields,
+                      transformUpdates,
+                      velocityUpdates,
+                      orderUpdates,
+                    )
                   case None =>
-                    None
-              engagedEnemy match
-                case Some((_, enemyBase)) =>
-                  val weaponRange: Fixed =
-                    spec.weapon.map(_.range).getOrElse(Fixed.Zero) +
-                      base.transform.radius + enemyBase.transform.radius
-                  if base.transform.position.distanceSquaredTo(enemyBase.transform.position) <= weaponRange.squared then
-                    if state.velocities.get(rawId).exists(!_.isZero) then
-                      velocityUpdates += (rawId -> Vec2.Zero)
-                  else
                     stepToward(
                       rawId,
                       base,
                       spec,
-                      enemyBase.transform.position,
+                      target,
                       queue,
-                      popOnArrival = false,
+                      popOnArrival = true,
                       maxStep,
                       sepForce,
                       state,
@@ -196,43 +199,26 @@ object MovementPhase:
                       velocityUpdates,
                       orderUpdates,
                     )
-                case None =>
-                  stepToward(
-                    rawId,
-                    base,
-                    spec,
-                    target,
-                    queue,
-                    popOnArrival = true,
-                    maxStep,
-                    sepForce,
-                    state,
-                    rules,
-                    flowFields,
-                    transformUpdates,
-                    velocityUpdates,
-                    orderUpdates,
-                  )
 
-            case UnitOrder.TagAttack =>
-              val targetId: EntityId = queue.current.get.asInstanceOf[UnitOrder.Attack].targetId
-              state.entityOf(targetId) match
-                case Some(targetBase) if state.vitals.get(targetId.value).exists(_.isAlive) =>
-                  val weaponRange: Fixed =
-                    spec.weapon.map(_.range).getOrElse(Fixed.Zero) +
-                      base.transform.radius + targetBase.transform.radius
-                  if base.transform.position.distanceSquaredTo(targetBase.transform.position) <= weaponRange.squared
-                  then
-                    if state.velocities.get(rawId).exists(!_.isZero) then
-                      velocityUpdates += (rawId -> Vec2.Zero)
-                  else
-                    stepToward(
+              case UnitOrder.TagPatrol =>
+                val patrol: UnitOrder.Patrol = queue.current.get.asInstanceOf[UnitOrder.Patrol]
+                val origin: Vec2 = patrol.returnPoint.getOrElse(base.transform.position)
+                val workingQueue: OrderQueue =
+                  if patrol.returnPoint.isDefined then queue
+                  else queue.replaceHead(UnitOrder.Patrol(patrol.target, Some(origin)))
+                if patrol.returnPoint.isEmpty then
+                  orderUpdates += (rawId -> workingQueue)
+
+                val engagedEnemy: Option[(EntityId, EntityBase)] =
+                  scanEnemyForMove(rawId, base, spec, state, acquiredAttackers, acquiredEnemyIds)
+                engagedEnemy match
+                  case Some((_, enemyBase)) =>
+                    engageEnemyOrChase(
                       rawId,
                       base,
                       spec,
-                      targetBase.transform.position,
-                      queue,
-                      popOnArrival = false,
+                      enemyBase,
+                      workingQueue,
                       maxStep,
                       sepForce,
                       state,
@@ -242,31 +228,76 @@ object MovementPhase:
                       velocityUpdates,
                       orderUpdates,
                     )
-                case _ =>
-                  orderUpdates += (rawId -> queue.pop)
-                  if state.velocities.get(rawId).exists(!_.isZero) then
+                  case None =>
+                    val toTargetDistSq: Fixed = (patrol.target - base.transform.position).lengthSquared
+                    if toTargetDistSq <= ArrivalThresholdSq then
+                      if origin.distanceSquaredTo(patrol.target) > ArrivalThresholdSq then
+                        val reversed: UnitOrder.Patrol = UnitOrder.Patrol(origin, Some(patrol.target))
+                        orderUpdates += (rawId -> workingQueue.replaceHead(reversed))
+                      if state.velocities.get(rawId).exists(!_.isZero) then
+                        velocityUpdates += (rawId -> Vec2.Zero)
+                    else
+                      stepToward(
+                        rawId,
+                        base,
+                        spec,
+                        patrol.target,
+                        workingQueue,
+                        popOnArrival = false,
+                        maxStep,
+                        sepForce,
+                        state,
+                        rules,
+                        flowFields,
+                        transformUpdates,
+                        velocityUpdates,
+                        orderUpdates,
+                      )
+
+              case UnitOrder.TagAttack =>
+                val targetId: EntityId = queue.current.get.asInstanceOf[UnitOrder.Attack].targetId
+                state.entityOf(targetId) match
+                  case Some(targetBase) if state.vitals.get(targetId.value).exists(_.isAlive) =>
+                    engageEnemyOrChase(
+                      rawId,
+                      base,
+                      spec,
+                      targetBase,
+                      queue,
+                      maxStep,
+                      sepForce,
+                      state,
+                      rules,
+                      flowFields,
+                      transformUpdates,
+                      velocityUpdates,
+                      orderUpdates,
+                    )
+                  case _ =>
+                    orderUpdates += (rawId -> queue.pop)
+                    if state.velocities.get(rawId).exists(!_.isZero) then
+                      velocityUpdates += (rawId -> Vec2.Zero)
+
+              case _ =>
+                if !sepForce.isZero then
+                  val idleStep: Vec2 = (sepForce * (maxStep * IdleSeparationScale)).clampLength(maxStep)
+                  val movedPos: Vec2 =
+                    resolveMove(
+                      base.transform.position,
+                      idleStep,
+                      base.transform.radius,
+                      spec.layer,
+                      rules.map,
+                      state.dynamicBlocked,
+                    )
+                  val actualVel: Vec2 = movedPos - base.transform.position
+                  if !actualVel.isZero then
+                    transformUpdates += (rawId -> base.transform.copy(position = movedPos))
+                    velocityUpdates += (rawId -> actualVel)
+                  else if state.velocities.get(rawId).exists(!_.isZero) then
                     velocityUpdates += (rawId -> Vec2.Zero)
-
-            case _ =>
-              if !sepForce.isZero then
-                val idleStep: Vec2 = (sepForce * (maxStep * IdleSeparationScale)).clampLength(maxStep)
-                val movedPos: Vec2 =
-                  resolveMove(
-                    base.transform.position,
-                    idleStep,
-                    base.transform.radius,
-                    spec.layer,
-                    rules.map,
-                    state.dynamicBlocked,
-                  )
-                val actualVel: Vec2 = movedPos - base.transform.position
-                if !actualVel.isZero then
-                  transformUpdates += (rawId -> base.transform.copy(position = movedPos))
-                  velocityUpdates += (rawId -> actualVel)
                 else if state.velocities.get(rawId).exists(!_.isZero) then
                   velocityUpdates += (rawId -> Vec2.Zero)
-              else if state.velocities.get(rawId).exists(!_.isZero) then
-                velocityUpdates += (rawId -> Vec2.Zero)
         case _ => ()
 
     MovementShardResult(
@@ -276,6 +307,68 @@ object MovementPhase:
       acquiredTargets = AcquiredTargets.fromSortedArrays(acquiredAttackers.result(), acquiredEnemyIds.result()),
     )
   end runShard
+
+  private def scanEnemyForMove(
+    rawId: Int,
+    base: EntityBase,
+    spec: UnitSpec,
+    state: GameState,
+    acquiredAttackers: scala.collection.mutable.ArrayBuilder.ofInt,
+    acquiredEnemyIds: scala.collection.mutable.ArrayBuilder.ofInt,
+  ): Option[(EntityId, EntityBase)] =
+    spec.weapon match
+      case Some(weapon) =>
+        val found: Option[(EntityId, EntityBase)] =
+          CombatPhase.findNearestEnemy(base, weapon.acquisitionRange, state)
+        val enemyRawId: Int = found match
+          case Some((enemyId, _)) => enemyId.value
+          case None               => AcquiredTargets.NoTarget
+        acquiredAttackers += rawId
+        acquiredEnemyIds += enemyRawId
+        found
+      case None =>
+        None
+  end scanEnemyForMove
+
+  private def engageEnemyOrChase(
+    rawId: Int,
+    base: EntityBase,
+    spec: UnitSpec,
+    enemyBase: EntityBase,
+    queue: OrderQueue,
+    maxStep: Fixed,
+    sepForce: Vec2,
+    state: GameState,
+    rules: GameRules,
+    flowFields: Map[TileCoord, FlowField],
+    transformUpdates: scala.collection.mutable.Builder[(Int, Transform), Vector[(Int, Transform)]],
+    velocityUpdates: scala.collection.mutable.Builder[(Int, Vec2), Vector[(Int, Vec2)]],
+    orderUpdates: scala.collection.mutable.Builder[(Int, OrderQueue), Vector[(Int, OrderQueue)]],
+  ): Unit =
+    val weaponRange: Fixed =
+      spec.weapon.map(_.range).getOrElse(Fixed.Zero) +
+        base.transform.radius + enemyBase.transform.radius
+    if base.transform.position.distanceSquaredTo(enemyBase.transform.position) <= weaponRange.squared then
+      if state.velocities.get(rawId).exists(!_.isZero) then
+        velocityUpdates += (rawId -> Vec2.Zero)
+    else
+      stepToward(
+        rawId,
+        base,
+        spec,
+        enemyBase.transform.position,
+        queue,
+        popOnArrival = false,
+        maxStep,
+        sepForce,
+        state,
+        rules,
+        flowFields,
+        transformUpdates,
+        velocityUpdates,
+        orderUpdates,
+      )
+  end engageEnemyOrChase
 
   private def stepToward(
     rawId: Int,

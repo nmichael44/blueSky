@@ -66,6 +66,11 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
         kind <- genUnitKindId
         anchor <- genTileCoord
       yield UnitOrder.Build(kind, anchor),
+      Gen.const(UnitOrder.HoldPosition),
+      for
+        target <- genVec2
+        returnPoint <- Gen.option(genVec2)
+      yield UnitOrder.Patrol(target, returnPoint),
     )
 
   private val genCommandPayload: Gen[CommandPayload] =
@@ -362,5 +367,21 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
     val emptyRoom: ClientMessage = ClientMessage.JoinRoom(RoomCode(""))
     val decodedRoom = BinaryCodec.decodeClientFrame(BinaryCodec.encodeClientFrame(emptyRoom))
     assertEquals(decodedRoom, Right(emptyRoom))
+
+    val holdCmd: PlayerCommand = PlayerCommand(
+      Tick(1L),
+      PlayerId(1),
+      CommandPayload.IssueOrder(Vector(EntityId(1)), UnitOrder.HoldPosition, queued = false),
+    )
+    val holdMsg: ClientMessage = ClientMessage.SubmitTurn(Tick(1L), Vector(holdCmd), None)
+    val holdFrame: Array[Byte] = BinaryCodec.encodeClientFrame(holdMsg)
+    val decodedHoldA = BinaryCodec.decodeClientFrame(holdFrame)
+    val decodedHoldB = BinaryCodec.decodeClientFrame(holdFrame)
+    assertEquals(decodedHoldA, Right(holdMsg))
+    val orderA = decodedHoldA.toOption.get.asInstanceOf[ClientMessage.SubmitTurn].commands.head.payload
+      .asInstanceOf[CommandPayload.IssueOrder].order
+    val orderB = decodedHoldB.toOption.get.asInstanceOf[ClientMessage.SubmitTurn].commands.head.payload
+      .asInstanceOf[CommandPayload.IssueOrder].order
+    assert(orderA eq orderB)
 
 end BinaryCodecSuite

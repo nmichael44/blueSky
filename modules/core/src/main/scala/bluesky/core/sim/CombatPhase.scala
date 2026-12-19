@@ -182,7 +182,7 @@ object CombatPhase:
               .map(targetId -> _)
           case UnitOrder.TagMoveTo | UnitOrder.TagGather | UnitOrder.TagBuild =>
             None
-          case UnitOrder.TagAttackMove =>
+          case UnitOrder.TagAttackMove | UnitOrder.TagPatrol =>
             val cached: Int = preAcquiredTargets.lookup(attackerId.value)
             if cached == AcquiredTargets.NotScanned then
               findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
@@ -193,6 +193,8 @@ object CombatPhase:
               state.entityOf(targetId)
                 .filter(other => isHostileLivingTarget(attackerBase.owner, targetId, other, state))
                 .map(targetId -> _)
+          case UnitOrder.TagHoldPosition =>
+            findNearestEnemy(attackerBase, weapon.range + attackerBase.transform.radius, state)
           case UnitOrder.TagStop =>
             findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
           case other =>
