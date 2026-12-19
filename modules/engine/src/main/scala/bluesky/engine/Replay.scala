@@ -209,12 +209,12 @@ object ReplayFormatter:
     val hashStr: String = file.finalStateHash.fold("(none)")(_.toString)
 
     sb.append(s"=== BlueSky Replay (.bsrep v${file.formatVersion}) ===\n")
-    sb.append(s"Scenario:        ${file.scenarioId}\n")
-    sb.append(s"Seed:            ${file.seed}\n")
-    sb.append(s"RulesHash:       ${file.rulesHash}\n")
-    sb.append(s"TotalTicks:      ${file.totalTicks} (${durationStr}s @ ${Tick.TicksPerSecond} Hz)\n")
-    sb.append(s"FinalStateHash:  $hashStr\n")
-    sb.append(s"NonEmptyTurns:   ${file.nonEmptyTurnCount} (${file.commandCount} commands)\n")
+      .append(s"Scenario:        ${file.scenarioId}\n")
+      .append(s"Seed:            ${file.seed}\n")
+      .append(s"RulesHash:       ${file.rulesHash}\n")
+      .append(s"TotalTicks:      ${file.totalTicks} (${durationStr}s @ ${Tick.TicksPerSecond} Hz)\n")
+      .append(s"FinalStateHash:  $hashStr\n")
+      .append(s"NonEmptyTurns:   ${file.nonEmptyTurnCount} (${file.commandCount} commands)\n")
 
     val sortedTurns: Vector[(Tick, Vector[PlayerCommand])] =
       file.commandsByTick.iterator
