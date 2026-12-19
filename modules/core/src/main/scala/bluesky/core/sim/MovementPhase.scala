@@ -32,8 +32,6 @@ object MovementPhase:
   private inline val SeparationMarginDen = 8L
   private inline val ParityBitX = 1
   private inline val ParityBitY = 2
-  private inline val ZeroInt = 0
-  private inline val SingleShard = 1
 
   private val TicksPerSecondFixed: Fixed = Fixed.fromInt(TicksPerSecond)
   private val ArrivalThreshold: Fixed = Fixed.fromRatio(ArrivalThresholdNum, ArrivalThresholdDen)
@@ -261,9 +259,7 @@ object MovementPhase:
         computeMoveDirection(base.transform.position, target, base.spec.layer, rules.map, flowFields)
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
-        else
-          val combined: Vec2 = desiredDir + (sepForce * SeparationWeight)
-          if combined.isZero then Vec2.Zero else combined.normalized
+        else (desiredDir + (sepForce * SeparationWeight)).normalized
       val stepVec: Vec2 =
         if dir.isZero then Vec2.Zero
         else
@@ -312,7 +308,7 @@ object MovementPhase:
   /** Merges ordered shard results into a single deterministic `WorldDelta.BatchUpdateMovement`. */
   def mergeShards(shards: Vector[MovementShardResult]): Vector[WorldDelta] =
     val (transforms, velocities, orders) =
-      if shards.size == SingleShard then
+      if shards.size == 1 then
         val single: MovementShardResult = shards.head
         (single.transforms, single.velocities, single.orders)
       else
@@ -331,7 +327,7 @@ object MovementPhase:
 
   /** Merges ordered shard `AttackMove` target scans into a single deterministic lookup table. */
   def mergeAcquiredTargets(shards: Vector[MovementShardResult]): AcquiredTargets =
-    if shards.size == SingleShard then shards.head.acquiredTargets
+    if shards.size == 1 then shards.head.acquiredTargets
     else AcquiredTargets.merge(shards.map(_.acquiredTargets))
   end mergeAcquiredTargets
 
@@ -417,8 +413,8 @@ object MovementPhase:
   /** Deterministic tie-breaker when two units occupy the exact same coordinate (no RNG contention). */
   private def deterministicOverlapNudge(selfId: Int, otherId: Int): Vec2 =
     val baseX: Fixed = if selfId < otherId then -OverlapNudgeUnit.x else OverlapNudgeUnit.x
-    val dx: Fixed = if (selfId & ParityBitX) == ZeroInt then baseX else -baseX
-    val dy: Fixed = if (selfId & ParityBitY) == ZeroInt then OverlapNudgeUnit.y else -OverlapNudgeUnit.y
+    val dx: Fixed = if (selfId & ParityBitX) == 0 then baseX else -baseX
+    val dy: Fixed = if (selfId & ParityBitY) == 0 then OverlapNudgeUnit.y else -OverlapNudgeUnit.y
     Vec2(dx, dy)
   end deterministicOverlapNudge
 
