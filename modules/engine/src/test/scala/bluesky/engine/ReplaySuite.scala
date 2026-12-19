@@ -143,4 +143,41 @@ final class ReplaySuite extends CatsEffectSuite:
           ReplayVerificationResult.UnknownScenario("no-such-map"),
         )
 
+  test("ReplayFormatter renders readable header and chronological commands for .bsrep inspection"):
+    val sample: ReplayFile = ReplayFile(
+      formatVersion = 1,
+      scenarioId = Skirmish80x56.id,
+      seed = 42L,
+      rulesHash = 98765L,
+      totalTicks = 40L,
+      finalStateHash = Some(123456L),
+      commandsByTick = Map(
+        Tick(10L) -> Vector(
+          PlayerCommand(
+            Tick(10L),
+            player2,
+            CommandPayload.IssueOrder(
+              Vector(EntityId(5)),
+              UnitOrder.Patrol(Vec2.fromInts(12, 8), Some(Vec2.fromInts(4, 8))),
+              queued = true,
+            ),
+          ),
+        ),
+        Tick(2L) -> Vector(
+          PlayerCommand(Tick(2L), player1, CommandPayload.TrainUnit(EntityId(1), marineKind)),
+        ),
+      ),
+    )
+
+    val text: String = ReplayFormatter.format(sample)
+    assert(text.contains("Scenario:        skirmish-80x56"))
+    assert(text.contains("TotalTicks:      40 (2.0s @ 20 Hz)"))
+    assert(text.contains("FinalStateHash:  123456"))
+    assert(text.contains("NonEmptyTurns:   2 (2 commands)"))
+    val idxEarly: Int = text.indexOf("t=00002  P1  TrainUnit(building=1, unitKind=1)")
+    val idxLate: Int = text.indexOf(
+      "t=00010  P2  IssueOrder(entities=[5], order=Patrol(target=(12.00, 8.00), return=(4.00, 8.00)), queued=true)",
+    )
+    assert(idxEarly >= 0 && idxLate > idxEarly)
+
 end ReplaySuite

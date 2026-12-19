@@ -56,9 +56,16 @@ final class ClientCliConfigSuite extends FunSuite:
       ClientCliConfig.parse(List("--verify", "replays/match.bsrep")),
       Right(LaunchMode.VerifyReplay(Path.of("replays/match.bsrep").nn)),
     )
+    assertEquals(
+      ClientCliConfig.parse(List("--inspect", "replays/match.bsrep")),
+      Right(LaunchMode.InspectReplay(Path.of("replays/match.bsrep").nn)),
+    )
     assert(ClientCliConfig.parse(List("--replay-dir", "   ")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--create")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--replay-dir", "replays")).isLeft)
+    assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--inspect", "replays/match.bsrep")).isLeft)
+    assert(ClientCliConfig.parse(List("--inspect", "replays/match.bsrep", "--create")).isLeft)
+    assert(ClientCliConfig.parse(List("--inspect", "   ")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "   ")).isLeft)
 
 end ClientCliConfigSuite

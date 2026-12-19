@@ -19,6 +19,7 @@ import scala.annotation.switch
   * Host 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --create --name Alice"`
   * Join 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --join <CODE> --name Bob"`
   * Verify replay:   `sbt "app/run --verify replays/<match>.bsrep"`
+  * Inspect replay:  `sbt "app/run --inspect replays/<match>.bsrep"`
   */
 object Main extends IOApp:
   private inline val NanosPerMs = 1_000_000.0
@@ -66,6 +67,9 @@ object Main extends IOApp:
           case LaunchMode.TagVerifyReplay =>
             val verify: LaunchMode.VerifyReplay = mode.asInstanceOf[LaunchMode.VerifyReplay]
             runVerifyReplay(verify.replayPath)
+          case LaunchMode.TagInspectReplay =>
+            val inspect: LaunchMode.InspectReplay = mode.asInstanceOf[LaunchMode.InspectReplay]
+            runInspectReplay(inspect.replayPath)
           case other =>
             IO.raiseError(IllegalStateException(s"Unhandled LaunchMode tag: $other"))
 
@@ -277,5 +281,20 @@ object Main extends IOApp:
       case other =>
         IO.raiseError(IllegalStateException(s"Unhandled ReplayVerificationResult tag: $other"))
   end reportVerification
+
+  private def runInspectReplay(path: Path): IO[ExitCode] =
+    for
+      exists <- IO.blocking(Files.exists(path))
+      code <-
+        if !exists then
+          IO.consoleForIO.errorln(s"Replay file not found: $path").as(ExitCode.Error)
+        else
+          ReplayStorage.load[IO](path).flatMap:
+            case Left(err) =>
+              IO.consoleForIO.errorln(s"Invalid replay file '$path': ${err.message}").as(ExitCode.Error)
+            case Right(replay) =>
+              IO.print(ReplayFormatter.format(replay)).as(ExitCode.Success)
+    yield code
+  end runInspectReplay
 
 end Main

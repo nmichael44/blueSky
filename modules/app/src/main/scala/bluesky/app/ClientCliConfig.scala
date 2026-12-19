@@ -25,6 +25,7 @@ enum LaunchMode(val tag: Int):
     replayDir: Option[Path] = None,
   ) extends LaunchMode(LaunchMode.TagJoinRoom)
   case VerifyReplay(replayPath: Path) extends LaunchMode(LaunchMode.TagVerifyReplay)
+  case InspectReplay(replayPath: Path) extends LaunchMode(LaunchMode.TagInspectReplay)
 end LaunchMode
 
 object LaunchMode:
@@ -32,6 +33,7 @@ object LaunchMode:
   inline val TagHostRoom = 1
   inline val TagJoinRoom = 2
   inline val TagVerifyReplay = 3
+  inline val TagInspectReplay = 4
 end LaunchMode
 
 /** Pure command-line argument parser for `bluesky.app.Main`. */
@@ -43,6 +45,7 @@ object ClientCliConfig:
   private inline val FlagScenario = "--scenario"
   private inline val FlagReplayDir = "--replay-dir"
   private inline val FlagVerify = "--verify"
+  private inline val FlagInspect = "--inspect"
   private inline val DefaultPlayerName = "Player"
 
   val DefaultServerAddress: SocketAddress[Host] = SocketAddress(host"127.0.0.1", port"7777")
@@ -55,6 +58,7 @@ object ClientCliConfig:
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     verify: Option[Path] = None,
+    inspect: Option[Path] = None,
   )
 
   def parse(args: List[String]): Either[String, LaunchMode] =
@@ -86,43 +90,56 @@ object ClientCliConfig:
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("File path for --verify cannot be empty")
           else loop(tail, acc.copy(verify = Some(Path.of(trimmed).nn)))
+        case FlagInspect :: value :: tail =>
+          val trimmed: String = value.trim.nn
+          if trimmed.isEmpty then Left("File path for --inspect cannot be empty")
+          else loop(tail, acc.copy(inspect = Some(Path.of(trimmed).nn)))
         case other :: _ =>
           Left(s"Unrecognized or incomplete flag: $other")
     end loop
 
     loop(args, RawArgs()).flatMap: parsed =>
-      parsed.verify match
-        case Some(path) =>
-          if parsed.create || parsed.join.isDefined || parsed.server.isDefined || parsed.replayDir.isDefined then
-            Left("--verify cannot be combined with match launch or replay-saving flags")
-          else Right(LaunchMode.VerifyReplay(path))
-        case None =>
-          if parsed.create && parsed.join.isDefined then
-            Left("Cannot specify both --create and --join")
-          else if parsed.create then
-            Right(
-              LaunchMode.HostRoom(
-                parsed.server.getOrElse(DefaultServerAddress),
-                parsed.name,
-                parsed.scenarioId,
-                parsed.replayDir,
-              ),
-            )
-          else
-            parsed.join match
-              case Some(code) =>
-                Right(
-                  LaunchMode.JoinRoom(
-                    parsed.server.getOrElse(DefaultServerAddress),
-                    code,
-                    parsed.name,
-                    parsed.scenarioId,
-                    parsed.replayDir,
-                  ),
-                )
+      val hasMatchFlags: Boolean =
+        parsed.create || parsed.join.isDefined || parsed.server.isDefined || parsed.replayDir.isDefined
+      if parsed.verify.isDefined && parsed.inspect.isDefined then
+        Left("Cannot specify both --verify and --inspect")
+      else
+        parsed.verify match
+          case Some(path) =>
+            if hasMatchFlags then Left("--verify cannot be combined with match launch or replay-saving flags")
+            else Right(LaunchMode.VerifyReplay(path))
+          case None =>
+            parsed.inspect match
+              case Some(path) =>
+                if hasMatchFlags then Left("--inspect cannot be combined with match launch or replay-saving flags")
+                else Right(LaunchMode.InspectReplay(path))
               case None =>
-                if parsed.server.isDefined then Left("Specify --create or --join when using --server")
-                else Right(LaunchMode.LocalSkirmish(parsed.scenarioId, parsed.replayDir))
+                if parsed.create && parsed.join.isDefined then
+                  Left("Cannot specify both --create and --join")
+                else if parsed.create then
+                  Right(
+                    LaunchMode.HostRoom(
+                      parsed.server.getOrElse(DefaultServerAddress),
+                      parsed.name,
+                      parsed.scenarioId,
+                      parsed.replayDir,
+                    ),
+                  )
+                else
+                  parsed.join match
+                    case Some(code) =>
+                      Right(
+                        LaunchMode.JoinRoom(
+                          parsed.server.getOrElse(DefaultServerAddress),
+                          code,
+                          parsed.name,
+                          parsed.scenarioId,
+                          parsed.replayDir,
+                        ),
+                      )
+                    case None =>
+                      if parsed.server.isDefined then Left("Specify --create or --join when using --server")
+                      else Right(LaunchMode.LocalSkirmish(parsed.scenarioId, parsed.replayDir))
   end parse
 
   private def parseAddress(raw: String): Either[String, SocketAddress[Host]] =
