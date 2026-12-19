@@ -52,7 +52,7 @@ Instead, we maximize multi-core CPU utilization through **two complementary laye
 | **State Transitions** | **Phase + Delta/Event Reducer** pattern (`Read -> Emit WorldDelta/GameEvent -> Pure Reducer`). | Eliminates nested `state.copy` spaghetti, guarantees fair simultaneous combat (no ID-order bias), handles chained reactions cleanly, and makes systems trivially unit-testable. |
 | **Command Pipeline** | Lockstep-ready `CommandSource[F]` abstraction from Phase 1. | Local play (`inputDelay = 0`), deterministic replay playback, and network lockstep multiplayer all plug into the exact same interface without touching `core` or the sim loop. |
 | **Multiplayer Topology** | **Lightweight Relay Server** (`modules/server`) + deterministic lockstep over `fs2-io` **TCP (`TCP_NODELAY`)** with Room-Code lobbies and periodic `StateHash` desync checks. | Each client runs the full `core` simulation locally; the server only validates `PlayerId`, aggregates tiny `PlayerCommand` turns, checks `StateHash`, and handles NAT/firewalls cleanly (matching SC2 / AoE2:DE). Wire protocol lives in pure `modules/protocol` so transport is swappable later. |
-| **Visual Renderer** | **JavaFX (OpenJFX)** hardware-accelerated 2D `Canvas` + HUD in a pluggable `renderer` module (Phase 3). | Modern, hardware-accelerated JVM UI with VSync `AnimationTimer` and easy HUD layouts. Swappable later for LibGDX, LWJGL, or a web frontend via `SignallingRef[IO, RenderFrame]`. |
+| **Visual Renderer** | Provisional **JavaFX (OpenJFX)** 2D `Canvas` + HUD in `modules/renderer`; planned migration to **LWJGL 3** (`OpenGL 3.3+ Core` + `GLFW` + `stb` + `NanoVG`/`ImGui` + `OpenAL`) via side-by-side `modules/renderer-gl`. | Decoupled behind `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, allowing a custom GPU-instanced LWJGL 3 renderer (shaders, edge-scrolling, 144 FPS) to reach parity without disrupting `core` or `engine`. |
 | **Multi-Core Parallelism** | **Cats Effect 3 `Parallel[F]` (`parTraverse`)** for intra-tick deterministic fork-join + coarse subsystem fibers. | Exploits multi-core CPUs to the max (parallel flow fields, sharded steering/combat, per-player fog of war, concurrent AI & rendering) while keeping `core` 100% pure and preserving bit-identical determinism via deterministic merge order. |
 | **Testing Stack** | `munit` + `munit-cats-effect` + `cats-effect-testkit` (`TestControl`) + `munit-scalacheck`. | Idiomatic Typelevel/CE3 testing: native `IO` suites, instant virtual-time simulation loop tests via `TestControl`, and property-based tests for math & determinism invariants. |
 
@@ -441,7 +441,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 
 ## 10. Next Roadmap & Future Directions (Post-Phase 10)
 
-> **Presentation Layer Note:** JavaFX (`modules/renderer`) is currently treated as a **provisional** visual client while final UI/rendering options (e.g., LibGDX, LWJGL/OpenGL, web canvas, or polished JavaFX) are evaluated. Prioritize **presentation-agnostic** tracks (`core`, `protocol`, `engine`, `server`, `ai`, `bench`) first so improvements carry forward regardless of the final UI layer.
+> **Presentation Layer Direction:** JavaFX (`modules/renderer`) remains the **provisional** visual client while we build a custom **LWJGL 3** (`OpenGL 3.3+ Core`, `GLFW`, `stb`, `NanoVG`/`ImGui`, `OpenAL`) client side-by-side (`modules/renderer-gl` -> `modules/renderer`) against `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`. Continue keeping `core`, `protocol`, `engine`, `server`, and `ai` 100% presentation-agnostic.
 
 ### Track 3 — Smarter `SkirmishBot` Macro & Micro AI (`modules/ai`)
 - Expand `SkirmishBot.decide` (operating strictly on fog-filtered `FogView.forPlayer` snapshots) beyond basic mineral mining and Marine waves:
@@ -452,9 +452,21 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 ### Track 4 — Advanced Core RTS Gameplay Mechanics (`modules/core`)
 - **Active abilities & timed buffs (`ActiveBuff`):** Add `abilitySpecs`, `CommandPayload.CastAbility`, and `buffs: IntMap[Vector[ActiveBuff]]` to `GameRules` / `GameState` (e.g., Marine Stimpack speed/cooldown buff, Tank Siege Mode range/splash toggle, shields/armor, cloaking/detection).
 - **Persistent ground/area effects (`ActiveZone`):** First-class timed AoE zone component (`zones: IntMap[ActiveZone]`) for spells like Psionic Storm, Force Fields, and EMP pulses (distinct from units/projectiles).
+- **Armor, damage types & upgrades (`UpgradeSpec`):** Unit tags (`Light`, `Armored`, `Biological`, `Mechanical`), flat armor, bonus-damage weapon modifiers, and researchable Attack/Armor upgrades for SC2-style unit counters.
+- **Rally points & production polish:** Per-building rally points (including worker auto-gather when rallied to mineral patches and attack-move/patrol rallies), cancel-in-progress with partial resource refund, and repair/healing.
 - **Optional uphill combat modifiers:** Configurable miss chance or damage reduction for low-ground units firing up at spotted high-ground targets (building on Phase 10 high-ground FoW occlusion).
+- **External data-driven map & scenario format:** Load maps/scenarios from external files rather than hardcoding Scala objects like `Skirmish80x56`, enabling easy map authoring and multi-map pools.
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
 
-### Track 5 — Presentation Layer & Optional Transport (Deferred Until UI Choice Is Finalized)
-- Once the long-term UI/rendering stack is chosen: visual `.bsrep` replay playback/scrubber (`2x`/`4x`/pause), clickable resource node inspector, windowed edge-scrolling, worker building-placement ghost previews, control groups (`Ctrl+1..9`), and polished command card HUD.
-- Optional redundant-UDP transport implementation behind `modules/protocol` if lower packet-loss recovery latency is needed over lossy Wi-Fi.
+### Track 5 — LWJGL 3 Presentation Layer & Audio (`modules/renderer-gl` -> `modules/renderer`)
+- Build a modern, GPU-instanced **LWJGL 3** client side-by-side with JavaFX until it reaches full parity:
+  - **5a — LWJGL 3 Spike & GPU Battlefield:** `GLFW` window (VSync, borderless fullscreen, cursor confinement for true RTS **edge-scrolling**), camera pan/zoom, `glDrawElementsInstanced` batch rendering for units/buildings/health bars/projectiles, terrain elevation shading, and a smooth GLSL Fog of War shader.
+  - **5b — RTS HUD & Controls (`NanoVG` / `ImGui`):** Interactive minimap, command card, control groups (`Ctrl+1..9`), worker building-placement ghost previews, clickable neutral mineral/gas resource inspector, multi-unit wireframe selection panel, and in-game multiplayer lobby UI.
+  - **5c — Visual `.bsrep` Replay Viewer:** Play back any `.bsrep` replay visually with play/pause, `0.5×` / `1×` / `2×` / `4×` speed controls, observer vs. per-player Fog of War toggle, and timeline scrubbing backed by periodic `GameState` checkpoints.
+  - **5d — Event-Driven Audio (`OpenAL`):** Spatial 2D/3D sound effects driven purely by `fs2.concurrent.Topic[IO, GameEvent]` (weapon fire, explosions, building complete, "not enough minerals", under-attack alerts).
+
+### Track 6 — Multiplayer Polish, Observers & Runtime Tuning (`modules/server`, `modules/protocol`, `modules/engine`)
+- **Match controls & post-game stats:** First-class lockstep `Pause`/`Resume` and `Surrender` (`GG`) commands, plus deterministic match summary stats (minerals/gas mined, units trained/lost, APM).
+- **Live Observer / Spectator mode:** Read-only spectators joining a `RelayServer` room to receive live `TurnBundle`s (with optional delay) without participating in lockstep turn barriers.
+- **Automated desync forensics:** On `DesyncDetected`, dump per-subsystem `StateHash` breakdowns (`entities`, `vitals`, `orders`, `combat`, `economy`, `resources`) to pinpoint the exact tick and subsystem that diverged.
+- **JVM GC / frame-pacing tuning & optional UDP:** Benchmark Generational ZGC / Shenandoah vs. G1GC once the LWJGL 3 renderer is active for stutter-free 144 FPS frame pacing; optional redundant-UDP transport behind `modules/protocol` if lower packet-loss recovery latency is needed over lossy Wi-Fi.
