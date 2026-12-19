@@ -41,21 +41,24 @@ final class ClientCliConfigSuite extends FunSuite:
     assert(ClientCliConfig.parse(List("--server", "127.0.0.1:7777")).isLeft)
     assert(ClientCliConfig.parse(List("--unknown")).isLeft)
 
-  test("parses --replay-dir, --no-replay, and --verify flags and rejects invalid combinations"):
+  test("parses --replay-dir (opt-in) and --verify flags and rejects invalid combinations"):
+    assertEquals(LaunchMode.LocalSkirmish().replayDir, None)
     assertEquals(
       ClientCliConfig.parse(List("--replay-dir", "my-replays")),
       Right(LaunchMode.LocalSkirmish(replayDir = Some(Path.of("my-replays").nn))),
     )
+    val replayDir: Path = Path.of("replays").nn
     assertEquals(
-      ClientCliConfig.parse(List("--no-replay", "--create", "--name", "Alice")),
-      Right(LaunchMode.HostRoom(ClientCliConfig.DefaultServerAddress, "Alice", replayDir = None)),
+      ClientCliConfig.parse(List("--replay-dir", "replays", "--create", "--name", "Alice")),
+      Right(LaunchMode.HostRoom(ClientCliConfig.DefaultServerAddress, "Alice", replayDir = Some(replayDir))),
     )
     assertEquals(
       ClientCliConfig.parse(List("--verify", "replays/match.bsrep")),
       Right(LaunchMode.VerifyReplay(Path.of("replays/match.bsrep").nn)),
     )
-    assert(ClientCliConfig.parse(List("--replay-dir", "dir", "--no-replay")).isLeft)
+    assert(ClientCliConfig.parse(List("--replay-dir", "   ")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--create")).isLeft)
+    assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--replay-dir", "replays")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "   ")).isLeft)
 
 end ClientCliConfigSuite

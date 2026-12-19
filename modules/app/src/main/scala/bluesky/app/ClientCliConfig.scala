@@ -9,20 +9,20 @@ import java.nio.file.Path
 enum LaunchMode(val tag: Int):
   case LocalSkirmish(
     scenarioId: String = ScenarioRegistry.Default.id,
-    replayDir: Option[Path] = Some(ClientCliConfig.DefaultReplayDir),
+    replayDir: Option[Path] = None,
   ) extends LaunchMode(LaunchMode.TagLocalSkirmish)
   case HostRoom(
     serverAddress: SocketAddress[Host],
     playerName: String,
     scenarioId: String = ScenarioRegistry.Default.id,
-    replayDir: Option[Path] = Some(ClientCliConfig.DefaultReplayDir),
+    replayDir: Option[Path] = None,
   ) extends LaunchMode(LaunchMode.TagHostRoom)
   case JoinRoom(
     serverAddress: SocketAddress[Host],
     roomCode: RoomCode,
     playerName: String,
     scenarioId: String = ScenarioRegistry.Default.id,
-    replayDir: Option[Path] = Some(ClientCliConfig.DefaultReplayDir),
+    replayDir: Option[Path] = None,
   ) extends LaunchMode(LaunchMode.TagJoinRoom)
   case VerifyReplay(replayPath: Path) extends LaunchMode(LaunchMode.TagVerifyReplay)
 end LaunchMode
@@ -42,12 +42,10 @@ object ClientCliConfig:
   private inline val FlagName = "--name"
   private inline val FlagScenario = "--scenario"
   private inline val FlagReplayDir = "--replay-dir"
-  private inline val FlagNoReplay = "--no-replay"
   private inline val FlagVerify = "--verify"
   private inline val DefaultPlayerName = "Player"
 
   val DefaultServerAddress: SocketAddress[Host] = SocketAddress(host"127.0.0.1", port"7777")
-  val DefaultReplayDir: Path = Path.of("replays").nn
 
   private final case class RawArgs(
     server: Option[SocketAddress[Host]] = None,
@@ -56,7 +54,6 @@ object ClientCliConfig:
     name: String = DefaultPlayerName,
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
-    noReplay: Boolean = false,
     verify: Option[Path] = None,
   )
 
@@ -85,8 +82,6 @@ object ClientCliConfig:
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("Directory for --replay-dir cannot be empty")
           else loop(tail, acc.copy(replayDir = Some(Path.of(trimmed).nn)))
-        case FlagNoReplay :: tail =>
-          loop(tail, acc.copy(noReplay = true))
         case FlagVerify :: value :: tail =>
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("File path for --verify cannot be empty")
@@ -96,46 +91,38 @@ object ClientCliConfig:
     end loop
 
     loop(args, RawArgs()).flatMap: parsed =>
-      if parsed.replayDir.isDefined && parsed.noReplay then
-        Left("Cannot specify both --replay-dir and --no-replay")
-      else
-        parsed.verify match
-          case Some(path) =>
-            if parsed.create || parsed.join.isDefined || parsed.server.isDefined || parsed.replayDir.isDefined ||
-              parsed.noReplay
-            then
-              Left("--verify cannot be combined with match launch or replay-saving flags")
-            else Right(LaunchMode.VerifyReplay(path))
-          case None =>
-            val effectiveReplayDir: Option[Path] =
-              if parsed.noReplay then None
-              else Some(parsed.replayDir.getOrElse(DefaultReplayDir))
-            if parsed.create && parsed.join.isDefined then
-              Left("Cannot specify both --create and --join")
-            else if parsed.create then
-              Right(
-                LaunchMode.HostRoom(
-                  parsed.server.getOrElse(DefaultServerAddress),
-                  parsed.name,
-                  parsed.scenarioId,
-                  effectiveReplayDir,
-                ),
-              )
-            else
-              parsed.join match
-                case Some(code) =>
-                  Right(
-                    LaunchMode.JoinRoom(
-                      parsed.server.getOrElse(DefaultServerAddress),
-                      code,
-                      parsed.name,
-                      parsed.scenarioId,
-                      effectiveReplayDir,
-                    ),
-                  )
-                case None =>
-                  if parsed.server.isDefined then Left("Specify --create or --join when using --server")
-                  else Right(LaunchMode.LocalSkirmish(parsed.scenarioId, effectiveReplayDir))
+      parsed.verify match
+        case Some(path) =>
+          if parsed.create || parsed.join.isDefined || parsed.server.isDefined || parsed.replayDir.isDefined then
+            Left("--verify cannot be combined with match launch or replay-saving flags")
+          else Right(LaunchMode.VerifyReplay(path))
+        case None =>
+          if parsed.create && parsed.join.isDefined then
+            Left("Cannot specify both --create and --join")
+          else if parsed.create then
+            Right(
+              LaunchMode.HostRoom(
+                parsed.server.getOrElse(DefaultServerAddress),
+                parsed.name,
+                parsed.scenarioId,
+                parsed.replayDir,
+              ),
+            )
+          else
+            parsed.join match
+              case Some(code) =>
+                Right(
+                  LaunchMode.JoinRoom(
+                    parsed.server.getOrElse(DefaultServerAddress),
+                    code,
+                    parsed.name,
+                    parsed.scenarioId,
+                    parsed.replayDir,
+                  ),
+                )
+              case None =>
+                if parsed.server.isDefined then Left("Specify --create or --join when using --server")
+                else Right(LaunchMode.LocalSkirmish(parsed.scenarioId, parsed.replayDir))
   end parse
 
   private def parseAddress(raw: String): Either[String, SocketAddress[Host]] =
