@@ -505,5 +505,44 @@
       "visionGrid": 0.1417,
       "total": 3.9425
     }
+  },
+  {
+    "sha": "8e957a088946c57f7dc43affc2c675e5e834e8ad",
+    "shortSha": "8e957a0",
+    "date": "2026-12-19T18:28:51+02:00",
+    "message": "feat(core): add HoldPosition and Patrol tactical unit orders (#51)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "469744669577161888",
+    "sequential": {
+      "avgMs": 1.8928,
+      "p50Ms": 1.5503,
+      "p95Ms": 3.1759,
+      "p99Ms": 9.9956,
+      "maxMs": 10.5353
+    },
+    "parallel": {
+      "avgMs": 2.4982,
+      "p50Ms": 1.9194,
+      "p95Ms": 5.9199,
+      "p99Ms": 9.8561,
+      "maxMs": 13.6201
+    },
+    "phasesMs": {
+      "command": 0.0237,
+      "economy": 0.0903,
+      "flowFields": 0.3621,
+      "movement": 1.4099,
+      "combat": 0.195,
+      "resolution": 0.0893,
+      "spatialGrid": 0.0452,
+      "visionGrid": 0.0976,
+      "total": 2.3131
+    }
   }
 ]
