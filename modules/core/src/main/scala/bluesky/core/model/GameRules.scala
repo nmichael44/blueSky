@@ -1,7 +1,7 @@
 package bluesky.core.model
 
 import bluesky.core.math.Fixed
-import bluesky.core.world.StaticMap
+import bluesky.core.world.{ StaticMap, VisionGrid }
 import scala.collection.immutable.IntMap
 
 final case class UnitSpec(
@@ -33,7 +33,19 @@ final case class GameRules(
   unitSpecs: IntMap[UnitSpec],
   map: StaticMap = StaticMap.DefaultArena,
 ):
+  private val sightMasks: IntMap[IArray[Int]] =
+    val bySightRaw = scala.collection.mutable.HashMap.empty[Long, IArray[Int]]
+    unitSpecs.foldLeft(IntMap.empty[IArray[Int]]):
+      case (acc, (kindId, spec)) =>
+        val mask: IArray[Int] =
+          bySightRaw.getOrElseUpdate(spec.sightRange.raw, VisionGrid.rowHalfWidthsFor(spec.sightRange))
+        if mask.isEmpty then acc else acc.updated(kindId, mask)
+
   def specOf(kind: UnitKindId): Option[UnitSpec] = unitSpecs.get(kind.value)
+
+  def sightMaskOf(kind: UnitKindId): IArray[Int] =
+    sightMasks.getOrElse(kind.value, IArray.emptyIntIArray)
+  end sightMaskOf
 end GameRules
 
 object GameRules:

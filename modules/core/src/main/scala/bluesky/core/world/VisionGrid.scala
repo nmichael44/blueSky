@@ -17,7 +17,7 @@ final class VisionGrid private (
   import VisionGrid.*
 
   def visibilityAt(x: Int, y: Int): Byte =
-    if x >= ZeroCoord && x < width && y >= ZeroCoord && y < height then cells(y * width + x)
+    if x >= 0 && x < width && y >= 0 && y < height then cells(y * width + x)
     else Unexplored
   end visibilityAt
 
@@ -34,10 +34,10 @@ final class VisionGrid private (
 
   override def hashCode(): Int =
     var h: Int = width * HashPrime + height
-    var i: Int = ZeroCoord
+    var i: Int = 0
     while i < cells.length do
       h = h * HashPrime + cells(i).toInt
-      i += StepOne
+      i += 1
     h
   end hashCode
 
@@ -47,10 +47,40 @@ object VisionGrid:
   val Unexplored: Byte = 0
   val Shroud: Byte = 1
   val Visible: Byte = 2
-  private inline val ZeroCoord = 0
-  private inline val StepOne = 1
   private inline val HashPrime = 31
+  private inline val MaxStandardSightRadius = 16
 
+  private val StandardRowHalfWidths: IArray[IArray[Int]] =
+    val masks: Array[IArray[Int]] = new Array[IArray[Int]](MaxStandardSightRadius + 1)
+    masks(0) = IArray.emptyIntIArray
+    var r: Int = 1
+    while r <= MaxStandardSightRadius do
+      masks(r) = computeRowHalfWidths(Fixed.fromInt(r))
+      r += 1
+    IArray.unsafeFromArray(masks)
+
+  /** Returns a shared circular row half-width mask indexed by `dy + r` (`dy` in `-r..r`). */
+  def rowHalfWidthsFor(sightRange: Fixed): IArray[Int] =
+    if !sightRange.isPositive then IArray.emptyIntIArray
+    else
+      val rInt: Int = sightRange.floorInt
+      if rInt <= MaxStandardSightRadius && sightRange == Fixed.fromInt(rInt) then StandardRowHalfWidths(rInt)
+      else computeRowHalfWidths(sightRange)
+  end rowHalfWidthsFor
+
+  private def computeRowHalfWidths(sightRange: Fixed): IArray[Int] =
+    val rInt: Int = sightRange.floorInt
+    val rSq: Fixed = sightRange.squared
+    val halfWidths: Array[Int] = new Array[Int](2 * rInt + 1)
+    var dy: Int = 0
+    while dy <= rInt do
+      val remSq: Fixed = rSq - Fixed.fromLong(dy.toLong * dy.toLong)
+      val hw: Int = if remSq.isPositive then remSq.sqrt.floorInt else 0
+      halfWidths(rInt - dy) = hw
+      halfWidths(rInt + dy) = hw
+      dy += 1
+    IArray.unsafeFromArray(halfWidths)
+  end computeRowHalfWidths
 
   /** Updates a player's visibility grid: demotes prior `Visible` -> `Shroud`, then reveals friendly sight circles. */
   def update(
@@ -66,35 +96,32 @@ object VisionGrid:
 
     previous.foreach: prev =>
       if prev.width == mapWidth && prev.height == mapHeight then
-        var i: Int = ZeroCoord
+        var i: Int = 0
         while i < total do
           val v: Byte = prev.cells(i)
           buffer(i) = if v == Visible then Shroud else v
-          i += StepOne
+          i += 1
 
     entities.foreach: (_, base) =>
       if base.owner == owner then
-        val sight: Fixed = rules.specOf(base.kind).map(_.sightRange).getOrElse(Fixed.Zero)
-        if sight.isPositive then
-          val rInt: Int = sight.ceilInt
-          val rSq: Fixed = sight.squared
-          val minX: Int = math.max(ZeroCoord, base.transform.position.x.floorInt - rInt)
-          val maxX: Int = math.min(mapWidth - StepOne, base.transform.position.x.floorInt + rInt)
-          val minY: Int = math.max(ZeroCoord, base.transform.position.y.floorInt - rInt)
-          val maxY: Int = math.min(mapHeight - StepOne, base.transform.position.y.floorInt + rInt)
+        val mask: IArray[Int] = rules.sightMaskOf(base.kind)
+        if mask.nonEmpty then
+          val rInt: Int = (mask.length - 1) >>> 1
+          val centerX: Int = base.transform.position.x.floorInt
+          val centerY: Int = base.transform.position.y.floorInt
+          val minY: Int = math.max(0, centerY - rInt)
+          val maxY: Int = math.min(mapHeight - 1, centerY + rInt)
+          val maskBase: Int = rInt - centerY
 
           var ty: Int = minY
           while ty <= maxY do
-            val dy: Fixed = (Fixed.fromInt(ty) + Fixed.Half) - base.transform.position.y
-            val dySq: Fixed = dy.squared
-            val rowOffset: Int = ty * mapWidth
-            var tx: Int = minX
-            while tx <= maxX do
-              val dx: Fixed = (Fixed.fromInt(tx) + Fixed.Half) - base.transform.position.x
-              if (dx.squared + dySq) <= rSq then
-                buffer(rowOffset + tx) = Visible
-              tx += StepOne
-            ty += StepOne
+            val hw: Int = mask(ty + maskBase)
+            val startX: Int = math.max(0, centerX - hw)
+            val endX: Int = math.min(mapWidth - 1, centerX + hw)
+            if startX <= endX then
+              val rowOffset: Int = ty * mapWidth
+              java.util.Arrays.fill(buffer, rowOffset + startX, rowOffset + endX + 1, Visible)
+            ty += 1
 
     VisionGrid(mapWidth, mapHeight, IArray.unsafeFromArray(buffer))
   end update
