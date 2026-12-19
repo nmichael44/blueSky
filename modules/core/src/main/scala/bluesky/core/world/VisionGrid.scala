@@ -1,7 +1,7 @@
 package bluesky.core.world
 
-import bluesky.core.math.Fixed
-import bluesky.core.model.{ EntityBase, PlayerId }
+import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.model.{ EntityBase, MovementLayer, PlayerId }
 import scala.collection.immutable.IntMap
 
 /** Per-player immutable Fog of War grid (`Unexplored`, `Shroud`, `Visible`).
@@ -23,6 +23,14 @@ final class VisionGrid private (
 
   def isVisible(x: Int, y: Int): Boolean = visibilityAt(x, y) == Visible
   def isExplored(x: Int, y: Int): Boolean = visibilityAt(x, y) != Unexplored
+
+  def isPositionVisible(pos: Vec2): Boolean =
+    if width <= 0 || height <= 0 then false
+    else
+      val tx: Int = Math.clamp(pos.x.floorInt, 0, width - 1)
+      val ty: Int = Math.clamp(pos.y.floorInt, 0, height - 1)
+      cells(ty * width + tx) == Visible
+  end isPositionVisible
 
   override def equals(other: Any): Boolean =
     other match
@@ -82,14 +90,17 @@ object VisionGrid:
     IArray.unsafeFromArray(halfWidths)
   end computeRowHalfWidths
 
-  /** Updates a player's visibility grid: demotes prior `Visible` -> `Shroud`, then reveals friendly sight circles. */
+  /** Updates a player's visibility grid: demotes prior `Visible` -> `Shroud`, then reveals friendly sight circles
+    * with elevation occlusion (ground units see `elevation <= unitElevation + visionElevationBonus`; air ignores it).
+    */
   def update(
     previous: Option[VisionGrid],
-    mapWidth: Int,
-    mapHeight: Int,
+    map: StaticMap,
     owner: PlayerId,
     entities: IntMap[EntityBase],
   ): VisionGrid =
+    val mapWidth: Int = map.width
+    val mapHeight: Int = map.height
     val total: Int = mapWidth * mapHeight
     val buffer: Array[Byte] = new Array[Byte](total)
 
@@ -100,6 +111,10 @@ object VisionGrid:
           val v: Byte = prev.cells(i)
           buffer(i) = if v == Visible then Shroud else v
           i += 1
+
+    val mapHasElev: Boolean = map.hasElevation
+    val mapMaxElev: Int = map.maxElevation
+    val elevations: IArray[Int] = map.elevations
 
     entities.foreach: (_, base) =>
       if base.owner == owner then
@@ -112,15 +127,40 @@ object VisionGrid:
           val maxY: Int = math.min(mapHeight - 1, centerY + rInt)
           val maskBase: Int = rInt - centerY
 
-          var ty: Int = minY
-          while ty <= maxY do
-            val hw: Int = mask(ty + maskBase)
-            val startX: Int = math.max(0, centerX - hw)
-            val endX: Int = math.min(mapWidth - 1, centerX + hw)
-            if startX <= endX then
-              val rowOffset: Int = ty * mapWidth
-              java.util.Arrays.fill(buffer, rowOffset + startX, rowOffset + endX + 1, Visible)
-            ty += 1
+          val ignoresElevation: Boolean =
+            !mapHasElev || base.spec.layer == MovementLayer.Air
+          val maxVisibleElev: Int =
+            if ignoresElevation then mapMaxElev
+            else
+              val clampedCx: Int = Math.clamp(centerX, 0, mapWidth - 1)
+              val clampedCy: Int = Math.clamp(centerY, 0, mapHeight - 1)
+              map.elevationAt(clampedCx, clampedCy) + base.spec.visionElevationBonus
+
+          if maxVisibleElev >= mapMaxElev then
+            var ty: Int = minY
+            while ty <= maxY do
+              val hw: Int = mask(ty + maskBase)
+              val startX: Int = math.max(0, centerX - hw)
+              val endX: Int = math.min(mapWidth - 1, centerX + hw)
+              if startX <= endX then
+                val rowOffset: Int = ty * mapWidth
+                java.util.Arrays.fill(buffer, rowOffset + startX, rowOffset + endX + 1, Visible)
+              ty += 1
+          else
+            var ty: Int = minY
+            while ty <= maxY do
+              val hw: Int = mask(ty + maskBase)
+              val startX: Int = math.max(0, centerX - hw)
+              val endX: Int = math.min(mapWidth - 1, centerX + hw)
+              if startX <= endX then
+                val rowOffset: Int = ty * mapWidth
+                var tx: Int = startX
+                while tx <= endX do
+                  val idx: Int = rowOffset + tx
+                  if elevations(idx) <= maxVisibleElev then
+                    buffer(idx) = Visible
+                  tx += 1
+              ty += 1
 
     VisionGrid(mapWidth, mapHeight, IArray.unsafeFromArray(buffer))
   end update

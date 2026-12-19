@@ -29,6 +29,7 @@ final case class UnitSpec(
   trainableKinds: Vector[UnitKindId],
   weapon: Option[WeaponSpec],
   sightRange: Fixed,
+  visionElevationBonus: Int,
   isResource: Boolean,
   sightMask: IArray[Int],
 ) derives CanEqual:
@@ -56,6 +57,7 @@ final case class UnitSpec(
             trainableKinds == that.trainableKinds &&
             weapon == that.weapon &&
             sightRange == that.sightRange &&
+            visionElevationBonus == that.visionElevationBonus &&
             isResource == that.isResource &&
             sightMask.sameElements(that.sightMask)
         )
@@ -82,6 +84,7 @@ final case class UnitSpec(
     h = h * UnitSpec.HashPrime + trainableKinds.hashCode()
     h = h * UnitSpec.HashPrime + weapon.hashCode()
     h = h * UnitSpec.HashPrime + java.lang.Long.hashCode(sightRange.raw)
+    h = h * UnitSpec.HashPrime + visionElevationBonus
     h = h * UnitSpec.HashPrime + java.lang.Boolean.hashCode(isResource)
     var i: Int = 0
     while i < sightMask.length do
@@ -116,6 +119,7 @@ object UnitSpec:
     trainableKinds: Vector[UnitKindId] = Vector.empty,
     weapon: Option[WeaponSpec] = None,
     sightRange: Fixed = Fixed.fromInt(8),
+    visionElevationBonus: Int = 0,
     isResource: Boolean = false,
   ): UnitSpec =
     new UnitSpec(
@@ -137,6 +141,7 @@ object UnitSpec:
       trainableKinds = trainableKinds,
       weapon = weapon,
       sightRange = sightRange,
+      visionElevationBonus = visionElevationBonus,
       isResource = isResource,
       sightMask = VisionGrid.rowHalfWidthsFor(sightRange),
     )

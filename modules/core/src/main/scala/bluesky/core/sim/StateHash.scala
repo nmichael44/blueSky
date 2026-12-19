@@ -194,6 +194,7 @@ object StateHash:
           h.fixed(w.splashRadius)
           h.fixed(w.acquisitionRange)
       h.fixed(spec.sightRange)
+      h.int(spec.visionElevationBonus)
 
     h.int(SectionMap)
     h.staticMap(rules.map)

@@ -29,6 +29,10 @@ object Tile:
   val Open: Tile = Tile(TerrainKind.Walkable, DefaultElevation)
   val Wall: Tile = Tile(TerrainKind.Blocked, DefaultElevation)
   val Ramp: Tile = Tile(TerrainKind.Unbuildable, DefaultElevation)
+
+  def openAt(elevation: Int): Tile = Tile(TerrainKind.Walkable, elevation)
+  def wallAt(elevation: Int): Tile = Tile(TerrainKind.Blocked, elevation)
+  def rampAt(elevation: Int): Tile = Tile(TerrainKind.Unbuildable, elevation)
 end Tile
 
 final class StaticMap private (
@@ -40,6 +44,38 @@ final class StaticMap private (
 
   val widthFixed: Fixed = Fixed.fromInt(width)
   val heightFixed: Fixed = Fixed.fromInt(height)
+
+  val elevations: IArray[Int] =
+    val buf: Array[Int] = new Array[Int](tiles.length)
+    var i: Int = 0
+    while i < tiles.length do
+      buf(i) = tiles(i).elevation
+      i += 1
+    IArray.unsafeFromArray(buf)
+
+  val maxElevation: Int =
+    var highest: Int = Int.MinValue
+    var i: Int = 0
+    while i < elevations.length do
+      if elevations(i) > highest then highest = elevations(i)
+      i += 1
+    highest
+
+  val hasElevation: Boolean =
+    if elevations.isEmpty then false
+    else
+      val first: Int = elevations(0)
+      var varies: Boolean = false
+      var i: Int = 1
+      while i < elevations.length && !varies do
+        if elevations(i) != first then varies = true
+        i += 1
+      varies
+
+  def elevationAt(x: Int, y: Int): Int =
+    if inBounds(x, y) then elevations(indexOf(x, y))
+    else 0
+  end elevationAt
 
   def inBounds(x: Int, y: Int): Boolean =
     x >= MinCoord && x < width && y >= MinCoord && y < height

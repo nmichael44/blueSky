@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ FlowField, FlowFieldCache, StaticMap }
+import bluesky.core.world.{ FlowField, FlowFieldCache, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.BitSet
 import scala.collection.mutable.{ ArrayBuilder, Builder }
@@ -55,7 +55,12 @@ object MovementPhase:
           case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
           case UnitOrder.TagPatrol     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
           case UnitOrder.TagAttack =>
-            state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
+            val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
+            for
+              attacker <- state.entities.get(rawId)
+              target <- state.entityOf(targetId)
+              if state.fogOfWar.get(attacker.owner.value).forall(_.isPositionVisible(target.transform.position))
+            yield target.transform.position
           case _ => None
       targetOpt.foreach: target =>
         state.entities.get(rawId).foreach: base =>
@@ -167,8 +172,11 @@ object MovementPhase:
 
                 case UnitOrder.TagAttack =>
                   val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
+                  val visionOpt: Option[VisionGrid] = state.fogOfWar.get(base.owner.value)
                   state.entityOf(targetId) match
-                    case Some(targetBase) if state.vitals.get(targetId.value).exists(_.isAlive) =>
+                    case Some(targetBase)
+                        if state.vitals.get(targetId.value).exists(_.isAlive) &&
+                          visionOpt.forall(_.isPositionVisible(targetBase.transform.position)) =>
                       engageOrChase(rawId, base, targetBase)
                     case _ =>
                       orderUpdates += (rawId -> queue.pop)

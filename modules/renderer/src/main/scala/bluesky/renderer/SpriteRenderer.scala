@@ -84,6 +84,8 @@ object SpriteRenderer:
   // Terrain palette
   private val GroundEvenColor: Color = Color.rgb(33, 40, 51)
   private val GroundOddColor: Color = Color.rgb(37, 45, 57)
+  private val HighGroundEvenColor: Color = Color.rgb(49, 60, 76)
+  private val HighGroundOddColor: Color = Color.rgb(54, 66, 83)
   private val GridStrokeColor: Color = Color.rgb(52, 62, 76, 0.28)
   private val WallBaseColor: Color = Color.rgb(22, 27, 36)
   private val WallTopHighlight: Color = Color.rgb(68, 80, 98)
@@ -140,11 +142,16 @@ object SpriteRenderer:
     sy: Double,
     tilePx: Double,
     terrain: TerrainKind,
+    elevation: Int = 0,
   ): Unit =
     (terrain.tag: @switch) match
       case TerrainKind.TagWalkable =>
         val even: Boolean = ((tx + ty) & ParityMask) == 0
-        gc.setFill(if even then GroundEvenColor else GroundOddColor)
+        val fillColor: Color =
+          if elevation > 0 then if even then HighGroundEvenColor else HighGroundOddColor
+          else if even then GroundEvenColor
+          else GroundOddColor
+        gc.setFill(fillColor)
         gc.fillRect(sx, sy, tilePx, tilePx)
         gc.setStroke(GridStrokeColor)
         gc.setLineWidth(Half)

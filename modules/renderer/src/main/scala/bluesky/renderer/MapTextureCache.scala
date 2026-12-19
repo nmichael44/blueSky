@@ -42,6 +42,7 @@ object MapTextureCache:
 
   // ARGB packed colors for fast single-pass pixel buffer encoding
   inline val ArgbWalkable = 0xff26303e
+  inline val ArgbHighGround = 0xff364558
   inline val ArgbRamp = 0xff4e483a
   inline val ArgbBlocked = 0xff12161e
   inline val ArgbUnexploredFog = 0xeb080a0e
@@ -54,8 +55,9 @@ object MapTextureCache:
     val pixels: Array[Int] = new Array[Int](len)
     var i: Int = Zero
     while i < len do
-      val argb: Int = (map.tiles(i).terrain.tag: @switch) match
-        case TerrainKind.TagWalkable    => ArgbWalkable
+      val tile = map.tiles(i)
+      val argb: Int = (tile.terrain.tag: @switch) match
+        case TerrainKind.TagWalkable    => if tile.elevation > 0 then ArgbHighGround else ArgbWalkable
         case TerrainKind.TagUnbuildable => ArgbRamp
         case TerrainKind.TagBlocked     => ArgbBlocked
         case other                      => throw IllegalStateException(s"Unhandled TerrainKind tag: $other")
@@ -140,7 +142,7 @@ object MapTextureCache:
       var tx: Int = Zero
       while tx < map.width do
         val tile = map.tiles(map.indexOf(tx, ty))
-        SpriteRenderer.drawTile(gc, tx, ty, tx * tilePx, ty * tilePx, tilePx, tile.terrain)
+        SpriteRenderer.drawTile(gc, tx, ty, tx * tilePx, ty * tilePx, tilePx, tile.terrain, tile.elevation)
         tx += Step
       ty += Step
 
