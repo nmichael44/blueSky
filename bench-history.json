@@ -778,5 +778,44 @@
       "visionGrid": 0.1661,
       "total": 2.748
     }
+  },
+  {
+    "sha": "ffe37b531eaaaf73b008b778a9e895934ba2f4bd",
+    "shortSha": "ffe37b5",
+    "date": "2026-12-19T22:39:59+02:00",
+    "message": "feat(protocol,engine,server,app): add .bsrep persistent replays and headless verifier (#58)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "469744669577161888",
+    "sequential": {
+      "avgMs": 2.7846,
+      "p50Ms": 2.2327,
+      "p95Ms": 4.1133,
+      "p99Ms": 18.7769,
+      "maxMs": 18.8224
+    },
+    "parallel": {
+      "avgMs": 2.1928,
+      "p50Ms": 1.5795,
+      "p95Ms": 5.1376,
+      "p99Ms": 10.0072,
+      "maxMs": 10.0865
+    },
+    "phasesMs": {
+      "command": 0.0107,
+      "economy": 0.0372,
+      "flowFields": 0.6197,
+      "movement": 1.7397,
+      "combat": 0.1549,
+      "resolution": 0.0406,
+      "spatialGrid": 0.0408,
+      "visionGrid": 0.1733,
+      "total": 2.8168
+    }
   }
 ]
