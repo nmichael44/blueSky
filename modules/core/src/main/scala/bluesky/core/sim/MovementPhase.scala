@@ -260,14 +260,10 @@ object MovementPhase:
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
         else (desiredDir + (sepForce * SeparationWeight)).normalized
-      val stepVec: Vec2 =
-        if dir.isZero then Vec2.Zero
-        else
-          val stepLen: Fixed =
-            if toTargetDistSq >= maxStep.squared then maxStep
-            else toTargetDistSq.sqrt
-          dir * stepLen
-      applyStep(rawId, base, stepVec)
+      val stepLen: Fixed =
+        if toTargetDistSq >= maxStep.squared then maxStep
+        else toTargetDistSq.sqrt
+      applyStep(rawId, base, dir * stepLen)
     end moveToward
 
     private def idleSeparate(rawId: Int, base: EntityBase): Unit =
