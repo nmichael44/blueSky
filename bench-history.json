@@ -700,5 +700,44 @@
       "visionGrid": 0.0886,
       "total": 2.1077
     }
+  },
+  {
+    "sha": "4ac30941b02e09945b02d85d3cbcce0ac838b07f",
+    "shortSha": "4ac3094",
+    "date": "2026-12-19T21:29:11+02:00",
+    "message": "refactor(core): remove redundant combined.isZero check and trivial literals in MovementPhase (#56)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "469744669577161888",
+    "sequential": {
+      "avgMs": 2.6622,
+      "p50Ms": 2.1278,
+      "p95Ms": 3.4372,
+      "p99Ms": 18.832,
+      "maxMs": 19.5784
+    },
+    "parallel": {
+      "avgMs": 2.254,
+      "p50Ms": 1.7076,
+      "p95Ms": 4.1017,
+      "p99Ms": 12.075,
+      "maxMs": 13.8761
+    },
+    "phasesMs": {
+      "command": 0.0118,
+      "economy": 0.0356,
+      "flowFields": 0.607,
+      "movement": 1.6966,
+      "combat": 0.1525,
+      "resolution": 0.0419,
+      "spatialGrid": 0.0395,
+      "visionGrid": 0.1685,
+      "total": 2.7535
+    }
   }
 ]
