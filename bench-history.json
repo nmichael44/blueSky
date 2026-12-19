@@ -388,5 +388,44 @@
       "visionGrid": 0.4709,
       "total": 3.9505
     }
+  },
+  {
+    "sha": "b2b77db2125c5b04b3cbb7b53511d0d00c9458a3",
+    "shortSha": "b2b77db",
+    "date": "2026-12-19T11:42:20+02:00",
+    "message": "perf(core): skip target resolution in CombatPhase while weapon is on cooldown (#46)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "469744669577161888",
+    "sequential": {
+      "avgMs": 2.2512,
+      "p50Ms": 1.8609,
+      "p95Ms": 3.9527,
+      "p99Ms": 11.2128,
+      "maxMs": 11.2861
+    },
+    "parallel": {
+      "avgMs": 2.5907,
+      "p50Ms": 2.1078,
+      "p95Ms": 5.5326,
+      "p99Ms": 8.1166,
+      "maxMs": 9.2619
+    },
+    "phasesMs": {
+      "command": 0.0248,
+      "economy": 0.1451,
+      "flowFields": 0.5891,
+      "movement": 1.8206,
+      "combat": 0.3135,
+      "resolution": 0.1323,
+      "spatialGrid": 0.0582,
+      "visionGrid": 0.3607,
+      "total": 3.4444
+    }
   }
 ]
