@@ -10,6 +10,7 @@ final case class MovementShardResult(
   transforms: Vector[(Int, Transform)],
   velocities: Vector[(Int, Vec2)],
   orders: Vector[(Int, OrderQueue)],
+  acquiredTargets: AcquiredTargets = AcquiredTargets.Empty,
 )
 
 /** Pure, shardable movement, flow-field steering, and local boids separation phase.
@@ -123,6 +124,8 @@ object MovementPhase:
     val transformUpdates = Vector.newBuilder[(Int, Transform)]
     val velocityUpdates = Vector.newBuilder[(Int, Vec2)]
     val orderUpdates = Vector.newBuilder[(Int, OrderQueue)]
+    val acquiredAttackers = new scala.collection.mutable.ArrayBuilder.ofInt
+    val acquiredEnemyIds = new scala.collection.mutable.ArrayBuilder.ofInt
 
     entityIds.foreach: rawId =>
       state.entities.get(rawId) match
@@ -157,7 +160,18 @@ object MovementPhase:
                 case UnitOrder.TagAttackMove =>
                   val target: Vec2 = queue.current.get.asInstanceOf[UnitOrder.AttackMove].target
                   val engagedEnemy: Option[(EntityId, EntityBase)] =
-                    spec.weapon.flatMap(w => CombatPhase.findNearestEnemy(base, w.acquisitionRange, state))
+                    spec.weapon match
+                      case Some(weapon) =>
+                        val found: Option[(EntityId, EntityBase)] =
+                          CombatPhase.findNearestEnemy(base, weapon.acquisitionRange, state)
+                        val enemyRawId: Int = found match
+                          case Some((enemyId, _)) => enemyId.value
+                          case None               => AcquiredTargets.NoTarget
+                        acquiredAttackers += rawId
+                        acquiredEnemyIds += enemyRawId
+                        found
+                      case None =>
+                        None
                   engagedEnemy match
                     case Some((_, enemyBase)) =>
                       val weaponRange: Fixed =
@@ -262,6 +276,7 @@ object MovementPhase:
       transforms = transformUpdates.result(),
       velocities = velocityUpdates.result(),
       orders = orderUpdates.result(),
+      acquiredTargets = AcquiredTargets.fromSortedArrays(acquiredAttackers.result(), acquiredEnemyIds.result()),
     )
   end runShard
 
@@ -337,8 +352,14 @@ object MovementPhase:
     else Vector(WorldDelta.BatchUpdateMovement(transforms, velocities, orders))
   end mergeShards
 
-  /** Sequential entry point used by pure `Simulation.step`. */
-  def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
+  /** Merges ordered shard `AttackMove` target scans into a single deterministic lookup table. */
+  def mergeAcquiredTargets(shards: Vector[MovementShardResult]): AcquiredTargets =
+    if shards.size == SingleShard then shards.head.acquiredTargets
+    else AcquiredTargets.merge(shards.map(_.acquiredTargets))
+  end mergeAcquiredTargets
+
+  /** Sequential entry point returning deltas, events, and pre-acquired `AttackMove` targets for `CombatPhase`. */
+  def runWithTargets(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent], AcquiredTargets) =
     val goals: Vector[TileCoord] = collectGoals(state, rules)
     val (flowFields, updatedCacheOpt) = resolveFlowFieldsSequential(goals, state, rules)
     val allIds: Vector[Int] = state.entities.keysIterator.toVector
@@ -347,7 +368,13 @@ object MovementPhase:
     val allDeltas: Vector[WorldDelta] = updatedCacheOpt match
       case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
       case None        => moveDeltas
-    (allDeltas, Vector.empty)
+    (allDeltas, Vector.empty, result.acquiredTargets)
+  end runWithTargets
+
+  /** Sequential entry point used by standalone callers and tests. */
+  def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
+    val (deltas, events, _) = runWithTargets(state, rules)
+    (deltas, events)
   end run
 
   private def computeMoveDirection(

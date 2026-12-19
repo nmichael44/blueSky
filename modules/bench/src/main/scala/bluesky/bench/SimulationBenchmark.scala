@@ -223,7 +223,7 @@ object SimulationBenchmark extends IOApp:
       val (afterMove, _) = Reducer.applyDeltas(afterEcon, allMoveDeltas, rules)
       val t4: Long = System.nanoTime()
 
-      val (combatDeltas, _) = CombatPhase.run(afterMove, rules)
+      val (combatDeltas, _) = CombatPhase.run(afterMove, rules, moveRes.acquiredTargets)
       val (afterCombat, _) = Reducer.applyDeltas(afterMove, combatDeltas, rules)
       val t5: Long = System.nanoTime()
 

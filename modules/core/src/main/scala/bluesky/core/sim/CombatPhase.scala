@@ -28,6 +28,7 @@ object CombatPhase:
     entityIds: Vector[Int],
     state: GameState,
     rules: GameRules,
+    preAcquiredTargets: AcquiredTargets = AcquiredTargets.Empty,
   ): CombatShardResult =
     val deltas = Vector.newBuilder[WorldDelta]
     val events = Vector.newBuilder[GameEvent]
@@ -43,7 +44,8 @@ object CombatPhase:
                   val currentCombat: CombatState = state.combat.getOrElse(rawId, CombatState.Ready)
                   val nextCooldown: Int = math.max(ReadyCooldown, currentCombat.cooldownTicks - CooldownStep)
 
-                  val targetOpt: Option[(EntityId, EntityBase)] = resolveTarget(attackerId, base, weapon, state)
+                  val targetOpt: Option[(EntityId, EntityBase)] =
+                    resolveTarget(attackerId, base, weapon, state, preAcquiredTargets)
 
                   targetOpt match
                     case Some((targetId, targetBase)) =>
@@ -125,9 +127,13 @@ object CombatPhase:
   end stepProjectiles
 
   /** Sequential entry point used by pure `Simulation.step`. */
-  def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
+  def run(
+    state: GameState,
+    rules: GameRules,
+    preAcquiredTargets: AcquiredTargets = AcquiredTargets.Empty,
+  ): (Vector[WorldDelta], Vector[GameEvent]) =
     val allIds: Vector[Int] = state.entities.keysIterator.toVector
-    val unitResult: CombatShardResult = runUnitShard(allIds, state, rules)
+    val unitResult: CombatShardResult = runUnitShard(allIds, state, rules, preAcquiredTargets)
     val (projDeltas, projEvents) = stepProjectiles(state)
     (unitResult.deltas ++ projDeltas, unitResult.events ++ projEvents)
   end run
@@ -162,6 +168,7 @@ object CombatPhase:
     attackerBase: EntityBase,
     weapon: WeaponSpec,
     state: GameState,
+    preAcquiredTargets: AcquiredTargets,
   ): Option[(EntityId, EntityBase)] =
     val currentOrder: Option[UnitOrder] = state.orders.get(attackerId.value).flatMap(_.current)
     currentOrder match
@@ -176,7 +183,18 @@ object CombatPhase:
               .map(targetId -> _)
           case UnitOrder.TagMoveTo | UnitOrder.TagGather | UnitOrder.TagBuild =>
             None
-          case UnitOrder.TagAttackMove | UnitOrder.TagStop =>
+          case UnitOrder.TagAttackMove =>
+            val cached: Int = preAcquiredTargets.lookup(attackerId.value)
+            if cached == AcquiredTargets.NotScanned then
+              findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
+            else if cached == AcquiredTargets.NoTarget then
+              None
+            else
+              val targetId: EntityId = EntityId(cached)
+              state.entityOf(targetId)
+                .filter(other => isHostileLivingTarget(attackerBase.owner, targetId, other, state))
+                .map(targetId -> _)
+          case UnitOrder.TagStop =>
             findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
           case other =>
             throw IllegalStateException(s"Unhandled UnitOrder tag: $other")

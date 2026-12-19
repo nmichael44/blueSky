@@ -10,10 +10,7 @@ object Simulation:
 
   type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 
-  private val RegisteredPhases: List[Phase] = List(
-    EconomyPhase.run,
-    MovementPhase.run,
-    CombatPhase.run,
+  private val PostCombatPhases: List[Phase] = List(
     ResolutionPhase.run,
     SpatialPhase.run,
     VisionPhase.run,
@@ -32,8 +29,23 @@ object Simulation:
     val (afterCommands, cmdReduceEvents) = Reducer.applyDeltas(state, cmdDeltas, rules)
     eventsBuilder ++= cmdReduceEvents
 
+    val (econDeltas, econEvents) = EconomyPhase.run(afterCommands, rules)
+    eventsBuilder ++= econEvents
+    val (afterEconomy, econReduceEvents) = Reducer.applyDeltas(afterCommands, econDeltas, rules)
+    eventsBuilder ++= econReduceEvents
+
+    val (moveDeltas, moveEvents, acquiredTargets) = MovementPhase.runWithTargets(afterEconomy, rules)
+    eventsBuilder ++= moveEvents
+    val (afterMove, moveReduceEvents) = Reducer.applyDeltas(afterEconomy, moveDeltas, rules)
+    eventsBuilder ++= moveReduceEvents
+
+    val (combatDeltas, combatEvents) = CombatPhase.run(afterMove, rules, acquiredTargets)
+    eventsBuilder ++= combatEvents
+    val (afterCombat, combatReduceEvents) = Reducer.applyDeltas(afterMove, combatDeltas, rules)
+    eventsBuilder ++= combatReduceEvents
+
     val afterPhases: GameState =
-      RegisteredPhases.foldLeft(afterCommands): (currentState, phase) =>
+      PostCombatPhases.foldLeft(afterCombat): (currentState, phase) =>
         val (phaseDeltas, phaseEvents) = phase(currentState, rules)
         eventsBuilder ++= phaseEvents
         val (nextState, reduceEvents) = Reducer.applyDeltas(currentState, phaseDeltas, rules)
