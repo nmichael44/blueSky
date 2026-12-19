@@ -661,5 +661,44 @@
       "visionGrid": 0.152,
       "total": 2.7273
     }
+  },
+  {
+    "sha": "5aaae448e2845ab9743fb13ba59d29b185c20329",
+    "shortSha": "5aaae44",
+    "date": "2026-12-19T20:48:07+02:00",
+    "message": "feat(core): add high-ground vision occlusion and FoW combat visibility (#55)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "469744669577161888",
+    "sequential": {
+      "avgMs": 2.1265,
+      "p50Ms": 1.7065,
+      "p95Ms": 2.8098,
+      "p99Ms": 15.6665,
+      "maxMs": 16.2132
+    },
+    "parallel": {
+      "avgMs": 1.6508,
+      "p50Ms": 1.3022,
+      "p95Ms": 2.5898,
+      "p99Ms": 8.5793,
+      "maxMs": 9.2454
+    },
+    "phasesMs": {
+      "command": 0.0095,
+      "economy": 0.0328,
+      "flowFields": 0.4705,
+      "movement": 1.3043,
+      "combat": 0.1436,
+      "resolution": 0.0307,
+      "spatialGrid": 0.0277,
+      "visionGrid": 0.0886,
+      "total": 2.1077
+    }
   }
 ]
