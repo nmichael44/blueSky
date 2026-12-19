@@ -583,5 +583,44 @@
       "visionGrid": 0.1717,
       "total": 4.0913
     }
+  },
+  {
+    "sha": "74cd16c318a907be2ab039fa52fd49d044a0193a",
+    "shortSha": "74cd16c",
+    "date": "2026-12-19T18:46:05+02:00",
+    "message": "chore(bench): warm up C2 JIT before measuring phase breakdown and steppers (#53)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "469744669577161888",
+    "sequential": {
+      "avgMs": 2.7373,
+      "p50Ms": 2.1825,
+      "p95Ms": 3.4644,
+      "p99Ms": 19.3429,
+      "maxMs": 20.891
+    },
+    "parallel": {
+      "avgMs": 2.1523,
+      "p50Ms": 1.5467,
+      "p95Ms": 4.9865,
+      "p99Ms": 10.3076,
+      "maxMs": 10.381
+    },
+    "phasesMs": {
+      "command": 0.0116,
+      "economy": 0.0528,
+      "flowFields": 0.5863,
+      "movement": 1.6566,
+      "combat": 0.1602,
+      "resolution": 0.0406,
+      "spatialGrid": 0.0428,
+      "visionGrid": 0.1469,
+      "total": 2.6978
+    }
   }
 ]
