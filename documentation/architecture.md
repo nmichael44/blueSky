@@ -46,7 +46,7 @@ Instead, we maximize multi-core CPU utilization through **two complementary laye
 | :--- | :--- | :--- |
 | **Determinism & Math** | `opaque type Fixed = Long` (48.16 fixed-point arithmetic) + pure `DeterministicRng` (`SplitMix64`) stored in `GameState`. | Guarantees 100% bit-identical cross-machine determinism (immune to CPU/JVM FPU and JIT FMA differences). Enables tiny command-only replays and lockstep multiplayer. |
 | **Purity & Performance** | 100% immutable `GameState` and referentially transparent APIs; **local mutation allowed inside hot pure functions** (e.g., local `Array` frozen to `IArray` on return). | Preserves referential transparency and thread safety while avoiding excessive GC pressure in spatial grid construction, flow-field BFS, and Fog of War updates. |
-| **Entity Modeling** | **Hybrid ECS** with global `IntMap`s: `entities: IntMap[EntityBase]` + separate optional component `IntMap`s. | Avoids OOP inheritance; 1 `IntMap` lookup gets `(kind, owner, transform)` while optional behaviors (`vitals`, `orders`, `combat`, `harvesters`, `producers`, `resources`, `buffs`) stay decoupled with strong structural sharing. |
+| **Entity Modeling** | **Hybrid ECS** with global `IntMap`s: `entities: IntMap[EntityBase]` + separate optional component `IntMap`s. | Avoids OOP inheritance; 1 `IntMap` lookup gets `(spec, owner, transform)` (direct immutable `UnitSpec` flyweight ref with zero per-tick `specOf` lookups) while optional behaviors (`vitals`, `orders`, `combat`, `harvesters`, `producers`, `resources`, `buffs`) stay decoupled with strong structural sharing. |
 | **Entity Identity** | `opaque type EntityId = Int` (monotonic counter, never reused). Ownership is **not** bit-packed into `EntityId`. | Keeps identity stable across ownership changes (mind control, capturing neutral structures) so attack orders, homing projectiles, and control groups never break. |
 | **Deterministic Ordering** | Use `scala.collection.immutable.IntMap[A]` for all entity component tables. | `IntMap` iterates in strict ascending `Int` key order (unlike `HashMap`), eliminating hash-order nondeterminism across runs/JVMs. |
 | **State Transitions** | **Phase + Delta/Event Reducer** pattern (`Read -> Emit WorldDelta/GameEvent -> Pure Reducer`). | Eliminates nested `state.copy` spaghetti, guarantees fair simultaneous combat (no ID-order bias), handles chained reactions cleanly, and makes systems trivially unit-testable. |
@@ -119,13 +119,13 @@ Zero-overhead type safety via Scala 3 `opaque type`:
 
 ### 4.2 Static Blueprints (`GameRules`) vs. Dynamic State (`GameState`)
 - **`GameRules` (Immutable, loaded once per match):**
-  - `unitSpecs: IntMap[UnitSpec]` (max HP, shield, energy, armor, move speed, radius, sight range, movement layer, weapon spec, mineral/gas cost, supply cost/provided, build time, building footprint, prerequisites).
+  - `unitSpecs: IntMap[UnitSpec]` (max HP, shield, energy, armor, move speed, radius, sight range, precomputed shared unboxed `sightMask: IArray[Int]` interned across unit types in `GameRules.fromSpecs`, movement layer, weapon spec, mineral/gas cost, supply cost/provided, build time, building footprint, prerequisites, plus `UnitSpec.Resource` sentinel for neutral resource nodes).
   - `abilitySpecs: IntMap[AbilitySpec]`
   - `terrain: StaticMap` (width, height, base walkability, buildability, elevation, ramps).
 - **`GameState` (Immutable, updated every tick):**
   ```scala
   final case class EntityBase(
-    kind: UnitKindId,
+    spec: UnitSpec,      // direct immutable flyweight ref (def kind: UnitKindId = spec.kind)
     owner: PlayerId,
     transform: Transform // pos: Vec2, facing: Fixed, radius: Fixed
   )
@@ -206,10 +206,10 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
   - Stores compact `IArray[Byte]` direction indices (`-1` or `0..7` into the 8-neighbor vector table) rather than per-tile `Vec2` object references.
 - **Immutable Memoization (`FlowFieldCache`):** Stored on `GameState` (`IntMap[FlowField]` keyed by packed goal tile index) and invalidated automatically in `O(1)` whenever `GameState.obstacleVersion` increments (building placed or destroyed, also eagerly cleared in `Reducer`). Bounded to `64` entries with deterministic eviction of oldest inactive entries, zero allocations on hit-only ticks, and excluded from `StateHash` so cached and uncached ticks produce bit-identical state.
 - **Determinism Rule:** Pathfinding runs **synchronously** inside `MovementPhase` / `ParallelStepper` (never asynchronously across ticks) so path availability is 100% identical across machines.
-- **Local Steering:** Blends flow-field direction + single-`sqrt` overlap-filtered neighbor separation force (`Fixed` `Long` addition is commutative and associative, so cell traversal order is bit-identical) + smooth axis-separated wall/building sliding. `MovementPhase.mergeShards` passes ordered `Vector[(Int, ...)]` updates directly via `WorldDelta.BatchUpdateMovement` to `Reducer` without intermediate `IntMap` construction.
+- **Local Steering & Target Handoff:** Blends flow-field direction + single-`sqrt` overlap-filtered neighbor separation force (`Fixed` `Long` addition is commutative and associative, so cell traversal order is bit-identical) + smooth axis-separated wall/building sliding. Skips redundant `sqrt`/re-normalization when `sepForce.isZero` or `toTargetDistSq >= maxStep.squared`, and uses precomputed `OverlapNudgeUnit` for exact overlaps. `MovementPhase.runShard` also captures `AttackMove` enemy acquisitions into an ephemeral, zero-boxing `AcquiredTargets` table (`IArray[Int]` pairs) handed off directly to `CombatPhase` (eliminating duplicate `SpatialGrid` scans), and `MovementPhase.mergeShards` passes ordered `Vector[(Int, ...)]` updates directly via `WorldDelta.BatchUpdateMovement` to `Reducer` without intermediate `IntMap` construction.
 
 ### 6.4 Fog of War (`VisionGrid`)
-- Per-player byte/2-bit grid (`Unexplored`, `Shroud`, `Visible`) updated from friendly entities' `sightRange` (respecting elevation/high ground later).
+- Per-player byte grid (`Unexplored`, `Shroud`, `Visible`) updated from friendly entities' precomputed, shared row half-width circular sight masks (`base.spec.sightMask`, interned across unit types with equal `sightRange`) stamped via `java.util.Arrays.fill` with zero `IntMap` lookups and zero `Fixed` math in the inner loop (respecting elevation/high ground later).
 - Used both by the JavaFX renderer and to filter `GameState` before passing snapshots to AI fibers (preventing AI maphacking).
 
 ---
@@ -333,7 +333,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   4. **Heavy Artillery** (projectiles + AoE splash damage + chained deaths)
 - **Victory:** Elimination (all opponent buildings destroyed).
 
-### Implementation Phases (Completed: Phases 0–8)
+### Implementation Phases (Completed: Phases 0–9)
 
 - [x] **Phase 0 — Foundation & Build Setup**
   - Multi-module `build.sbt` (`core`, `engine`, `ai`, `renderer`, `app`) with Scala `3.10.1`, Java `25.0.3`, sbt `2.1.2`, Cats Effect `3.7.1`, fs2 `3.12.0`, `munit`, `munit-cats-effect`, `cats-effect-testkit`, `munit-scalacheck`, `-language:strictEquality`, `-Yexplicit-nulls`, and `-XX:+UseCompactObjectHeaders` on `app/run`.
@@ -397,19 +397,29 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - **FlowField Caching & Compact BFS (PR #36):** Added pure immutable `FlowFieldCache` on `GameState` (keyed by goal tile index + `obstacleVersion`, bounded to 64 entries, excluded from `StateHash`) plus precomputed `IArray[Boolean]` passability masks and compact `IArray[Byte]` directions in `FlowField.compute`. Cut `FlowFields` by **~99%** (`39.19 -> 0.47 ms/tick` locally; `49.24 -> 0.49 ms/tick` on 4-vCPU CI).
   - **Zero-Allocation Spatial Traversal & Direct Movement Batching (PR #37):** Added unboxed `IArray[IArray[Int]]` buckets, lazy cell allocation in `SpatialGrid.build`, and zero-allocation `SpatialGrid.foreachInRadius` (`RadiusVisitor` SAM); eliminated temporary `Vec2` allocations in `distanceSquaredTo`; rewrote `findNearestEnemy` (lazy `vitals` lookup) and `computeSeparation` (overlap-first filter + single `sqrt`); removed intermediate `IntMap`s in `MovementPhase.mergeShards` / `BatchUpdateMovement`.
   - **Monotonic Target-Deadline Loop Pacing (PR #39):** Replaced relative per-tick sleeping in `SimulationEngine` with monotonic target-deadline scheduling (`stepUntilDeadline`) and `2 * tickDuration` stall resync, eliminating cumulative 20 Hz clock drift from OS sleep overshoot.
-  - **Cumulative SC2-Scale Benchmark Result (`160×160`, 580 initial entities, bit-identical `StateHash = 3788890565265136432`):**
+  - **Cumulative Phase 8 SC2-Scale Benchmark Result (`160×160`, 580 initial entities, bit-identical `StateHash = 3788890565265136432`):**
     - **Local (32 cores, Java 25):** `SequentialStepper` `45.12 -> 3.08 ms/tick` (**14.6x faster**); `ParallelStepper` `6.19 -> 1.66 ms/tick` (**3.7x faster**, **3.3%** of 50 ms budget).
     - **GitHub CI (4 vCPU, Java 25):** `SequentialStepper` `42.27 -> ~4–5 ms/tick` (**~9x faster**); `ParallelStepper` `22.04 -> ~3.2–4.1 ms/tick` (**~5.5x faster**, **~8%** of 50 ms budget).
 
+### Completed Roadmap: Phase 9 — Core Hot-Path Micro-Optimizations & `EntityBase.spec` Flyweight (PRs #41–#49)
+
+- [x] **Movement & `Fixed.isqrtLong` Speedups (`core`, PRs #41–#44)**
+  - Eliminated redundant `Fixed.sqrt` / division calls in `MovementPhase.stepToward` (reusing `desiredDir` when `sepForce.isZero` and guarding `toTargetDistSq.sqrt` behind `toTargetDistSq >= maxStep.squared`) and precomputed `OverlapNudgeUnit` (PR #41).
+  - Replaced the ~25–30 iteration branching digit-by-digit loop in `Fixed.isqrtLong` with 4 unrolled `java.lang.Long.numberOfLeadingZeros`-seeded pure-integer Newton-Raphson steps + unsigned overflow-safe adjustment (`51.30 -> 6.05 ns/call`, **8.5× faster**, 100% bit-identical `StateHash`, PRs #42–#44).
+- [x] **Deduplicated `AttackMove` Scans & Cooldown Fast-Path (`core`, `engine`, `bench`, PRs #45–#46)**
+  - Added ephemeral zero-boxing `AcquiredTargets` (`IArray[Int]` pairs, O(log N) binary search, lock-free across parallel combat shards) handing off `AttackMove` enemy scans from `MovementPhase` to `CombatPhase` in both `Simulation.step` and `ParallelStepper.step`. Cut `Combat` by **~75%** (`0.826 -> 0.210 ms/tick`) and `Sequential avg` by **~20%** (`2.88 -> 2.31 ms/tick`, PR #45).
+  - Added 1-line cooldown fast-path in `CombatPhase.runUnitShard` skipping `resolveTarget` when `nextCooldown > 0`, avoiding 92–97% of `SpatialGrid` scans for cooling-down idle/defensive units (PR #46).
+- [x] **`EntityBase.spec` Flyweight & Shared Unboxed `UnitSpec.sightMask` (`core`, `ai`, `renderer`, PRs #48–#49)**
+  - Replaced `EntityBase.kind: UnitKindId` with direct immutable flyweight `EntityBase.spec: UnitSpec` (`def kind: UnitKindId = spec.kind`, `UnitSpec.Resource` for neutral resource nodes), eliminating ~25+ per-tick `rules.specOf` `Option` lookups across `core`, `ai`, and `renderer` at zero extra object size under Compressed OOPs (`Sequential p50` **-2.4%**, `Combat` **-5.7%**, PR #48).
+  - Added unboxed, shared circular row-span `sightMask: IArray[Int]` directly onto `UnitSpec` (interned across equal `sightRange` specs in `GameRules.fromSpecs`, custom value-based `equals`/`hashCode` guarded by `productArity` test in `VisionGridSuite`) and rewrote `VisionGrid.update` to stamp rows via `java.util.Arrays.fill` (`VisionGrid` **-65.2%**, `0.345 -> 0.120 ms/tick`, PR #49).
+- [x] **Cumulative Phase 9 SC2-Scale Benchmark Result (`160×160`, 580 initial entities, `StateHash = 469744669577161888`, 32 passing test suites):**
+  - **Local (32 cores, Java 25):** `SequentialStepper` avg `45.12 -> 2.07 ms/tick` (**21.8× faster** vs. Phase 8 baseline; `p50 = 1.66 ms/tick`); `ParallelStepper` avg `6.19 -> 1.39 ms/tick` (**2.8%** of 50 ms budget; best `1.32 ms/tick`).
+
 ---
 
-## 10. Next Roadmap & Future Directions (Post-Phase 8)
+## 10. Next Roadmap & Future Directions (Post-Phase 9)
 
 > **Presentation Layer Note:** JavaFX (`modules/renderer`) is currently treated as a **provisional** visual client while final UI/rendering options (e.g., LibGDX, LWJGL/OpenGL, web canvas, or polished JavaFX) are evaluated. Prioritize **presentation-agnostic** tracks (`core`, `protocol`, `engine`, `server`, `ai`, `bench`) first so improvements carry forward regardless of the final UI layer.
-
-### Track 1 — Further Simulation Micro-Optimizations (`modules/core`)
-- **Deduplicate `AttackMove` enemy acquisition scans:** Units executing `UnitOrder.AttackMove` currently invoke `CombatPhase.findNearestEnemy` inside `MovementPhase.runShard` (to decide whether to stop in weapon range or keep marching) and then run a second `findNearestEnemy` scan milliseconds later in `CombatPhase.runUnitShard`. Sharing or caching per-tick target acquisition across movement and combat can shave another chunk off `Movement` + `Combat` (currently ~69% of the `3.1 ms` sequential tick).
-- **Precomputed circular sight masks in `VisionGrid`:** `VisionGrid` is now ~10% of sequential tick time (`~0.34–0.50 ms/tick`). Precomputing circular `(dx, dy)` tile-offset tables per integer `sightRange` avoids scanning bounding squares and per-tile distance checks.
 
 ### Track 2 — Persistent Binary Replay Files (`.bsrep`) & Headless Verification (`modules/protocol`, `modules/engine`, `modules/server`)
 - **Versioned binary `ReplayLog` codec:** Serialize `(protocolVersion, scenarioId, seed, rulesHash, finalTick, finalStateHash, nonEmptyTurns)` compactly via `ByteReader` / `BinaryCodec` in `modules/protocol`.
