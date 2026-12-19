@@ -112,7 +112,7 @@ object CommandPhase:
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId =>
-                if rules.specOf(base.kind).exists(_.isBuilding) then
+                if base.spec.isBuilding then
                   if state.producers.contains(entityId.value) then
                     if p.order.tag == UnitOrder.TagStop then
                       deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
@@ -124,7 +124,7 @@ object CommandPhase:
                 else if p.order.tag == UnitOrder.TagGather then
                   val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
                   val canGather: Boolean =
-                    rules.specOf(base.kind).exists(_.isWorker) && state.resources.contains(gather.resourceId.value)
+                    base.spec.isWorker && state.resources.contains(gather.resourceId.value)
                   if canGather then
                     val harvester: HarvesterState = HarvesterState(
                       resourceId = gather.resourceId,
@@ -207,7 +207,7 @@ object CommandPhase:
     ) match
       case (Some(building), Some(queue), Some(unitSpec), Some(player))
           if building.owner == playerId && !state.underConstruction.contains(buildingId.value) =>
-        val buildingAllows: Boolean = rules.specOf(building.kind).exists(_.trainableKinds.contains(unitKind))
+        val buildingAllows: Boolean = building.spec.trainableKinds.contains(unitKind)
         val missingPrereq: Option[UnitKindId] =
           unitSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
         if !buildingAllows then
@@ -245,7 +245,7 @@ object CommandPhase:
   ): Unit =
     (state.entityOf(workerId), rules.specOf(buildingKind), state.playerOf(playerId)) match
       case (Some(worker), Some(buildingSpec), Some(player))
-          if worker.owner == playerId && rules.specOf(worker.kind).exists(_.isWorker) && buildingSpec.isBuilding =>
+          if worker.owner == playerId && worker.spec.isWorker && buildingSpec.isBuilding =>
         val missingPrereq: Option[UnitKindId] =
           buildingSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
         if missingPrereq.isDefined then
@@ -327,7 +327,6 @@ object VisionPhase:
       mapHeight = rules.map.height,
       owner = playerId,
       entities = state.entities,
-      rules = rules,
     )
   end runForPlayer
 

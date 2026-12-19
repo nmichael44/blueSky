@@ -36,56 +36,52 @@ object CombatPhase:
     entityIds.foreach: rawId =>
       state.entities.get(rawId) match
         case Some(base) if !state.underConstruction.contains(rawId) =>
-          rules.specOf(base.kind) match
-            case Some(spec) =>
-              spec.weapon match
-                case Some(weapon) =>
-                  val attackerId: EntityId = EntityId(rawId)
-                  val currentCombat: CombatState = state.combat.getOrElse(rawId, CombatState.Ready)
-                  val nextCooldown: Int = math.max(ReadyCooldown, currentCombat.cooldownTicks - CooldownStep)
+          base.spec.weapon match
+            case Some(weapon) =>
+              val attackerId: EntityId = EntityId(rawId)
+              val currentCombat: CombatState = state.combat.getOrElse(rawId, CombatState.Ready)
+              val nextCooldown: Int = math.max(ReadyCooldown, currentCombat.cooldownTicks - CooldownStep)
 
-                  if nextCooldown > ReadyCooldown then
-                    deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, currentCombat.targetId))
-                  else
-                    val targetOpt: Option[(EntityId, EntityBase)] =
-                      resolveTarget(attackerId, base, weapon, state, preAcquiredTargets)
+              if nextCooldown > ReadyCooldown then
+                deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, currentCombat.targetId))
+              else
+                val targetOpt: Option[(EntityId, EntityBase)] =
+                  resolveTarget(attackerId, base, weapon, state, preAcquiredTargets)
 
-                    targetOpt match
-                      case Some((targetId, targetBase)) =>
-                        val effectiveRange: Fixed = weapon.range + base.transform.radius + targetBase.transform.radius
-                        val distSq: Fixed = base.transform.position.distanceSquaredTo(targetBase.transform.position)
+                targetOpt match
+                  case Some((targetId, targetBase)) =>
+                    val effectiveRange: Fixed = weapon.range + base.transform.radius + targetBase.transform.radius
+                    val distSq: Fixed = base.transform.position.distanceSquaredTo(targetBase.transform.position)
 
-                        if distSq <= effectiveRange.squared then
-                          deltas += WorldDelta.SetCombatState(
-                            attackerId,
-                            CombatState(weapon.cooldownTicks, Some(targetId)),
-                          )
-                          if weapon.isProjectile then
-                            deltas += WorldDelta.SpawnProjectile(
-                              owner = base.owner,
-                              startPos = base.transform.position,
-                              targetPos = targetBase.transform.position,
-                              targetId = Some(targetId),
-                              speed = weapon.projectileSpeed,
-                              damage = weapon.damage,
-                              splashRadius = weapon.splashRadius,
-                            )
-                          else
-                            deltas += WorldDelta.DealDamage(targetId, weapon.damage)
-                          events += GameEvent.WeaponFired(
-                            attackerId,
-                            targetId,
-                            base.transform.position,
-                            targetBase.transform.position,
-                          )
-                        else if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId != Some(targetId)
-                        then
-                          deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, Some(targetId)))
+                    if distSq <= effectiveRange.squared then
+                      deltas += WorldDelta.SetCombatState(
+                        attackerId,
+                        CombatState(weapon.cooldownTicks, Some(targetId)),
+                      )
+                      if weapon.isProjectile then
+                        deltas += WorldDelta.SpawnProjectile(
+                          owner = base.owner,
+                          startPos = base.transform.position,
+                          targetPos = targetBase.transform.position,
+                          targetId = Some(targetId),
+                          speed = weapon.projectileSpeed,
+                          damage = weapon.damage,
+                          splashRadius = weapon.splashRadius,
+                        )
+                      else
+                        deltas += WorldDelta.DealDamage(targetId, weapon.damage)
+                      events += GameEvent.WeaponFired(
+                        attackerId,
+                        targetId,
+                        base.transform.position,
+                        targetBase.transform.position,
+                      )
+                    else if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId != Some(targetId) then
+                      deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, Some(targetId)))
 
-                      case None =>
-                        if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId.isDefined then
-                          deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, None))
-                case None => ()
+                  case None =>
+                    if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId.isDefined then
+                      deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, None))
             case None => ()
         case _ => ()
 

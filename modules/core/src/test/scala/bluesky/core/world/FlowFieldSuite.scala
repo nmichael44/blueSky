@@ -110,8 +110,7 @@ final class FlowFieldSuite extends FunSuite:
     val initial: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
     val p1Units: Vector[EntityId] = initial.entities.iterator
       .collect:
-        case (rawId, base)
-            if base.owner == Skirmish80x56.Player1 && rules.specOf(base.kind).exists(_.moveSpeed.isPositive) =>
+        case (rawId, base) if base.owner == Skirmish80x56.Player1 && base.spec.moveSpeed.isPositive =>
           EntityId(rawId)
       .toVector
     val tick0Cmds: Vector[PlayerCommand] = Vector(

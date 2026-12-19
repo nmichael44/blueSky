@@ -120,9 +120,8 @@ object CommandCard:
           selected.toVector.sortBy(_.value).flatMap: id =>
             for
               base <- state.entityOf(id)
-              if base.owner == controlledPlayer
-              spec <- rules.specOf(base.kind)
-            yield (id, base, spec)
+              if base.owner == controlledPlayer && !base.spec.isResource
+            yield (id, base, base.spec)
 
         if selectedOwned.isEmpty then ("No Selection", Vector.empty)
         else

@@ -1,7 +1,7 @@
 package bluesky.core.world
 
 import bluesky.core.math.Fixed
-import bluesky.core.model.{ EntityBase, GameRules, PlayerId }
+import bluesky.core.model.{ EntityBase, PlayerId }
 import scala.collection.immutable.IntMap
 
 /** Per-player immutable Fog of War grid (`Unexplored`, `Shroud`, `Visible`).
@@ -59,7 +59,6 @@ object VisionGrid:
     mapHeight: Int,
     owner: PlayerId,
     entities: IntMap[EntityBase],
-    rules: GameRules,
   ): VisionGrid =
     val total: Int = mapWidth * mapHeight
     val buffer: Array[Byte] = new Array[Byte](total)
@@ -74,7 +73,7 @@ object VisionGrid:
 
     entities.foreach: (_, base) =>
       if base.owner == owner then
-        val sight: Fixed = rules.specOf(base.kind).map(_.sightRange).getOrElse(Fixed.Zero)
+        val sight: Fixed = base.spec.sightRange
         if sight.isPositive then
           val rInt: Int = sight.ceilInt
           val rSq: Fixed = sight.squared

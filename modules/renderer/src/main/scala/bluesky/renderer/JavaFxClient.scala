@@ -317,8 +317,7 @@ object JavaFxClient:
                     selected.foreach: id =>
                       for
                         base <- state.entityOf(id)
-                        spec <- rules.specOf(base.kind)
-                        unitKind <- spec.trainableKinds.headOption
+                        unitKind <- base.spec.trainableKinds.headOption
                         if base.owner == controlledPlayer
                       do
                         submitCommand(
@@ -405,7 +404,7 @@ object JavaFxClient:
                           val workerOpt: Option[EntityId] = selected.find: id =>
                             state
                               .entityOf(id)
-                              .exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
+                              .exists(b => b.owner == controlledPlayer && b.spec.isWorker)
                           (workerOpt, rules.specOf(bKind)) match
                             case (Some(workerId), Some(bSpec)) =>
                               val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
@@ -546,7 +545,7 @@ object JavaFxClient:
             val hasSelectedWorker: Boolean = selected.exists: id =>
               frame.current
                 .entityOf(id)
-                .exists(b => b.owner == controlledPlayer && rules.specOf(b.kind).exists(_.isWorker))
+                .exists(b => b.owner == controlledPlayer && b.spec.isWorker)
             if !hasSelectedWorker then pendingBuildKind = None
 
           val (cardHeader, cardButtons) =
@@ -941,47 +940,46 @@ object JavaFxClient:
     timeSeconds: Double,
   ): Unit =
     frame.current.entities.foreach: (rawId, base) =>
-      if !frame.current.resources.contains(rawId) && isVisibleTo(base, controlledPlayer, visionOpt) then
-        rules.specOf(base.kind).foreach: spec =>
-          if spec.isBuilding then
-            val entityId: EntityId = EntityId(rawId)
-            val (sx, sy) = camera.worldToScreen(base.transform.position.x.toDouble, base.transform.position.y.toDouble)
-            val sidePx: Double = spec.footprintTiles.toDouble * camera.pixelsPerTile
-            val halfSide: Double = sidePx / 2.0
-            val isSelected: Boolean = selected.contains(entityId)
-            val underBuild: Boolean = frame.current.underConstruction.contains(rawId)
-            val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericBuilding)
+      val spec: UnitSpec = base.spec
+      if !spec.isResource && spec.isBuilding && isVisibleTo(base, controlledPlayer, visionOpt) then
+        val entityId: EntityId = EntityId(rawId)
+        val (sx, sy) = camera.worldToScreen(base.transform.position.x.toDouble, base.transform.position.y.toDouble)
+        val sidePx: Double = spec.footprintTiles.toDouble * camera.pixelsPerTile
+        val halfSide: Double = sidePx / 2.0
+        val isSelected: Boolean = selected.contains(entityId)
+        val underBuild: Boolean = frame.current.underConstruction.contains(rawId)
+        val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericBuilding)
 
-            SpriteRenderer.drawBuilding(
-              gc,
-              spriteKind,
-              sx,
-              sy,
-              sidePx,
-              teamColorFor(base.owner),
-              underBuild,
-              timeSeconds,
-            )
+        SpriteRenderer.drawBuilding(
+          gc,
+          spriteKind,
+          sx,
+          sy,
+          sidePx,
+          teamColorFor(base.owner),
+          underBuild,
+          timeSeconds,
+        )
 
-            if isSelected then
-              gc.setStroke(SelectionColor)
-              gc.setLineWidth(SelectionStrokeWidth)
-              gc.strokeRect(sx - halfSide - 2.0, sy - halfSide - 2.0, sidePx + 4.0, sidePx + 4.0)
+        if isSelected then
+          gc.setStroke(SelectionColor)
+          gc.setLineWidth(SelectionStrokeWidth)
+          gc.strokeRect(sx - halfSide - 2.0, sy - halfSide - 2.0, sidePx + 4.0, sidePx + 4.0)
 
-            frame.current.vitals.get(rawId).foreach: vitals =>
-              if vitals.hp < vitals.maxHp || isSelected then
-                val ratio: Double = if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
-                drawProgressBar(gc, sx - halfSide, sy - halfSide - HpBarOffsetPx, sidePx, ratio, HpFgColor)
+        frame.current.vitals.get(rawId).foreach: vitals =>
+          if vitals.hp < vitals.maxHp || isSelected then
+            val ratio: Double = if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
+            drawProgressBar(gc, sx - halfSide, sy - halfSide - HpBarOffsetPx, sidePx, ratio, HpFgColor)
 
-            frame.current.underConstruction.get(rawId).foreach: c =>
-              val pct: Double =
-                if c.totalTicks > 0 then 1.0 - (c.ticksRemaining.toDouble / c.totalTicks.toDouble) else 1.0
-              drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ConstructionBarColor)
+        frame.current.underConstruction.get(rawId).foreach: c =>
+          val pct: Double =
+            if c.totalTicks > 0 then 1.0 - (c.ticksRemaining.toDouble / c.totalTicks.toDouble) else 1.0
+          drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ConstructionBarColor)
 
-            frame.current.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
-              val pct: Double =
-                if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
-              drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ProductionBarColor)
+        frame.current.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
+          val pct: Double =
+            if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
+          drawProgressBar(gc, sx - halfSide, sy + halfSide + 3.0, sidePx, pct, ProductionBarColor)
   end drawBuildings
 
   private def drawPlacementPreview(
@@ -1054,47 +1052,47 @@ object JavaFxClient:
     airLayer: Boolean,
   ): Unit =
     frame.current.entities.foreach: (rawId, base) =>
-      if !frame.current.resources.contains(rawId) && isVisibleTo(base, controlledPlayer, visionOpt) then
-        rules.specOf(base.kind).foreach: spec =>
-          val isAir: Boolean = spec.layer == MovementLayer.Air
-          if !spec.isBuilding && isAir == airLayer then
-            val entityId: EntityId = EntityId(rawId)
-            val (wx, wy) = Interpolation.interpolatedPosition(rawId, base, frame, alpha)
-            val (sx, sy) = camera.worldToScreen(wx, wy)
-            val radiusPx: Double = base.transform.radius.toDouble * camera.pixelsPerTile
-            val isSelected: Boolean = selected.contains(entityId)
+      val spec: UnitSpec = base.spec
+      val isAir: Boolean = spec.layer == MovementLayer.Air
+      if !spec.isResource && !spec.isBuilding && isAir == airLayer && isVisibleTo(base, controlledPlayer, visionOpt)
+      then
+        val entityId: EntityId = EntityId(rawId)
+        val (wx, wy) = Interpolation.interpolatedPosition(rawId, base, frame, alpha)
+        val (sx, sy) = camera.worldToScreen(wx, wy)
+        val radiusPx: Double = base.transform.radius.toDouble * camera.pixelsPerTile
+        val isSelected: Boolean = selected.contains(entityId)
 
-            if isSelected then
-              val ringR: Double = radiusPx + SelectionRingExpandPx
-              gc.setStroke(SelectionColor)
-              gc.setLineWidth(SelectionStrokeWidth)
-              gc.strokeOval(sx - ringR, sy - ringR, ringR * 2.0, ringR * 2.0)
+        if isSelected then
+          val ringR: Double = radiusPx + SelectionRingExpandPx
+          gc.setStroke(SelectionColor)
+          gc.setLineWidth(SelectionStrokeWidth)
+          gc.strokeOval(sx - ringR, sy - ringR, ringR * 2.0, ringR * 2.0)
 
-            val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericUnit)
-            val heading: Double = resolveHeading(rawId, base, frame.current, lastHeadings)
-            val cargoKind: Option[ResourceKind] =
-              frame.current.harvesters.get(rawId).filter(_.carryingAmount > 0).flatMap(_.carryingKind)
+        val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericUnit)
+        val heading: Double = resolveHeading(rawId, base, frame.current, lastHeadings)
+        val cargoKind: Option[ResourceKind] =
+          frame.current.harvesters.get(rawId).filter(_.carryingAmount > 0).flatMap(_.carryingKind)
 
-            SpriteRenderer.drawUnit(
-              gc,
-              spriteKind,
-              sx,
-              sy,
-              radiusPx,
-              heading,
-              teamColorFor(base.owner),
-              cargoKind,
-              timeSeconds,
-            )
+        SpriteRenderer.drawUnit(
+          gc,
+          spriteKind,
+          sx,
+          sy,
+          radiusPx,
+          heading,
+          teamColorFor(base.owner),
+          cargoKind,
+          timeSeconds,
+        )
 
-            frame.current.vitals.get(rawId).foreach: vitals =>
-              if isSelected || vitals.hp < vitals.maxHp then
-                val ratio: Double =
-                  if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
-                val barW: Double = radiusPx * 2.2
-                val barX: Double = sx - (barW / 2.0)
-                val barY: Double = sy - radiusPx - HpBarOffsetPx
-                drawProgressBar(gc, barX, barY, barW, ratio, HpFgColor)
+        frame.current.vitals.get(rawId).foreach: vitals =>
+          if isSelected || vitals.hp < vitals.maxHp then
+            val ratio: Double =
+              if vitals.maxHp.isPositive then vitals.hp.toDouble / vitals.maxHp.toDouble else 0.0
+            val barW: Double = radiusPx * 2.2
+            val barX: Double = sx - (barW / 2.0)
+            val barY: Double = sy - radiusPx - HpBarOffsetPx
+            drawProgressBar(gc, barX, barY, barW, ratio, HpFgColor)
   end drawUnits
 
   private def drawCombatVfx(

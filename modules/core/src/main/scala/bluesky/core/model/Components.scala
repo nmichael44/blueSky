@@ -19,10 +19,12 @@ final case class Transform(
 )
 
 final case class EntityBase(
-  kind: UnitKindId,
+  spec: UnitSpec,
   owner: PlayerId,
   transform: Transform,
-)
+):
+  def kind: UnitKindId = spec.kind
+end EntityBase
 
 final case class Vitals(
   hp: Fixed,

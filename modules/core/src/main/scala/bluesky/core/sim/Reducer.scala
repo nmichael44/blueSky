@@ -10,12 +10,6 @@ object Reducer:
   private inline val ZeroSupply = 0
   private inline val ZeroAmount = 0
   private inline val OneStep = 1
-  private inline val ResourceUnitKindId = -1
-  private inline val ResourceRadiusNum = 3L
-  private inline val ResourceRadiusDen = 5L
-
-  private val ResourceKindPlaceholder: UnitKindId = UnitKindId(ResourceUnitKindId)
-  private val ResourceRadius: Fixed = Fixed.fromRatio(ResourceRadiusNum, ResourceRadiusDen)
 
   def applyDeltas(
     initialState: GameState,
@@ -46,16 +40,16 @@ object Reducer:
         val entityId: EntityId = state.nextEntityId
         val key: Int = entityId.value
         val base: EntityBase = EntityBase(
-          kind = ResourceKindPlaceholder,
+          spec = UnitSpec.Resource,
           owner = PlayerId.Neutral,
-          transform = Transform(position = d.position, facing = Fixed.Zero, radius = ResourceRadius),
+          transform = Transform(position = d.position, facing = Fixed.Zero, radius = UnitSpec.Resource.radius),
         )
         val nextState: GameState = state.copy(
           nextEntityId = entityId.next,
           entities = state.entities.updated(key, base),
           resources = state.resources.updated(key, ResourceNode(d.kind, d.amount)),
         )
-        (nextState, Vector(GameEvent.EntitySpawned(entityId, ResourceKindPlaceholder, PlayerId.Neutral, d.position)))
+        (nextState, Vector(GameEvent.EntitySpawned(entityId, UnitSpec.Resource.kind, PlayerId.Neutral, d.position)))
 
       case WorldDelta.TagSetOrderQueue =>
         val d: WorldDelta.SetOrderQueue = delta.asInstanceOf[WorldDelta.SetOrderQueue]
@@ -263,7 +257,7 @@ object Reducer:
           else
             (position, state.dynamicBlocked, state.obstacleVersion, state.flowFieldCache)
         val base: EntityBase = EntityBase(
-          kind = kind,
+          spec = spec,
           owner = owner,
           transform = Transform(position = spawnPosition, facing = Fixed.Zero, radius = spec.radius),
         )
@@ -331,7 +325,7 @@ object Reducer:
           val key: Int = entityId.value
           val centerPos: Vec2 = footprintCenter(anchor, spec.footprintTiles)
           val base: EntityBase = EntityBase(
-            kind = kind,
+            spec = spec,
             owner = owner,
             transform = Transform(position = centerPos, facing = Fixed.Zero, radius = spec.radius),
           )
@@ -373,11 +367,11 @@ object Reducer:
     val key: Int = buildingId.value
     state.entities.get(key) match
       case Some(base) =>
-        val specOpt: Option[UnitSpec] = rules.specOf(base.kind)
-        val supplyGain: Int = specOpt.map(_.supplyProvided).getOrElse(ZeroSupply)
+        val spec: UnitSpec = base.spec
+        val supplyGain: Int = spec.supplyProvided
         val updatedPlayers: IntMap[PlayerState] = updatePlayer(state, base.owner, _.addSupplyCap(supplyGain)).players
         val updatedProducers: IntMap[ProductionQueue] =
-          if specOpt.exists(_.trainableKinds.nonEmpty) then state.producers.updated(key, ProductionQueue.Empty)
+          if spec.trainableKinds.nonEmpty then state.producers.updated(key, ProductionQueue.Empty)
           else state.producers
         val nextState: GameState = state.copy(
           players = updatedPlayers,
@@ -400,24 +394,22 @@ object Reducer:
         (state, Vector.empty)
 
       case Some(base) =>
-        val specOpt: Option[UnitSpec] = rules.specOf(base.kind)
-        val supplyRefund: Int = specOpt.map(spec => -spec.supplyCost).getOrElse(ZeroSupply)
+        val spec: UnitSpec = base.spec
+        val supplyRefund: Int = -spec.supplyCost
         val supplyCapLoss: Int =
-          if !state.underConstruction.contains(key) then specOpt.map(spec => -spec.supplyProvided).getOrElse(ZeroSupply)
+          if !state.underConstruction.contains(key) then -spec.supplyProvided
           else ZeroSupply
         val updatedPlayers: IntMap[PlayerState] =
           updatePlayer(state, base.owner, p => p.addSupplyUsed(supplyRefund).addSupplyCap(supplyCapLoss)).players
         val (updatedBlocked, updatedObstacleVer, updatedCache) =
-          specOpt.filter(_.isBuilding) match
-            case Some(spec) =>
-              val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
-              (
-                clearFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles),
-                state.obstacleVersion + OneStep,
-                FlowFieldCache.Empty,
-              )
-            case None =>
-              (state.dynamicBlocked, state.obstacleVersion, state.flowFieldCache)
+          if spec.isBuilding then
+            val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
+            (
+              clearFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles),
+              state.obstacleVersion + OneStep,
+              FlowFieldCache.Empty,
+            )
+          else (state.dynamicBlocked, state.obstacleVersion, state.flowFieldCache)
         val nextState: GameState = state.copy(
           obstacleVersion = updatedObstacleVer,
           players = updatedPlayers,

@@ -79,9 +79,8 @@ object SkirmishBot:
     val friendlyUnits: Vector[(EntityId, EntityBase, UnitSpec)] =
       view.entities.iterator
         .collect:
-          case (rawId, base) if base.owner == playerId =>
-            rules.specOf(base.kind).map(spec => (EntityId(rawId), base, spec))
-        .flatten
+          case (rawId, base) if base.owner == playerId && !base.spec.isResource =>
+            (EntityId(rawId), base, base.spec)
         .toVector
 
     // 1. Send idle workers to gather nearest mineral patch

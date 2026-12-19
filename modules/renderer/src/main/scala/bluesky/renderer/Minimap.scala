@@ -170,12 +170,11 @@ object Minimap:
             case 2 => Player2Color
             case _ => NeutralColor
           gc.setFill(color)
-          rules.specOf(base.kind) match
-            case Some(spec) if spec.isBuilding =>
-              val side: Double = math.max(3.5, spec.footprintTiles.toDouble * cellPx)
-              gc.fillRect(mx - side * Half, my - side * Half, side, side)
-            case _ =>
-              gc.fillOval(mx - UnitBlipRadius, my - UnitBlipRadius, UnitBlipRadius * Two, UnitBlipRadius * Two)
+          if base.spec.isBuilding then
+            val side: Double = math.max(3.5, base.spec.footprintTiles.toDouble * cellPx)
+            gc.fillRect(mx - side * Half, my - side * Half, side, side)
+          else
+            gc.fillOval(mx - UnitBlipRadius, my - UnitBlipRadius, UnitBlipRadius * Two, UnitBlipRadius * Two)
 
     // White camera viewport rectangle clamped inside the minimap bounds
     val (vw0, vh0) = camera.screenToWorld(Zero, JavaFxClient.HudBarHeight)

@@ -205,7 +205,7 @@ object EconomyPhase:
         case (rawId, base)
             if base.owner == owner &&
               !state.underConstruction.contains(rawId) &&
-              rules.specOf(base.kind).exists(_.isDropoff) =>
+              base.spec.isDropoff =>
           (EntityId(rawId), base, base.transform.position.distanceSquaredTo(from))
       .minByOption(_._3)
       .map((id, base, _) => (id, base))
@@ -222,7 +222,7 @@ object EconomyPhase:
       Vec2(building.transform.position.x, building.transform.position.y + DefaultRallyOffset),
     )
     if unitSpec.layer == MovementLayer.Ground then
-      val footprint: Int = rules.specOf(building.kind).map(_.footprintTiles).getOrElse(TileStep)
+      val footprint: Int = if building.spec.isBuilding then building.spec.footprintTiles else TileStep
       val anchor: TileCoord = Reducer.buildingAnchorFromCenter(building.transform.position, footprint)
       findPerimeterSpawn(anchor, footprint, unitSpec.radius, targetPos, state, rules)
         .getOrElse(radialFallbackSpawn(building, unitSpec, targetPos, rules))
