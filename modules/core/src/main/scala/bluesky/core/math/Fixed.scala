@@ -22,11 +22,6 @@ object Fixed:
   private inline val DivFastMin = Long.MinValue >> FractionalBits
   private inline val SqrtFastMax = Long.MaxValue >> FractionalBits
   private inline val LongBits = 64
-  private inline val ParityMask = 1
-  private inline val SqrtOneBit = 1L
-  private inline val SqrtOddSeedBase = 3L
-  private inline val ShiftOne = 1
-  private inline val OneLong = 1L
   private val BigOne: BigInt = BigInt(1)
 
   val Zero: Fixed = ZeroRaw
@@ -114,7 +109,7 @@ object Fixed:
     def ceilInt: Int =
       val floored: Long = a >> FractionalBits
       if (a & FractionMask) == ZeroRaw then floored.toInt
-      else (floored + OneLong).toInt
+      else (floored + 1L).toInt
     end ceilInt
 
     /** Rounds to nearest integer (half up). */
@@ -143,23 +138,23 @@ object Fixed:
     */
   private def isqrtLong(n: Long): Long =
     val bitLength: Int = LongBits - java.lang.Long.numberOfLeadingZeros(n)
-    val halfBits: Int = bitLength >>> ShiftOne
+    val halfBits: Int = bitLength >>> 1
     var x: Long =
-      if (bitLength & ParityMask) == 0 then SqrtOneBit << halfBits
-      else (SqrtOddSeedBase << halfBits) >>> ShiftOne
-    x = (x + n / x) >>> ShiftOne
-    x = (x + n / x) >>> ShiftOne
-    x = (x + n / x) >>> ShiftOne
-    x = (x + n / x) >>> ShiftOne
-    if java.lang.Long.compareUnsigned(x * x, n) > 0 then x - OneLong else x
+      if (bitLength & 1) == 0 then 1L << halfBits
+      else (3L << halfBits) >>> 1
+    x = (x + n / x) >>> 1
+    x = (x + n / x) >>> 1
+    x = (x + n / x) >>> 1
+    x = (x + n / x) >>> 1
+    if java.lang.Long.compareUnsigned(x * x, n) > 0 then x - 1L else x
   end isqrtLong
 
   private def isqrtBigInt(n: BigInt): Long =
-    var x: BigInt = BigOne << ((n.bitLength + ShiftOne) >> ShiftOne)
-    var y: BigInt = (x + n / x) >> ShiftOne
+    var x: BigInt = BigOne << ((n.bitLength + 1) >> 1)
+    var y: BigInt = (x + n / x) >> 1
     while y < x do
       x = y
-      y = (x + n / x) >> ShiftOne
+      y = (x + n / x) >> 1
     x.toLong
   end isqrtBigInt
 
