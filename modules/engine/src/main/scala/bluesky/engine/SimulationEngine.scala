@@ -77,7 +77,7 @@ end SimulationEngine
 
 object SimulationEngine:
   private inline val MillisPerSecond = 1000L
-  private inline val TickMillis = MillisPerSecond / Tick.PerSecond
+  private inline val TickMillis = MillisPerSecond / Tick.TicksPerSecond
   private inline val ZeroTicks = 0L
   private inline val OneTick = 1L
   private inline val MaxCatchUpTicks = 2L
