@@ -73,11 +73,22 @@ object JavaFxClient:
     expiresAt: Long,
   )
 
+  private enum ArmedTargetOrder(val tag: Int):
+    case AttackMove extends ArmedTargetOrder(ArmedTargetOrder.TagAttackMove)
+    case Patrol extends ArmedTargetOrder(ArmedTargetOrder.TagPatrol)
+  end ArmedTargetOrder
+
+  private object ArmedTargetOrder:
+    inline val TagAttackMove = 0
+    inline val TagPatrol = 1
+  end ArmedTargetOrder
+
   private val BlockedColor: Color = Color.rgb(18, 22, 28)
   private val Player1Color: Color = Color.rgb(64, 196, 255)
   private val Player2Color: Color = Color.rgb(255, 92, 92)
   private val NeutralColor: Color = Color.rgb(210, 210, 120)
   private val AttackOrderLineColor: Color = Color.rgb(255, 90, 90, 0.75)
+  private val PatrolOrderLineColor: Color = Color.rgb(95, 190, 255, 0.78)
   private val ConstructionBarColor: Color = Color.rgb(255, 196, 64)
   private val ProductionBarColor: Color = Color.rgb(80, 210, 255)
   private val SelectionColor: Color = Color.rgb(80, 255, 120)
@@ -203,7 +214,7 @@ object JavaFxClient:
       var controlGroups: ControlGroups = ControlGroups.Empty
       var lastGroupTap: Option[(Int, Long)] = None
       var minimapDragging: Boolean = false
-      var attackMoveArmed: Boolean = false
+      var armedTargetOrder: Option[ArmedTargetOrder] = None
       var pendingBuildKind: Option[UnitKindId] = None
       var fogEnabled: Boolean = true
       var tracers: Vector[VisualTracer] = Vector.empty
@@ -227,11 +238,11 @@ object JavaFxClient:
         toastState = Some((msg, System.nanoTime() + ToastLifetimeNanos))
       end showToast
 
-      def executeCardAction(action: CardAction, state: GameState): Unit =
+      def executeCardAction(action: CardAction, state: GameState, queued: Boolean): Unit =
         (action.tag: @switch) match
           case CardAction.TagEnterBuildMode =>
             val bKind: UnitKindId = action.asInstanceOf[CardAction.EnterBuildMode].buildingKind
-            attackMoveArmed = false
+            armedTargetOrder = None
             pendingBuildKind = Some(bKind)
 
           case CardAction.TagTrainUnit =>
@@ -248,11 +259,28 @@ object JavaFxClient:
           case CardAction.TagArmAttackMove =>
             if selected.nonEmpty then
               pendingBuildKind = None
-              attackMoveArmed = true
+              armedTargetOrder = Some(ArmedTargetOrder.AttackMove)
+
+          case CardAction.TagArmPatrol =>
+            if selected.nonEmpty then
+              pendingBuildKind = None
+              armedTargetOrder = Some(ArmedTargetOrder.Patrol)
+
+          case CardAction.TagHoldPositionSelected =>
+            if selected.nonEmpty then
+              armedTargetOrder = None
+              pendingBuildKind = None
+              submitCommand(
+                PlayerCommand(
+                  state.tick,
+                  controlledPlayer,
+                  CommandPayload.IssueOrder(selected.toVector, UnitOrder.HoldPosition, queued = queued),
+                ),
+              )
 
           case CardAction.TagStopSelected =>
             if selected.nonEmpty then
-              attackMoveArmed = false
+              armedTargetOrder = None
               pendingBuildKind = None
               submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
 
@@ -263,11 +291,26 @@ object JavaFxClient:
             throw IllegalStateException(s"Unhandled CardAction tag: $other")
       end executeCardAction
 
+      def issueArmedTargetOrder(mode: ArmedTargetOrder, state: GameState, target: Vec2, queued: Boolean): Unit =
+        val order: UnitOrder = (mode.tag: @switch) match
+          case ArmedTargetOrder.TagAttackMove => UnitOrder.AttackMove(target)
+          case ArmedTargetOrder.TagPatrol     => UnitOrder.Patrol(target)
+          case other                          => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
+        submitCommand(
+          PlayerCommand(
+            tick = state.tick,
+            playerId = controlledPlayer,
+            payload = CommandPayload.IssueOrder(selected.toVector, order, queued = queued),
+          ),
+        )
+        armedTargetOrder = None
+      end issueArmedTargetOrder
+
       def recallControlGroup(slot: Int, state: GameState, forceCenter: Boolean): Unit =
         controlGroups.recall(slot).foreach: ids =>
           selected = ids
           pendingBuildKind = None
-          attackMoveArmed = false
+          armedTargetOrder = None
           val nowNs: Long = System.nanoTime()
           val isDoubleTap: Boolean = forceCenter || lastGroupTap.exists: (prevSlot, prevNs) =>
             prevSlot == slot && (nowNs - prevNs) <= ControlGroups.DoubleTapWindowNanos
@@ -293,7 +336,7 @@ object JavaFxClient:
           if key == KeyCode.F then
             fogEnabled = !fogEnabled
           else if key == KeyCode.ESCAPE then
-            attackMoveArmed = false
+            armedTargetOrder = None
             pendingBuildKind = None
           else
             ControlGroups.slotForKey(key) match
@@ -311,7 +354,7 @@ object JavaFxClient:
                   CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
                 cardButtons.find(_.hotkey == key) match
                   case Some(btn) =>
-                    if btn.enabled then executeCardAction(btn.action, state)
+                    if btn.enabled then executeCardAction(btn.action, state, queued = event.isShiftDown)
                     else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
                   case None if key == KeyCode.T && selected.nonEmpty =>
                     selected.foreach: id =>
@@ -344,35 +387,24 @@ object JavaFxClient:
             val frame: RenderFrame = latestFrameRef.get().nn
             val state: GameState = frame.current
             if Minimap.containsPoint(event.getX, event.getY, minimapRect) then
-              if attackMoveArmed && selected.nonEmpty then
-                val (wx, wy) =
-                  Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
-                val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
-                submitCommand(
-                  PlayerCommand(
-                    tick = state.tick,
-                    playerId = controlledPlayer,
-                    payload = CommandPayload.IssueOrder(
-                      selected.toVector,
-                      UnitOrder.AttackMove(target),
-                      queued = event.isShiftDown,
-                    ),
-                  ),
-                )
-                attackMoveArmed = false
-              else
-                minimapDragging = true
-                camera = Minimap.jumpCameraTo(
-                  event.getX,
-                  event.getY,
-                  minimapRect,
-                  rules.map.width,
-                  rules.map.height,
-                  canvas.getWidth,
-                  canvas.getHeight,
-                  camera,
-                  HudBarHeight,
-                )
+              armedTargetOrder match
+                case Some(mode) if selected.nonEmpty =>
+                  val (wx, wy) =
+                    Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
+                  issueArmedTargetOrder(mode, state, Vec2(doubleToFixed(wx), doubleToFixed(wy)), event.isShiftDown)
+                case _ =>
+                  minimapDragging = true
+                  camera = Minimap.jumpCameraTo(
+                    event.getX,
+                    event.getY,
+                    minimapRect,
+                    rules.map.width,
+                    rules.map.height,
+                    canvas.getWidth,
+                    canvas.getHeight,
+                    camera,
+                    HudBarHeight,
+                  )
             else
               val groupHit: Option[Int] = ControlGroups.hitTestBar(
                 event.getX,
@@ -392,7 +424,7 @@ object JavaFxClient:
 
                   cardHit match
                     case Some(btn) =>
-                      if btn.enabled then executeCardAction(btn.action, state)
+                      if btn.enabled then executeCardAction(btn.action, state, queued = event.isShiftDown)
                       else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
                     case None
                         if cardButtons.nonEmpty &&
@@ -425,21 +457,14 @@ object JavaFxClient:
                             case _ =>
                               pendingBuildKind = None
                               showToast("Select a Worker to build")
-                        case None if attackMoveArmed && selected.nonEmpty =>
+                        case None if armedTargetOrder.isDefined && selected.nonEmpty =>
                           val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
-                          val target: Vec2 = Vec2(doubleToFixed(wx), doubleToFixed(wy))
-                          submitCommand(
-                            PlayerCommand(
-                              tick = state.tick,
-                              playerId = controlledPlayer,
-                              payload = CommandPayload.IssueOrder(
-                                selected.toVector,
-                                UnitOrder.AttackMove(target),
-                                queued = event.isShiftDown,
-                              ),
-                            ),
+                          issueArmedTargetOrder(
+                            armedTargetOrder.get,
+                            state,
+                            Vec2(doubleToFixed(wx), doubleToFixed(wy)),
+                            event.isShiftDown,
                           )
-                          attackMoveArmed = false
                         case None =>
                           dragStartScreen = Some((event.getX, event.getY))
                           dragCurrentScreen = Some((event.getX, event.getY))
@@ -449,7 +474,7 @@ object JavaFxClient:
             if pendingBuildKind.isDefined then
               pendingBuildKind = None
             else
-              attackMoveArmed = false
+              armedTargetOrder = None
               if selected.nonEmpty then
                 val frame: RenderFrame = latestFrameRef.get().nn
                 val tick: Tick = frame.current.tick
@@ -663,7 +688,7 @@ object JavaFxClient:
             tracers = tracers,
             splashes = splashes,
             fogEnabled = fogEnabled,
-            attackMoveArmed = attackMoveArmed,
+            armedTargetOrder = armedTargetOrder,
             fps = smoothedFps,
             networkStatus = netStatusOpt,
             showWaitOverlay = showWaitOverlay,
@@ -704,7 +729,7 @@ object JavaFxClient:
     tracers: Vector[VisualTracer],
     splashes: Vector[VisualSplash],
     fogEnabled: Boolean,
-    attackMoveArmed: Boolean,
+    armedTargetOrder: Option[ArmedTargetOrder],
     fps: Double,
     networkStatus: Option[NetworkStatus],
     showWaitOverlay: Boolean,
@@ -781,7 +806,7 @@ object JavaFxClient:
       controlledPlayer,
       selected.size,
       fogEnabled,
-      attackMoveArmed,
+      armedTargetOrder,
       pendingBuildKind.isDefined,
       fps,
       networkStatus,
@@ -898,7 +923,21 @@ object JavaFxClient:
                   gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, wpDiam, wpDiam)
                   prevSx = nextSx
                   prevSy = nextSy
-              case UnitOrder.TagStop | UnitOrder.TagBuild => ()
+              case UnitOrder.TagPatrol =>
+                val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
+                gc.setStroke(PatrolOrderLineColor)
+                gc.setFill(PatrolOrderLineColor)
+                val (nextSx, nextSy) = camera.worldToScreen(patrol.target.x.toDouble, patrol.target.y.toDouble)
+                gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
+                val wpDiam: Double = WaypointRadiusPx * 2.0
+                gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, wpDiam, wpDiam)
+                patrol.returnPoint.foreach: origin =>
+                  val (retSx, retSy) = camera.worldToScreen(origin.x.toDouble, origin.y.toDouble)
+                  gc.strokeLine(nextSx, nextSy, retSx, retSy)
+                  gc.fillOval(retSx - WaypointRadiusPx, retSy - WaypointRadiusPx, wpDiam, wpDiam)
+                prevSx = nextSx
+                prevSy = nextSy
+              case UnitOrder.TagStop | UnitOrder.TagBuild | UnitOrder.TagHoldPosition => ()
               case other => throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
   end drawOrderLines
 
@@ -1184,7 +1223,7 @@ object JavaFxClient:
     controlledPlayer: PlayerId,
     selectedCount: Int,
     fogEnabled: Boolean,
-    attackMoveArmed: Boolean,
+    armedTargetOrder: Option[ArmedTargetOrder],
     placingBuilding: Boolean,
     fps: Double,
     networkStatus: Option[NetworkStatus],
@@ -1216,8 +1255,14 @@ object JavaFxClient:
 
     val modeTag: String =
       if placingBuilding then " [BUILD]"
-      else if attackMoveArmed then " [A-MOVE]"
-      else ""
+      else
+        armedTargetOrder match
+          case Some(mode) =>
+            (mode.tag: @switch) match
+              case ArmedTargetOrder.TagAttackMove => " [A-MOVE]"
+              case ArmedTargetOrder.TagPatrol     => " [PATROL]"
+              case other => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
+          case None => ""
     val fogTag: String = if fogEnabled then "Fog:ON" else "Fog:OFF"
     drawSegment(s"Tick: ${state.tick.value}  FPS: ${fps.toInt}  Sel: $selectedCount$modeTag  $fogTag", HudTextColor)
 

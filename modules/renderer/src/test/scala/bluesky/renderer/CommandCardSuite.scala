@@ -184,4 +184,24 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(CommandCard.hitTest(btn1X, btn0Y, w, h, buttons).map(_.title), Some("Barracks"))
     assertEquals(CommandCard.hitTest(50.0, 50.0, w, h, buttons), None)
 
+  test("selecting mobile combat units exposes Attack-Move, Patrol, Hold Position, and Stop"):
+    val empty: GameState =
+      GameState.initial(1L, Vector(PlayerState(player1, minerals = 100, gas = 0, supplyUsed = 0, supplyCap = 20)))
+    val (state, _) = Simulation.step(
+      empty,
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(6, 6)))),
+      rules,
+    )
+    val (header, btns) = CommandCard.buttonsFor(state, rules, player1, Set(EntityId(1)), None)
+    assertEquals(header, "Squad (1)")
+    assertEquals(
+      btns.map(b => (b.hotkey, b.action)),
+      Vector(
+        (KeyCode.A, CardAction.ArmAttackMove),
+        (KeyCode.P, CardAction.ArmPatrol),
+        (KeyCode.H, CardAction.HoldPositionSelected),
+        (KeyCode.S, CardAction.StopSelected),
+      ),
+    )
+
 end CommandCardSuite

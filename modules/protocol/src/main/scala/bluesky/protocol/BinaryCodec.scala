@@ -76,12 +76,14 @@ object BinaryCodec:
 
   private val RightEmptyVector: Either[CodecError, Vector[Nothing]] = Right(Vector.empty)
   private val RightNone: Either[CodecError, Option[Long]] = Right(None)
+  private val RightNoneVec2: Either[CodecError, Option[Vec2]] = Right(None)
   private val RightTrue: Either[CodecError, Boolean] = Right(true)
   private val RightFalse: Either[CodecError, Boolean] = Right(false)
   private val RightEmptyString: Either[CodecError, String] = Right("")
   private val RightSetReadyTrue: Either[CodecError, ClientMessage] = Right(ClientMessage.SetReady(true))
   private val RightSetReadyFalse: Either[CodecError, ClientMessage] = Right(ClientMessage.SetReady(false))
   private val RightUnitOrderStop: Either[CodecError, UnitOrder] = Right(UnitOrder.Stop)
+  private val RightUnitOrderHoldPosition: Either[CodecError, UnitOrder] = Right(UnitOrder.HoldPosition)
   private val RightMinerals: Either[CodecError, ResourceKind] = Right(ResourceKind.Minerals)
   private val RightGas: Either[CodecError, ResourceKind] = Right(ResourceKind.Gas)
   private val RightClientClosed: Either[CodecError, DisconnectReason] = Right(DisconnectReason.ClientClosed)
@@ -703,6 +705,15 @@ object BinaryCodec:
         val b: UnitOrder.Build = order.asInstanceOf[UnitOrder.Build]
         out.writeInt(b.buildingKind.value)
         writeTileCoord(out, b.anchor)
+      case UnitOrder.TagHoldPosition => ()
+      case UnitOrder.TagPatrol =>
+        val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
+        writeVec2(out, p.target)
+        p.returnPoint match
+          case None => out.writeByte(TagNone)
+          case Some(origin) =>
+            out.writeByte(TagSome)
+            writeVec2(out, origin)
       case other =>
         throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
   end writeUnitOrder
@@ -710,13 +721,15 @@ object BinaryCodec:
   private def readUnitOrder(in: ByteReader): Either[CodecError, UnitOrder] =
     in.readUnsignedByte("UnitOrder tag").flatMap: tag =>
       (tag: @switch) match
-        case UnitOrder.TagStop       => RightUnitOrderStop
-        case UnitOrder.TagMoveTo     => readMoveToOrder(in)
-        case UnitOrder.TagAttack     => readAttackOrder(in)
-        case UnitOrder.TagAttackMove => readAttackMoveOrder(in)
-        case UnitOrder.TagGather     => readGatherOrder(in)
-        case UnitOrder.TagBuild      => readBuildOrder(in)
-        case other                   => Left(CodecError.UnknownTag("UnitOrder", other))
+        case UnitOrder.TagStop         => RightUnitOrderStop
+        case UnitOrder.TagMoveTo       => readMoveToOrder(in)
+        case UnitOrder.TagAttack       => readAttackOrder(in)
+        case UnitOrder.TagAttackMove   => readAttackMoveOrder(in)
+        case UnitOrder.TagGather       => readGatherOrder(in)
+        case UnitOrder.TagBuild        => readBuildOrder(in)
+        case UnitOrder.TagHoldPosition => RightUnitOrderHoldPosition
+        case UnitOrder.TagPatrol       => readPatrolOrder(in)
+        case other                     => Left(CodecError.UnknownTag("UnitOrder", other))
   end readUnitOrder
 
   private def readMoveToOrder(in: ByteReader): Either[CodecError, UnitOrder] =
@@ -741,6 +754,21 @@ object BinaryCodec:
       anchor <- in.readTileCoord("UnitOrder.Build.anchor")
     yield UnitOrder.Build(UnitKindId(buildingKind), anchor)
   end readBuildOrder
+
+  private def readPatrolOrder(in: ByteReader): Either[CodecError, UnitOrder] =
+    for
+      target <- in.readVec2("UnitOrder.Patrol.target")
+      returnPoint <- readOptionVec2(in, "UnitOrder.Patrol.returnPoint")
+    yield UnitOrder.Patrol(target, returnPoint)
+  end readPatrolOrder
+
+  private def readOptionVec2(in: ByteReader, context: String): Either[CodecError, Option[Vec2]] =
+    in.readUnsignedByte(context).flatMap: tag =>
+      (tag: @switch) match
+        case TagNone => RightNoneVec2
+        case TagSome => in.readVec2(context).map(Some(_))
+        case other   => Left(CodecError.UnknownTag("Option[Vec2]", other))
+  end readOptionVec2
 
   private def readResourceKind(in: ByteReader): Either[CodecError, ResourceKind] =
     in.readUnsignedByte("ResourceKind tag").flatMap: tag =>

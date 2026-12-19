@@ -285,11 +285,27 @@ object Reducer:
                   case None          => OrderQueue.Empty
                 (moveOrders, state.harvesters.updated(key, harvester))
               case _ =>
+                var prevPos: Vec2 = spawnPosition
                 val resolved: Vector[UnitOrder] = initialOrders.orders.flatMap: order =>
-                  if order.tag == UnitOrder.TagGather then
-                    val resId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
-                    state.entityOf(resId).map(resBase => UnitOrder.MoveTo(resBase.transform.position))
-                  else Some(order)
+                  (order.tag: @switch) match
+                    case UnitOrder.TagGather =>
+                      val resId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
+                      state.entityOf(resId).map: resBase =>
+                        prevPos = resBase.transform.position
+                        UnitOrder.MoveTo(resBase.transform.position)
+                    case UnitOrder.TagPatrol =>
+                      val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
+                      val origin: Vec2 = patrol.returnPoint.getOrElse(prevPos)
+                      prevPos = patrol.target
+                      Some(UnitOrder.Patrol(patrol.target, Some(origin)))
+                    case UnitOrder.TagMoveTo =>
+                      prevPos = order.asInstanceOf[UnitOrder.MoveTo].target
+                      Some(order)
+                    case UnitOrder.TagAttackMove =>
+                      prevPos = order.asInstanceOf[UnitOrder.AttackMove].target
+                      Some(order)
+                    case _ =>
+                      Some(order)
                 (OrderQueue(resolved), state.harvesters)
         val nextState: GameState = state.copy(
           nextEntityId = entityId.next,

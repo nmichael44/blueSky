@@ -46,6 +46,8 @@ enum UnitOrder(val tag: Int):
   case AttackMove(target: Vec2) extends UnitOrder(UnitOrder.TagAttackMove)
   case Gather(resourceId: EntityId) extends UnitOrder(UnitOrder.TagGather)
   case Build(buildingKind: UnitKindId, anchor: TileCoord) extends UnitOrder(UnitOrder.TagBuild)
+  case HoldPosition extends UnitOrder(UnitOrder.TagHoldPosition)
+  case Patrol(target: Vec2, returnPoint: Option[Vec2] = None) extends UnitOrder(UnitOrder.TagPatrol)
 end UnitOrder
 
 object UnitOrder:
@@ -55,6 +57,8 @@ object UnitOrder:
   inline val TagAttackMove = 3
   inline val TagGather = 4
   inline val TagBuild = 5
+  inline val TagHoldPosition = 6
+  inline val TagPatrol = 7
 end UnitOrder
 
 final case class WeaponSpec(
@@ -95,6 +99,10 @@ final case class OrderQueue(orders: Vector[UnitOrder]):
   def isEmpty: Boolean = orders.isEmpty
   def enqueue(order: UnitOrder): OrderQueue = OrderQueue(orders :+ order)
   def replace(order: UnitOrder): OrderQueue = OrderQueue(Vector(order))
+  def replaceHead(order: UnitOrder): OrderQueue =
+    if orders.isEmpty then OrderQueue(Vector(order))
+    else OrderQueue(orders.updated(0, order))
+  end replaceHead
   def pop: OrderQueue =
     if orders.isEmpty then this else OrderQueue(orders.tail)
   end pop

@@ -96,6 +96,7 @@ object CommandPhase:
 
     val deltas = Vector.newBuilder[WorldDelta]
     val events = Vector.newBuilder[GameEvent]
+    val pendingOrders = scala.collection.mutable.HashMap.empty[Int, OrderQueue]
 
     ordered.foreach: cmd =>
       (cmd.payload.tag: @switch) match
@@ -140,10 +141,15 @@ object CommandPhase:
                 else
                   if !p.queued && state.harvesters.contains(entityId.value) then
                     deltas += WorldDelta.SetHarvesterState(entityId, None)
-                  val existing: OrderQueue = state.orders.getOrElse(entityId.value, OrderQueue.Empty)
-                  val updated: OrderQueue = if p.queued then existing.enqueue(p.order) else existing.replace(p.order)
+                  val existing: OrderQueue =
+                    pendingOrders.getOrElse(entityId.value, state.orders.getOrElse(entityId.value, OrderQueue.Empty))
+                  val effectiveOrder: UnitOrder =
+                    resolveIssuedOrder(p.order, base.transform.position, existing, p.queued, state)
+                  val updated: OrderQueue =
+                    if p.queued then existing.enqueue(effectiveOrder) else existing.replace(effectiveOrder)
+                  pendingOrders.update(entityId.value, updated)
                   deltas += WorldDelta.SetOrderQueue(entityId, updated)
-                  events += GameEvent.OrderIssued(entityId, p.order, p.queued)
+                  events += GameEvent.OrderIssued(entityId, effectiveOrder, p.queued)
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot order entity ${entityId.value}")
 
@@ -156,6 +162,7 @@ object CommandPhase:
                   deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
                 if state.harvesters.contains(entityId.value) then
                   deltas += WorldDelta.SetHarvesterState(entityId, None)
+                pendingOrders.update(entityId.value, OrderQueue.Empty)
                 deltas += WorldDelta.SetOrderQueue(entityId, OrderQueue.Empty)
                 events += GameEvent.OrderIssued(entityId, UnitOrder.Stop, queued = false)
               case _ =>
@@ -179,15 +186,34 @@ object CommandPhase:
     (deltas.result(), events.result())
   end run
 
+  private def resolveIssuedOrder(
+    order: UnitOrder,
+    unitPos: Vec2,
+    existing: OrderQueue,
+    queued: Boolean,
+    state: GameState,
+  ): UnitOrder =
+    if order.tag == UnitOrder.TagPatrol then
+      val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
+      if patrol.returnPoint.isDefined then patrol
+      else
+        val origin: Vec2 =
+          if queued then existing.orders.lastOption.flatMap(rallyTargetPosition(_, state)).getOrElse(unitPos)
+          else unitPos
+        UnitOrder.Patrol(patrol.target, Some(origin))
+    else order
+  end resolveIssuedOrder
+
   private def rallyTargetPosition(order: UnitOrder, state: GameState): Option[Vec2] =
     (order.tag: @switch) match
       case UnitOrder.TagMoveTo     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
       case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
+      case UnitOrder.TagPatrol     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
       case UnitOrder.TagAttack =>
         state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
       case UnitOrder.TagGather =>
         state.entityOf(order.asInstanceOf[UnitOrder.Gather].resourceId).map(_.transform.position)
-      case _                       => None
+      case _ => None
   end rallyTargetPosition
 
   private def handleTrainUnit(
