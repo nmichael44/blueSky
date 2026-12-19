@@ -466,5 +466,44 @@
       "visionGrid": 0.4759,
       "total": 3.9523
     }
+  },
+  {
+    "sha": "f923cef9e68d2a942f2674945d9e02a9bebec0ef",
+    "shortSha": "f923cef",
+    "date": "2026-12-19T14:40:44+02:00",
+    "message": "perf(core): store shared unboxed sightMask on UnitSpec and fill VisionGrid by row spans (#49)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "469744669577161888",
+    "sequential": {
+      "avgMs": 3.286,
+      "p50Ms": 2.6269,
+      "p95Ms": 6.8933,
+      "p99Ms": 20.7187,
+      "maxMs": 20.8498
+    },
+    "parallel": {
+      "avgMs": 3.4726,
+      "p50Ms": 2.6671,
+      "p95Ms": 7.7799,
+      "p99Ms": 12.2999,
+      "maxMs": 19.6431
+    },
+    "phasesMs": {
+      "command": 0.0283,
+      "economy": 0.1459,
+      "flowFields": 0.7486,
+      "movement": 2.3399,
+      "combat": 0.3092,
+      "resolution": 0.1433,
+      "spatialGrid": 0.0856,
+      "visionGrid": 0.1417,
+      "total": 3.9425
+    }
   }
 ]
