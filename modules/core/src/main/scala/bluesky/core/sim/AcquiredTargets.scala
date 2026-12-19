@@ -42,9 +42,6 @@ object AcquiredTargets:
   inline val NoTarget = -1
   inline val NotScanned = -2
 
-  private inline val SingleTable = 1
-  private inline val ZeroInt = 0
-
   val Empty: AcquiredTargets = new AcquiredTargets(IArray.emptyIntIArray, IArray.emptyIntIArray)
 
   /** Freezes freshly built strictly-ascending parallel arrays into an immutable `AcquiredTargets` table. */
@@ -60,15 +57,15 @@ object AcquiredTargets:
   /** Concatenates shard tables whose attacker IDs are strictly ascending across shards. */
   def merge(tables: Vector[AcquiredTargets]): AcquiredTargets =
     if tables.isEmpty then Empty
-    else if tables.size == SingleTable then tables.head
+    else if tables.size == 1 then tables.head
     else
-      var total: Int = ZeroInt
+      var total: Int = 0
       tables.foreach(t => total += t.size)
-      if total == ZeroInt then Empty
+      if total == 0 then Empty
       else
         val mergedAttackers: Array[Int] = new Array[Int](total)
         val mergedTargets: Array[Int] = new Array[Int](total)
-        var offset: Int = ZeroInt
+        var offset: Int = 0
         tables.foreach: table =>
           if !table.isEmpty then
             table.copyInto(mergedAttackers, mergedTargets, offset)
