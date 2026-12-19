@@ -1,6 +1,6 @@
 package bluesky.engine
 
-import bluesky.core.model.{ GameRules, GameState }
+import bluesky.core.model.{ GameRules, GameState, Tick }
 import bluesky.core.sim.GameEvent
 import cats.Parallel
 import cats.effect.{ Async, Temporal }
@@ -76,9 +76,8 @@ final class SimulationEngine[F[_]: { Temporal as temporal }] private (
 end SimulationEngine
 
 object SimulationEngine:
-  inline val TicksPerSecond = 20
   private inline val MillisPerSecond = 1000L
-  private inline val TickMillis = MillisPerSecond / TicksPerSecond
+  private inline val TickMillis = MillisPerSecond / Tick.TicksPerSecond
   private inline val ZeroTicks = 0L
   private inline val OneTick = 1L
   private inline val MaxCatchUpTicks = 2L

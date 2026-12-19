@@ -78,6 +78,18 @@ final class VisionGridSuite extends FunSuite:
     val tallBonus: UnitSpec = s1.copy(visionElevationBonus = 1)
     assertNotEquals(s1, tallBonus)
 
+    // Derived step and reach constants recompute cleanly on copy
+    assertEquals(s1.maxStepPerTick, Fixed.fromRatio(4L, 20L))
+    assertEquals(s1.maxStepPerTickSq, Fixed.fromRatio(4L, 20L).squared)
+    assertEquals(s1.attackReach, Fixed.Half)
+    val buffed: UnitSpec = s1.copy(
+      moveSpeed = Fixed.fromInt(10),
+      weapon = Some(WeaponSpec(Fixed.fromInt(6), Fixed.fromInt(5), 12)),
+    )
+    assertEquals(buffed.maxStepPerTick, Fixed.Half)
+    assertEquals(buffed.maxStepPerTickSq, Fixed.Half.squared)
+    assertEquals(buffed.attackReach, Fixed.fromRatio(11L, 2L))
+
   test("VisionGrid.update matches exact tile-centered Euclidean circle for integer, fractional, and large radii"):
     val mapSize: Int = 50
     val centerX: Int = 25

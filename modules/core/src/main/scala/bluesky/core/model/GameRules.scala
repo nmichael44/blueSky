@@ -33,7 +33,13 @@ final case class UnitSpec(
   isResource: Boolean,
   sightMask: IArray[Int],
 ) derives CanEqual:
-  def isBuilding: Boolean = footprintTiles > 0
+  val isBuilding: Boolean = footprintTiles > 0
+  val maxStepPerTick: Fixed = moveSpeed / Tick.TicksPerSecondFixed
+  val maxStepPerTickSq: Fixed = maxStepPerTick.squared
+  val attackReach: Fixed =
+    weapon match
+      case Some(w) => w.range + radius
+      case None    => radius
 
   override def equals(other: Any): Boolean =
     other match

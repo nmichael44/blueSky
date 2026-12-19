@@ -21,7 +21,6 @@ final case class MovementShardResult(
   * while producing bit-identical results to sequential execution.
   */
 object MovementPhase:
-  private inline val TicksPerSecond = 20
   private inline val ArrivalThresholdNum = 1L
   private inline val ArrivalThresholdDen = 4L
   private inline val SeparationWeightNum = 3L
@@ -33,7 +32,6 @@ object MovementPhase:
   private inline val ParityBitX = 1
   private inline val ParityBitY = 2
 
-  private val TicksPerSecondFixed: Fixed = Fixed.fromInt(TicksPerSecond)
   private val ArrivalThreshold: Fixed = Fixed.fromRatio(ArrivalThresholdNum, ArrivalThresholdDen)
   private val ArrivalThresholdSq: Fixed = ArrivalThreshold.squared
   private val SeparationWeight: Fixed = Fixed.fromRatio(SeparationWeightNum, SeparationWeightDen)
@@ -233,9 +231,7 @@ object MovementPhase:
     end scanEnemyForMove
 
     private def engageOrChase(rawId: Int, base: EntityBase, enemyBase: EntityBase): Unit =
-      val weaponRange: Fixed =
-        base.spec.weapon.map(_.range).getOrElse(Fixed.Zero) +
-          base.transform.radius + enemyBase.transform.radius
+      val weaponRange: Fixed = base.spec.attackReach + enemyBase.transform.radius
       val distSq: Fixed = base.transform.position.distanceSquaredTo(enemyBase.transform.position)
       if distSq <= weaponRange.squared then
         clearVelocity(rawId)
@@ -253,25 +249,26 @@ object MovementPhase:
     end stepToWaypoint
 
     private def moveToward(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Unit =
-      val maxStep: Fixed = base.spec.moveSpeed / TicksPerSecondFixed
-      val sepForce: Vec2 = computeSeparation(rawId, base, base.spec.layer, state)
+      val spec: UnitSpec = base.spec
+      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
       val desiredDir: Vec2 =
-        computeMoveDirection(base.transform.position, target, base.spec.layer, rules.map, flowFields)
+        computeMoveDirection(base.transform.position, target, spec.layer, rules.map, flowFields)
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
         else (desiredDir + (sepForce * SeparationWeight)).normalized
       val stepLen: Fixed =
-        if toTargetDistSq >= maxStep.squared then maxStep
+        if toTargetDistSq >= spec.maxStepPerTickSq then spec.maxStepPerTick
         else toTargetDistSq.sqrt
       applyStep(rawId, base, dir * stepLen)
     end moveToward
 
     private def idleSeparate(rawId: Int, base: EntityBase): Unit =
-      val sepForce: Vec2 = computeSeparation(rawId, base, base.spec.layer, state)
+      val spec: UnitSpec = base.spec
+      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
       if sepForce.isZero then
         clearVelocity(rawId)
       else
-        val maxStep: Fixed = base.spec.moveSpeed / TicksPerSecondFixed
+        val maxStep: Fixed = spec.maxStepPerTick
         val idleStep: Vec2 = (sepForce * (maxStep * IdleSeparationScale)).clampLength(maxStep)
         applyStep(rawId, base, idleStep)
     end idleSeparate
