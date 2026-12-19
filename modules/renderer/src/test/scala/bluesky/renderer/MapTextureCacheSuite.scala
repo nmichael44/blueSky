@@ -29,30 +29,25 @@ final class MapTextureCacheSuite extends FunSuite:
   test("encodeFogPixels encodes Visible, Shroud, and Unexplored states cleanly"):
     val player1: PlayerId = PlayerId(1)
     val marineKind: UnitKindId = UnitKindId(1)
-    val rules: GameRules = GameRules.fromSpecs(
-      Seq(
-        UnitSpec(
-          marineKind,
-          "Marine",
-          Fixed.fromInt(45),
-          Fixed.fromInt(4),
-          Fixed.Half,
-          1,
-          MovementLayer.Ground,
-          sightRange = Fixed.fromInt(2),
-        ),
-      ),
-      StaticMap.open(10, 10),
+    val marineSpec: UnitSpec = UnitSpec(
+      marineKind,
+      "Marine",
+      Fixed.fromInt(45),
+      Fixed.fromInt(4),
+      Fixed.Half,
+      1,
+      MovementLayer.Ground,
+      sightRange = Fixed.fromInt(2),
     )
     val entities: IntMap[EntityBase] = IntMap(
-      1 -> EntityBase(marineKind, player1, Transform(Vec2.fromInts(1, 1), Fixed.Zero, Fixed.Half)),
+      1 -> EntityBase(marineSpec, player1, Transform(Vec2.fromInts(1, 1), Fixed.Zero, Fixed.Half)),
     )
-    val vision1: VisionGrid = VisionGrid.update(None, 10, 10, player1, entities, rules)
+    val vision1: VisionGrid = VisionGrid.update(None, 10, 10, player1, entities)
     // Move unit away so (1,1) transitions Visible -> Shroud while (9,9) stays Unexplored
     val movedEntities: IntMap[EntityBase] = IntMap(
-      1 -> EntityBase(marineKind, player1, Transform(Vec2.fromInts(5, 5), Fixed.Zero, Fixed.Half)),
+      1 -> EntityBase(marineSpec, player1, Transform(Vec2.fromInts(5, 5), Fixed.Zero, Fixed.Half)),
     )
-    val vision2: VisionGrid = VisionGrid.update(Some(vision1), 10, 10, player1, movedEntities, rules)
+    val vision2: VisionGrid = VisionGrid.update(Some(vision1), 10, 10, player1, movedEntities)
 
     val buf: Array[Int] = new Array[Int](100)
     MapTextureCache.encodeFogPixels(vision2, buf)

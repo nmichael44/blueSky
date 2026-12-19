@@ -1,7 +1,7 @@
 package bluesky.core.world
 
 import bluesky.core.math.{ Fixed, Vec2 }
-import bluesky.core.model.{ EntityBase, EntityId, PlayerId, Transform, UnitKindId }
+import bluesky.core.model.{ EntityBase, EntityId, MovementLayer, PlayerId, Transform, UnitKindId, UnitSpec }
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen
 import org.scalacheck.Prop.*
@@ -16,6 +16,15 @@ final class SpatialGridSuite extends ScalaCheckSuite:
   private val defaultKind: UnitKindId = UnitKindId(1)
   private val defaultOwner: PlayerId = PlayerId(1)
   private val unitRadius: Fixed = Fixed.fromRatio(1L, 2L)
+  private val defaultSpec: UnitSpec = UnitSpec(
+    kind = defaultKind,
+    name = "TestUnit",
+    maxHp = Fixed.fromInt(50),
+    moveSpeed = Fixed.fromInt(4),
+    radius = unitRadius,
+    supplyCost = 1,
+    layer = MovementLayer.Ground,
+  )
 
   private val genEntities: Gen[IntMap[EntityBase]] =
     for
@@ -30,7 +39,7 @@ final class SpatialGridSuite extends ScalaCheckSuite:
     yield coords.zipWithIndex.foldLeft(IntMap.empty[EntityBase]):
       case (acc, (pos, idx)) =>
         val id: Int = idx + 1
-        acc.updated(id, EntityBase(defaultKind, defaultOwner, Transform(pos, Fixed.Zero, unitRadius)))
+        acc.updated(id, EntityBase(defaultSpec, defaultOwner, Transform(pos, Fixed.Zero, unitRadius)))
 
   private val genQuery: Gen[(Vec2, Fixed)] =
     for
@@ -43,9 +52,9 @@ final class SpatialGridSuite extends ScalaCheckSuite:
     assertEquals(SpatialGrid.Empty.queryRadius(Vec2.Zero, Fixed.fromInt(5), IntMap.empty), Vector.empty)
 
   test("queryRadius finds entities across cell boundaries and includes entity radius"):
-    val e1: EntityBase = EntityBase(defaultKind, defaultOwner, Transform(Vec2.fromInts(3, 3), Fixed.Zero, unitRadius))
-    val e2: EntityBase = EntityBase(defaultKind, defaultOwner, Transform(Vec2.fromInts(5, 3), Fixed.Zero, unitRadius))
-    val e3: EntityBase = EntityBase(defaultKind, defaultOwner, Transform(Vec2.fromInts(20, 20), Fixed.Zero, unitRadius))
+    val e1: EntityBase = EntityBase(defaultSpec, defaultOwner, Transform(Vec2.fromInts(3, 3), Fixed.Zero, unitRadius))
+    val e2: EntityBase = EntityBase(defaultSpec, defaultOwner, Transform(Vec2.fromInts(5, 3), Fixed.Zero, unitRadius))
+    val e3: EntityBase = EntityBase(defaultSpec, defaultOwner, Transform(Vec2.fromInts(20, 20), Fixed.Zero, unitRadius))
     val entities: IntMap[EntityBase] = IntMap(1 -> e1, 2 -> e2, 3 -> e3)
 
     val grid: SpatialGrid = SpatialGrid.build(MapSize, MapSize, entities)

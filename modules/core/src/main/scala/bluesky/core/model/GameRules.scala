@@ -23,10 +23,27 @@ final case class UnitSpec(
   trainableKinds: Vector[UnitKindId] = Vector.empty,
   weapon: Option[WeaponSpec] = None,
   sightRange: Fixed = Fixed.fromInt(8),
+  isResource: Boolean = false,
 ):
-  private inline val ZeroFootprint = 0
+  def isBuilding: Boolean = footprintTiles > 0
+end UnitSpec
 
-  def isBuilding: Boolean = footprintTiles > ZeroFootprint
+object UnitSpec:
+  private inline val ResourceUnitKindId = -1
+  private inline val ResourceRadiusNum = 3L
+  private inline val ResourceRadiusDen = 5L
+
+  val Resource: UnitSpec = UnitSpec(
+    kind = UnitKindId(ResourceUnitKindId),
+    name = "Resource",
+    maxHp = Fixed.Zero,
+    moveSpeed = Fixed.Zero,
+    radius = Fixed.fromRatio(ResourceRadiusNum, ResourceRadiusDen),
+    supplyCost = 0,
+    layer = MovementLayer.Ground,
+    sightRange = Fixed.Zero,
+    isResource = true,
+  )
 end UnitSpec
 
 final case class GameRules(
