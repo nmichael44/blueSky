@@ -234,4 +234,35 @@ final class CombatAndVisionSuite extends FunSuite:
       case _                                 => false
     )
 
+  test("CombatPhase skips target acquisition while weapon is on cooldown and acquires once ready"):
+    val setupScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, Vec2.fromInts(10, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(12, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(13, 10))),
+      ),
+    )
+    // Tick 0 spawns + builds spatialGrid; Tick 1 Duelist fires at dummy1 (hp 20 -> 10) and enters cooldown = 10
+    val (afterFirstShot, _) = Simulation.runScript(freshMatch, rules, setupScript, 2L)
+    val duelistId: EntityId = EntityId.First
+    val dummy1Id: EntityId = duelistId.next
+    val dummy2Id: EntityId = dummy1Id.next
+    assertEquals(afterFirstShot.combat.get(duelistId.value), Some(CombatState(CooldownTicks, Some(dummy1Id))))
+
+    // While cooling down, cooldown decrements without firing or rescanning (even if dummy1 died mid-cooldown)
+    val (withoutDummy1, _) = Reducer.applyDeltas(afterFirstShot, Vector(WorldDelta.DestroyEntity(dummy1Id)), rules)
+    val (coolDeltas, coolEvents) = CombatPhase.run(withoutDummy1, rules)
+    val (afterCool, _) = Reducer.applyDeltas(withoutDummy1, coolDeltas, rules)
+    assertEquals(afterCool.combat.get(duelistId.value), Some(CombatState(CooldownTicks - 1, Some(dummy1Id))))
+    assert(coolEvents.isEmpty)
+
+    // Once cooldown reaches 1 -> 0, Duelist immediately acquires dummy2 and fires
+    val readyDelta: WorldDelta = WorldDelta.SetCombatState(duelistId, CombatState(1, Some(dummy1Id)))
+    val (readyState, _) = Reducer.applyDeltas(afterCool, Vector(readyDelta), rules)
+    val (_, fireEvents) = CombatPhase.run(readyState, rules)
+    assert(fireEvents.exists:
+      case GameEvent.WeaponFired(a, t, _, _) => a == duelistId && t == dummy2Id
+      case _                                 => false
+    )
+
 end CombatAndVisionSuite
