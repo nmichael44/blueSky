@@ -165,4 +165,73 @@ final class CombatAndVisionSuite extends FunSuite:
     assertEquals(p1LateVision.visibilityAt(4, 4), VisionGrid.Shroud)
     assertEquals(p1LateVision.visibilityAt(18, 18), VisionGrid.Visible)
 
+  test("AcquiredTargets merges ordered shards and distinguishes hits, NoTarget, and NotScanned"):
+    val shard1: AcquiredTargets = AcquiredTargets.fromSortedArrays(Array(2, 5), Array(10, AcquiredTargets.NoTarget))
+    val shard2: AcquiredTargets = AcquiredTargets.Empty
+    val shard3: AcquiredTargets = AcquiredTargets.fromSortedArrays(Array(9, 14), Array(20, 21))
+
+    val merged: AcquiredTargets = AcquiredTargets.merge(Vector(shard1, shard2, shard3))
+    assertEquals(merged.size, 4)
+    assertEquals(merged.lookup(2), 10)
+    assertEquals(merged.lookup(5), AcquiredTargets.NoTarget)
+    assertEquals(merged.lookup(9), 20)
+    assertEquals(merged.lookup(14), 21)
+    assertEquals(merged.lookup(1), AcquiredTargets.NotScanned)
+    assertEquals(merged.lookup(7), AcquiredTargets.NotScanned)
+    assertEquals(merged.lookup(99), AcquiredTargets.NotScanned)
+
+  test("MovementPhase hands off AttackMove acquisition results to CombatPhase"):
+    val setupScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(duelistKind, Vec2.fromInts(10, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(13, 10))),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(
+            Vector(EntityId.First),
+            UnitOrder.AttackMove(Vec2.fromInts(20, 10)),
+            queued = false,
+          ),
+        ),
+      ),
+    )
+
+    val (afterSetup, _) = Simulation.runScript(freshMatch, rules, setupScript, 1L)
+    val duelistId: EntityId = EntityId.First
+    val dummyId: EntityId = duelistId.next
+    val (cmdDeltas, _) = CommandPhase.run(afterSetup, setupScript(Tick(1L)), rules)
+    val (withOrder, _) = Reducer.applyDeltas(afterSetup, cmdDeltas, rules)
+
+    val (moveDeltas, _, acquired) = MovementPhase.runWithTargets(withOrder, rules)
+    assertEquals(acquired.lookup(duelistId.value), dummyId.value)
+    assertEquals(acquired.lookup(dummyId.value), AcquiredTargets.NotScanned)
+
+    val (afterMove, _) = Reducer.applyDeltas(withOrder, moveDeltas, rules)
+
+    // Pre-acquired hit fires at the handed-off target
+    val (_, eventsWithHit) = CombatPhase.run(afterMove, rules, acquired)
+    assert(eventsWithHit.exists:
+      case GameEvent.WeaponFired(a, t, _, _) => a == duelistId && t == dummyId
+      case _                                 => false
+    )
+
+    // Pre-acquired NoTarget suppresses rescanning in CombatPhase
+    val noTargetTable: AcquiredTargets =
+      AcquiredTargets.fromSortedArrays(Array(duelistId.value), Array(AcquiredTargets.NoTarget))
+    val (_, eventsWithNoTarget) = CombatPhase.run(afterMove, rules, noTargetTable)
+    assert(!eventsWithNoTarget.exists:
+      case _: GameEvent.WeaponFired => true
+      case _                        => false
+    )
+
+    // Empty table (NotScanned) falls back cleanly to findNearestEnemy
+    val (_, eventsFallback) = CombatPhase.run(afterMove, rules, AcquiredTargets.Empty)
+    assert(eventsFallback.exists:
+      case GameEvent.WeaponFired(a, t, _, _) => a == duelistId && t == dummyId
+      case _                                 => false
+    )
+
 end CombatAndVisionSuite

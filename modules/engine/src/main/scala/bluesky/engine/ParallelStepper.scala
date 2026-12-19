@@ -72,12 +72,14 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         val allMoveDeltas: Vector[WorldDelta] = updatedCacheOpt match
           case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
           case None        => moveDeltas
-        Reducer.applyDeltas(afterEconomy, allMoveDeltas, rules)
-      (afterMove, moveEvents) = afterMoveResult
+        val acquiredTargets: AcquiredTargets = MovementPhase.mergeAcquiredTargets(moveShardResults)
+        val (afterMove, moveEvents) = Reducer.applyDeltas(afterEconomy, allMoveDeltas, rules)
+        (afterMove, moveEvents, acquiredTargets)
+      (afterMove, moveEvents, acquiredTargets) = afterMoveResult
 
       combatEntityIds: Vector[Int] = afterMove.entities.keysIterator.toVector
       combatShards: Vector[Vector[Int]] = combatEntityIds.grouped(shardSize).toVector
-      combatShardResults <- runCombatShardsParallel(combatShards, afterMove, rules)
+      combatShardResults <- runCombatShardsParallel(combatShards, afterMove, rules, acquiredTargets)
 
       afterSpatialResult <- sync.delay:
         val combatUnitDeltas: Vector[WorldDelta] = combatShardResults.flatMap(_.deltas)
@@ -143,11 +145,12 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
     shards: Vector[Vector[Int]],
     state: GameState,
     rules: GameRules,
+    preAcquiredTargets: AcquiredTargets,
   ): F[Vector[CombatShardResult]] =
     if shards.size <= SingleWorkItemThreshold then
-      sync.delay(shards.map(CombatPhase.runUnitShard(_, state, rules)))
+      sync.delay(shards.map(CombatPhase.runUnitShard(_, state, rules, preAcquiredTargets)))
     else
-      shards.parTraverse(shard => sync.delay(CombatPhase.runUnitShard(shard, state, rules)))
+      shards.parTraverse(shard => sync.delay(CombatPhase.runUnitShard(shard, state, rules, preAcquiredTargets)))
   end runCombatShardsParallel
 
   private def computeVisionParallel(
