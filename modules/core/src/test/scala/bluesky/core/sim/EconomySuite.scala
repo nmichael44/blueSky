@@ -23,12 +23,14 @@ final class EconomySuite extends FunSuite:
   private inline val HarvestLoopTicks = 120L
 
   private val player1: PlayerId = PlayerId(1)
+  private val player2: PlayerId = PlayerId(2)
   private val workerKind: UnitKindId = UnitKindId(1)
   private val marineKind: UnitKindId = UnitKindId(2)
   private val baseKind: UnitKindId = UnitKindId(10)
   private val depotKind: UnitKindId = UnitKindId(11)
   private val barracksKind: UnitKindId = UnitKindId(12)
   private val factoryKind: UnitKindId = UnitKindId(13)
+  private val expansionKind: UnitKindId = UnitKindId(14)
 
   private val rules: GameRules = GameRules.fromSpecs(
     specs = Seq(
@@ -107,6 +109,20 @@ final class EconomySuite extends FunSuite:
         buildTicks = BuildTicks,
         footprintTiles = 3,
         prerequisites = Vector(barracksKind),
+      ),
+      UnitSpec(
+        kind = expansionKind,
+        name = "Expansion Base",
+        maxHp = Fixed.fromInt(1500),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.One,
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        mineralCost = DepotCost,
+        buildTicks = BuildTicks,
+        supplyProvided = BaseSupply,
+        footprintTiles = 2,
+        isDropoff = true,
       ),
     ),
     map = StaticMap.open(MapSize, MapSize),
@@ -354,5 +370,89 @@ final class EconomySuite extends FunSuite:
         pos.distanceSquaredTo(rallyTarget) <= Fixed.One.squared,
         s"Marine stuck before reaching diagonal rally $rallyTarget; stopped at (${pos.x.toDouble}, ${pos.y.toDouble})",
       )
+
+  test("dropoffs index tracks spawn, construction completion, and destruction per player"):
+    val workerId: EntityId = EntityId(1)
+    val initialBaseId: EntityId = EntityId(2)
+    val expansionId: EntityId = EntityId(3)
+    val expansionAnchor: TileCoord = TileCoord(16, 16)
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(14, 16))),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.PlaceBuilding(workerId, expansionKind, expansionAnchor)),
+      ),
+    )
+
+    // Mid-construction: only initialBaseId is indexed, expansionId is not yet a completed dropoff
+    val (midState, _) = Simulation.runScript(initialMatch(minerals = 200), rules, script, 3L)
+    assertEquals(midState.dropoffs.get(player1.value).map(_.keySet), Some(Set(initialBaseId.value)))
+
+    // Post-completion: both dropoffs are indexed under player1
+    val (doneState, _) =
+      Simulation.runScript(initialMatch(minerals = 200), rules, script, BuildTicks.toLong + 3L)
+    assertEquals(
+      doneState.dropoffs.get(player1.value).map(_.keySet),
+      Some(Set(initialBaseId.value, expansionId.value)),
+    )
+
+    // Destroying one dropoff removes only that entry; destroying the last prunes the player entry
+    val (afterFirstDestroy, _) = Reducer.applyDeltas(doneState, Vector(WorldDelta.DestroyEntity(expansionId)), rules)
+    assertEquals(afterFirstDestroy.dropoffs.get(player1.value).map(_.keySet), Some(Set(initialBaseId.value)))
+
+    val (afterAllDestroyed, _) =
+      Reducer.applyDeltas(afterFirstDestroy, Vector(WorldDelta.DestroyEntity(initialBaseId)), rules)
+    assertEquals(afterAllDestroyed.dropoffs.get(player1.value), None)
+    assert(afterAllDestroyed.dropoffs.isEmpty)
+
+  test("worker picks nearest friendly completed dropoff and falls back when it is destroyed"):
+    val mineralId: EntityId = EntityId(1)
+    val farBaseId: EntityId = EntityId(2)
+    val nearBaseId: EntityId = EntityId(3)
+    val workerId: EntityId = EntityId(4)
+    val initial: GameState = GameState.initial(
+      Seed,
+      Vector(
+        PlayerState(player1, 0, 0, 0, 10),
+        PlayerState(player2, 0, 0, 0, 10),
+      ),
+    )
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(
+          Tick(0L),
+          PlayerId.Neutral,
+          CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(4, 10), MineralPatchAmount),
+        ),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(18, 10))),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(5, 10))),
+        // Closer enemy base that must be ignored by player1's worker
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 16))),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(workerId), UnitOrder.Gather(mineralId), queued = false),
+        ),
+      ),
+    )
+
+    // After first gather finishes (~25 ticks), worker should be returning to nearBaseId (not enemy or farBaseId)
+    val (returningState, _) = Simulation.runScript(initial, rules, script, 28L)
+    assertEquals(returningState.harvesters.get(workerId.value).flatMap(_.dropoffId), Some(nearBaseId))
+
+    // Destroy nearBaseId mid-return and continue: worker should deliver to farBaseId
+    val (withoutNearBase, _) =
+      Reducer.applyDeltas(returningState, Vector(WorldDelta.DestroyEntity(nearBaseId)), rules)
+    val (finalState, _) = Simulation.runScript(withoutNearBase, rules, Map.empty, HarvestLoopTicks)
+    val deposited: Int = finalState.playerOf(player1).map(_.minerals).getOrElse(0)
+    assert(deposited >= 5, s"Expected worker to fall back to far base and deposit minerals, got $deposited")
+    assertEquals(finalState.harvesters.get(workerId.value).flatMap(_.dropoffId), Some(farBaseId))
 
 end EconomySuite

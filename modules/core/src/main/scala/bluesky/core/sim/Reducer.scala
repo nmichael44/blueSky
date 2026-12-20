@@ -266,6 +266,9 @@ object Reducer:
         val updatedProducers: IntMap[ProductionQueue] =
           if spec.trainableKinds.nonEmpty then state.producers.updated(key, ProductionQueue.Empty)
           else state.producers
+        val updatedDropoffs: IntMap[IntMap[EntityBase]] =
+          if spec.isDropoff then addDropoff(state.dropoffs, owner, key, base)
+          else state.dropoffs
         val (effectiveOrders, updatedHarvesters) =
           if spec.isBuilding || initialOrders.isEmpty then
             (OrderQueue.Empty, state.harvesters)
@@ -317,6 +320,7 @@ object Reducer:
           orders = state.orders.updated(key, effectiveOrders),
           harvesters = updatedHarvesters,
           producers = updatedProducers,
+          dropoffs = updatedDropoffs,
           dynamicBlocked = updatedBlocked,
           flowFieldCache = updatedCache,
         )
@@ -389,10 +393,14 @@ object Reducer:
         val updatedProducers: IntMap[ProductionQueue] =
           if spec.trainableKinds.nonEmpty then state.producers.updated(key, ProductionQueue.Empty)
           else state.producers
+        val updatedDropoffs: IntMap[IntMap[EntityBase]] =
+          if spec.isDropoff then addDropoff(state.dropoffs, base.owner, key, base)
+          else state.dropoffs
         val nextState: GameState = state.copy(
           players = updatedPlayers,
           producers = updatedProducers,
           underConstruction = state.underConstruction - key,
+          dropoffs = updatedDropoffs,
         )
         (nextState, Vector(GameEvent.BuildingCompleted(buildingId, base.kind, base.owner)))
       case None =>
@@ -426,6 +434,10 @@ object Reducer:
               FlowFieldCache.Empty,
             )
           else (state.dynamicBlocked, state.obstacleVersion, state.flowFieldCache)
+        val updatedDropoffs: IntMap[IntMap[EntityBase]] =
+          if spec.isDropoff && !state.underConstruction.contains(key) then
+            removeDropoff(state.dropoffs, base.owner, key)
+          else state.dropoffs
         val nextState: GameState = state.copy(
           obstacleVersion = updatedObstacleVer,
           players = updatedPlayers,
@@ -438,12 +450,39 @@ object Reducer:
           harvesters = state.harvesters - key,
           producers = state.producers - key,
           underConstruction = state.underConstruction - key,
+          dropoffs = updatedDropoffs,
           dynamicBlocked = updatedBlocked,
           flowFieldCache = updatedCache,
         )
         val event: GameEvent = GameEvent.EntityDestroyed(entityId, base.owner, base.transform.position)
         (nextState, Vector(event))
   end destroyEntity
+
+  private def addDropoff(
+    dropoffs: IntMap[IntMap[EntityBase]],
+    owner: PlayerId,
+    key: Int,
+    base: EntityBase,
+  ): IntMap[IntMap[EntityBase]] =
+    val ownerKey: Int = owner.value
+    val existing: IntMap[EntityBase] = dropoffs.getOrElse(ownerKey, IntMap.empty)
+    dropoffs.updated(ownerKey, existing.updated(key, base))
+  end addDropoff
+
+  private def removeDropoff(
+    dropoffs: IntMap[IntMap[EntityBase]],
+    owner: PlayerId,
+    key: Int,
+  ): IntMap[IntMap[EntityBase]] =
+    val ownerKey: Int = owner.value
+    dropoffs.get(ownerKey) match
+      case Some(existing) =>
+        val remaining: IntMap[EntityBase] = existing - key
+        if remaining.isEmpty then dropoffs - ownerKey
+        else dropoffs.updated(ownerKey, remaining)
+      case None =>
+        dropoffs
+  end removeDropoff
 
   private def updatePlayer(
     state: GameState,
