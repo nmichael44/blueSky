@@ -61,7 +61,6 @@ object JavaFxClient:
   private inline val OverlayBannerH = 68.0
   private inline val OverlayTextOffsetX = 240.0
   private inline val OverlayTextOffsetY = 8.0
-  private inline val VelocityHeadingEps = 1e-4
 
   private final case class VisualTracer(fromX: Double, fromY: Double, toX: Double, toY: Double, expiresAt: Long)
   private final case class VisualSplash(
@@ -228,7 +227,7 @@ object JavaFxClient:
       var dragCurrentScreen: Option[(Double, Double)] = None
       var panLastScreen: Option[(Double, Double)] = None
       val pressedKeys = scala.collection.mutable.HashSet.empty[KeyCode]
-      val lastHeadings = scala.collection.mutable.HashMap.empty[Int, Double]
+      val headings: HeadingCache = new HeadingCache()
       val textures: MapTextureCache = MapTextureCache.createOnFxThread(rules.map)
       val startNanos: Long = System.nanoTime()
       var lastFrameNanos: Long = startNanos
@@ -655,7 +654,7 @@ object JavaFxClient:
           tracers = tracers.filter(_.expiresAt > nowSys)
           splashes = splashes.filter(_.expiresAt > nowSys)
           toastState = toastState.filter(_._2 > nowSys)
-          lastHeadings.filterInPlace((id, _) => frame.current.entities.contains(id))
+          headings.prune(frame.current)
 
           val netStatusOpt: Option[NetworkStatus] = latestNetRef.get().nn
           val showWaitOverlay: Boolean = netStatusOpt match
@@ -680,7 +679,7 @@ object JavaFxClient:
             rules = rules,
             textures = textures,
             spriteKinds = spriteKinds,
-            lastHeadings = lastHeadings,
+            headings = headings,
             controlledPlayer = controlledPlayer,
             alpha = alpha,
             nowSys = nowSys,
@@ -721,7 +720,7 @@ object JavaFxClient:
     rules: GameRules,
     textures: MapTextureCache,
     spriteKinds: IntMap[SpriteKind],
-    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
+    headings: HeadingCache,
     controlledPlayer: PlayerId,
     alpha: Double,
     nowSys: Long,
@@ -770,7 +769,7 @@ object JavaFxClient:
       frame,
       rules,
       spriteKinds,
-      lastHeadings,
+      headings,
       controlledPlayer,
       visionOpt,
       alpha,
@@ -784,7 +783,7 @@ object JavaFxClient:
       frame,
       rules,
       spriteKinds,
-      lastHeadings,
+      headings,
       controlledPlayer,
       visionOpt,
       alpha,
@@ -1058,39 +1057,13 @@ object JavaFxClient:
       )
   end drawPlacementPreview
 
-  private def resolveHeading(
-    rawId: Int,
-    base: EntityBase,
-    state: GameState,
-    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
-  ): Double =
-    val targetHeadingOpt: Option[Double] =
-      state.combat.get(rawId).flatMap(_.targetId).flatMap(state.entityOf).map: targetBase =>
-        math.atan2(
-          targetBase.transform.position.y.toDouble - base.transform.position.y.toDouble,
-          targetBase.transform.position.x.toDouble - base.transform.position.x.toDouble,
-        )
-    val velocityHeadingOpt: Option[Double] =
-      state.velocities.get(rawId).flatMap: vel =>
-        val vx: Double = vel.x.toDouble
-        val vy: Double = vel.y.toDouble
-        if vx * vx + vy * vy > VelocityHeadingEps then Some(math.atan2(vy, vx)) else None
-
-    val heading: Double = targetHeadingOpt
-      .orElse(velocityHeadingOpt)
-      .orElse(lastHeadings.get(rawId))
-      .getOrElse(if base.owner.value == 2 then math.Pi else 0.0)
-    lastHeadings.update(rawId, heading)
-    heading
-  end resolveHeading
-
   private def drawUnits(
     gc: GraphicsContext,
     camera: Camera,
     frame: RenderFrame,
     rules: GameRules,
     spriteKinds: IntMap[SpriteKind],
-    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
+    headings: HeadingCache,
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
     alpha: Double,
@@ -1116,7 +1089,7 @@ object JavaFxClient:
           gc.strokeOval(sx - ringR, sy - ringR, ringR * 2.0, ringR * 2.0)
 
         val spriteKind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
-        val heading: Double = resolveHeading(rawId, base, frame.current, lastHeadings)
+        val heading: Double = headings.resolve(rawId, base, frame.current)
         val cargoKind: Option[ResourceKind] =
           frame.current.harvesters.get(rawId).filter(_.carryingAmount > 0).flatMap(_.carryingKind)
 

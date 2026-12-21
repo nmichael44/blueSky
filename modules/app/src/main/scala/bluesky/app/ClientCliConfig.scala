@@ -5,17 +5,30 @@ import bluesky.protocol.RoomCode
 import com.comcast.ip4s.{ Host, SocketAddress, host, port }
 import java.nio.file.Path
 
+/** Presentation client backend selected via `--renderer fx|gl`. */
+enum RendererKind(val tag: Int) derives CanEqual:
+  case JavaFx extends RendererKind(RendererKind.JavaFxTag)
+  case OpenGl extends RendererKind(RendererKind.OpenGlTag)
+end RendererKind
+
+object RendererKind:
+  inline val JavaFxTag = 0
+  inline val OpenGlTag = 1
+end RendererKind
+
 /** Client startup mode parsed from command-line arguments. */
 enum LaunchMode(val tag: Int):
   case LocalSkirmish(
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
+    renderer: RendererKind = RendererKind.JavaFx,
   ) extends LaunchMode(LaunchMode.LocalSkirmishTag)
   case HostRoom(
     serverAddress: SocketAddress[Host],
     playerName: String,
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
+    renderer: RendererKind = RendererKind.JavaFx,
   ) extends LaunchMode(LaunchMode.HostRoomTag)
   case JoinRoom(
     serverAddress: SocketAddress[Host],
@@ -23,6 +36,7 @@ enum LaunchMode(val tag: Int):
     playerName: String,
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
+    renderer: RendererKind = RendererKind.JavaFx,
   ) extends LaunchMode(LaunchMode.JoinRoomTag)
   case VerifyReplay(replayPath: Path) extends LaunchMode(LaunchMode.VerifyReplayTag)
   case InspectReplay(replayPath: Path) extends LaunchMode(LaunchMode.InspectReplayTag)
@@ -44,6 +58,7 @@ object ClientCliConfig:
   private inline val FlagName = "--name"
   private inline val FlagScenario = "--scenario"
   private inline val FlagReplayDir = "--replay-dir"
+  private inline val FlagRenderer = "--renderer"
   private inline val FlagVerify = "--verify"
   private inline val FlagInspect = "--inspect"
   private inline val DefaultPlayerName = "Player"
@@ -57,6 +72,7 @@ object ClientCliConfig:
     name: String = DefaultPlayerName,
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
+    renderer: Option[RendererKind] = None,
     verify: Option[Path] = None,
     inspect: Option[Path] = None,
   )
@@ -86,6 +102,8 @@ object ClientCliConfig:
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("Directory for --replay-dir cannot be empty")
           else loop(tail, acc.copy(replayDir = Some(Path.of(trimmed).nn)))
+        case FlagRenderer :: value :: tail =>
+          parseRenderer(value).flatMap(kind => loop(tail, acc.copy(renderer = Some(kind))))
         case FlagVerify :: value :: tail =>
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("File path for --verify cannot be empty")
@@ -100,7 +118,9 @@ object ClientCliConfig:
 
     loop(args, RawArgs()).flatMap: parsed =>
       val hasMatchFlags: Boolean =
-        parsed.create || parsed.join.isDefined || parsed.server.isDefined || parsed.replayDir.isDefined
+        parsed.create || parsed.join.isDefined || parsed.server.isDefined ||
+          parsed.replayDir.isDefined || parsed.renderer.isDefined
+      val resolvedRenderer: RendererKind = parsed.renderer.getOrElse(RendererKind.JavaFx)
       if parsed.verify.isDefined && parsed.inspect.isDefined then
         Left("Cannot specify both --verify and --inspect")
       else
@@ -123,6 +143,7 @@ object ClientCliConfig:
                       parsed.name,
                       parsed.scenarioId,
                       parsed.replayDir,
+                      resolvedRenderer,
                     ),
                   )
                 else
@@ -135,12 +156,20 @@ object ClientCliConfig:
                           parsed.name,
                           parsed.scenarioId,
                           parsed.replayDir,
+                          resolvedRenderer,
                         ),
                       )
                     case None =>
                       if parsed.server.isDefined then Left("Specify --create or --join when using --server")
-                      else Right(LaunchMode.LocalSkirmish(parsed.scenarioId, parsed.replayDir))
+                      else Right(LaunchMode.LocalSkirmish(parsed.scenarioId, parsed.replayDir, resolvedRenderer))
   end parse
+
+  private def parseRenderer(raw: String): Either[String, RendererKind] =
+    raw.trim.nn.toLowerCase.nn match
+      case "fx" | "javafx" => Right(RendererKind.JavaFx)
+      case "gl" | "opengl" => Right(RendererKind.OpenGl)
+      case other           => Left(s"Unknown renderer '$other' (expected 'fx' or 'gl')")
+  end parseRenderer
 
   private def parseAddress(raw: String): Either[String, SocketAddress[Host]] =
     SocketAddress.fromString(raw).toRight(s"Invalid host:port for --server: $raw")

@@ -68,4 +68,20 @@ final class ClientCliConfigSuite extends FunSuite:
     assert(ClientCliConfig.parse(List("--inspect", "   ")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "   ")).isLeft)
 
+  test("parses --renderer fx|gl for local and networked modes and rejects invalid combinations"):
+    assertEquals(
+      ClientCliConfig.parse(List("--renderer", "gl")),
+      Right(LaunchMode.LocalSkirmish(renderer = RendererKind.OpenGl)),
+    )
+    assertEquals(
+      ClientCliConfig.parse(List("--renderer", "OpenGL", "--create", "--name", "Alice")),
+      Right(LaunchMode.HostRoom(ClientCliConfig.DefaultServerAddress, "Alice", renderer = RendererKind.OpenGl)),
+    )
+    assertEquals(
+      ClientCliConfig.parse(List("--renderer", "fx")),
+      Right(LaunchMode.LocalSkirmish(renderer = RendererKind.JavaFx)),
+    )
+    assert(ClientCliConfig.parse(List("--renderer", "vulkan")).isLeft)
+    assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--renderer", "gl")).isLeft)
+
 end ClientCliConfigSuite

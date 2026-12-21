@@ -3,6 +3,7 @@ val scalaVer: String = "3.10.1"
 val catsEffectVersion: String = "3.7.1"
 val fs2Version: String = "3.12.0"
 val javafxVersion: String = "23.0.2"
+val lwjglVersion: String = "3.4.3"
 val munitVersion: String = "1.2.3"
 val munitCatsEffectVersion: String = "2.1.0"
 val munitScalaCheckVersion: String = "1.1.0"
@@ -18,6 +19,22 @@ val javafxClassifier: String =
 lazy val javafxDependencies: Seq[ModuleID] =
   Seq("base", "graphics", "controls").map: module =>
     ("org.openjfx" % s"javafx-$module" % javafxVersion).classifier(javafxClassifier)
+
+val lwjglNativesClassifier: String =
+  val os: String = System.getProperty("os.name").toLowerCase
+  val arch: String = System.getProperty("os.arch").toLowerCase
+  val isArm64: Boolean = arch == "aarch64" || arch == "arm64"
+  if os.startsWith("windows") then if isArm64 then "natives-windows-arm64" else "natives-windows"
+  else if os.startsWith("linux") then if isArm64 then "natives-linux-arm64" else "natives-linux"
+  else if os.startsWith("mac") then if isArm64 then "natives-macos-arm64" else "natives-macos"
+  else throw new IllegalStateException(s"Unsupported OS for LWJGL: $os")
+
+lazy val lwjglDependencies: Seq[ModuleID] =
+  Seq("lwjgl", "lwjgl-glfw", "lwjgl-opengl").flatMap: artifact =>
+    Seq(
+      "org.lwjgl" % artifact % lwjglVersion,
+      ("org.lwjgl" % artifact % lwjglVersion).classifier(lwjglNativesClassifier),
+    )
 
 ThisBuild / version := "0.1.0-SNAPSHOT"
 ThisBuild / organization := "bluesky"
@@ -120,9 +137,19 @@ lazy val renderer = project
     libraryDependencies ++= javafxDependencies,
   )
 
+lazy val rendererGl = project
+  .in(file("modules/renderer-gl"))
+  .dependsOn(core, engine, ui)
+  .settings(
+    name := "bluesky-renderer-gl",
+    commonSettings,
+    effectSettings,
+    libraryDependencies ++= lwjglDependencies,
+  )
+
 lazy val app = project
   .in(file("modules/app"))
-  .dependsOn(core, protocol, engine, ai, ui, renderer)
+  .dependsOn(core, protocol, engine, ai, ui, renderer, rendererGl)
   .settings(
     name := "bluesky-app",
     commonSettings,
@@ -150,7 +177,7 @@ lazy val runAll = taskKey[Unit]("Starts the Relay Server and launches two networ
 
 lazy val root = project
   .in(file("."))
-  .aggregate(core, protocol, transport, engine, server, ai, ui, renderer, app, bench)
+  .aggregate(core, protocol, transport, engine, server, ai, ui, renderer, rendererGl, app, bench)
   .settings(
     name := "blueSky",
     publish / skip := true,
