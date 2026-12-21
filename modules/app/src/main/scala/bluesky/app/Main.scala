@@ -28,6 +28,10 @@ object Main extends IOApp:
   private inline val NanosPerMs = 1_000_000.0
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
+  private val JavaFxViewport: (Double, Double, Double) =
+    (JavaFxClient.InitialWidth, JavaFxClient.InitialHeight, JavaFxClient.HudBarHeight)
+  private val OpenGlViewport: (Double, Double, Double) =
+    (GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
 
   private def resolveScenario(scenarioId: String): IO[Scenario] =
     ScenarioRegistry.find(scenarioId) match
@@ -40,10 +44,9 @@ object Main extends IOApp:
   private def cameraForPlayer(scenario: Scenario, playerId: PlayerId, renderer: RendererKind): Camera =
     val focus: Vec2 = scenario.homeBaseFor(playerId)
     val (vpW, vpH, topInset) = (renderer.tag: @switch) match
-      case RendererKind.JavaFxTag => (JavaFxClient.InitialWidth, JavaFxClient.InitialHeight, JavaFxClient.HudBarHeight)
-      case RendererKind.OpenGlTag =>
-        (GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
-      case other => throw IllegalStateException(s"Unhandled RendererKind tag: $other")
+      case RendererKind.JavaFxTag => JavaFxViewport
+      case RendererKind.OpenGlTag => OpenGlViewport
+      case other                  => throw IllegalStateException(s"Unhandled RendererKind tag: $other")
     Camera.centeredOn(
       focusX = focus.x.toDouble,
       focusY = focus.y.toDouble,

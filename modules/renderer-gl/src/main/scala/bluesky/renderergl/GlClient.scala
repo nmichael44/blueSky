@@ -95,16 +95,8 @@ object GlClient:
         vfxFiber <- async.start(
           engine.events
             .subscribe(EventTopicBuffer)
-            .evalMap: evt =>
-              val relevant: Boolean =
-                evt.tag == GameEvent.WeaponFiredTag ||
-                  evt.tag == GameEvent.ProjectileImpactedTag ||
-                  evt.tag == GameEvent.InsufficientResourcesTag ||
-                  evt.tag == GameEvent.SupplyBlockedTag ||
-                  evt.tag == GameEvent.TechPrerequisiteMissingTag ||
-                  evt.tag == GameEvent.PlacementBlockedTag
-              if relevant then async.delay(vfxEvents.add(evt)).void
-              else async.unit
+            .filter(evt => isClientEvent(evt.tag))
+            .evalMap(evt => async.delay(vfxEvents.add(evt)).void)
             .compile
             .drain,
         )
@@ -126,6 +118,19 @@ object GlClient:
           .guarantee(vfxFiber.cancel >> netMirrorFiber.cancel >> mirrorFiber.cancel)
       yield ()
   end run
+
+  private def isClientEvent(tag: Int): Boolean =
+    (tag: @switch) match
+      case GameEvent.WeaponFiredTag |
+          GameEvent.ProjectileImpactedTag |
+          GameEvent.InsufficientResourcesTag |
+          GameEvent.SupplyBlockedTag |
+          GameEvent.TechPrerequisiteMissingTag |
+          GameEvent.PlacementBlockedTag =>
+        true
+      case _ =>
+        false
+  end isClientEvent
 
   private def runGlLoop(
     latestFrameRef: AtomicReference[RenderFrame],
@@ -406,10 +411,11 @@ object GlClient:
               GlHudRenderer.HudBarHeight,
             )
           else
-            if panLastScreen.isDefined then
-              panLastScreen.foreach: (lastX, lastY) =>
+            panLastScreen match
+              case Some((lastX, lastY)) =>
                 camera = camera.panByPixels(xpos - lastX, ypos - lastY)
-              panLastScreen = Some((xpos, ypos))
+                panLastScreen = Some((xpos, ypos))
+              case None => ()
             if dragStartScreen.isDefined then dragCurrentScreen = Some((xpos, ypos))
           cursorScreen = (xpos, ypos),
       )
@@ -457,8 +463,10 @@ object GlClient:
                           case Some(slot) =>
                             if ctrlDown then
                               controlGroups = controlGroups.assign(slot, selected)
-                              if selected.nonEmpty then showToast(s"Control Group $slot set (${selected.size})")
-                              else showToast(s"Control Group $slot cleared")
+                              showToast(
+                                if selected.nonEmpty then s"Control Group $slot set (${selected.size})"
+                                else s"Control Group $slot cleared",
+                              )
                             else if shiftDown then controlGroups = controlGroups.add(slot, selected)
                             else recallControlGroup(slot, state)
                           case None =>
