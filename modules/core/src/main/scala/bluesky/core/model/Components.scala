@@ -194,15 +194,27 @@ final case class PlayerState(
   buildingCount: Int,
 ):
   def addSupplyUsed(delta: Int): PlayerState =
-    if delta == 0 then this else copy(supplyUsed = math.max(0, supplyUsed + delta))
+    if delta == 0 then this
+    else
+      val next: Int = supplyUsed + delta
+      require(next >= 0, s"Player ${id.value} supplyUsed went negative: $supplyUsed + $delta = $next")
+      copy(supplyUsed = next)
   end addSupplyUsed
 
   def addSupplyCap(delta: Int): PlayerState =
-    if delta == 0 then this else copy(supplyCap = math.max(0, supplyCap + delta))
+    if delta == 0 then this
+    else
+      val next: Int = supplyCap + delta
+      require(next >= 0, s"Player ${id.value} supplyCap went negative: $supplyCap + $delta = $next")
+      copy(supplyCap = next)
   end addSupplyCap
 
   def addBuildingCount(delta: Int): PlayerState =
-    if delta == 0 then this else copy(buildingCount = math.max(0, buildingCount + delta))
+    if delta == 0 then this
+    else
+      val next: Int = buildingCount + delta
+      require(next >= 0, s"Player ${id.value} buildingCount went negative: $buildingCount + $delta = $next")
+      copy(buildingCount = next)
   end addBuildingCount
 
   def addResources(mineralsDelta: Int, gasDelta: Int): PlayerState =
