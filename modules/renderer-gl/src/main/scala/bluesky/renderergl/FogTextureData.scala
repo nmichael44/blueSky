@@ -9,9 +9,6 @@ object FogTextureData:
   inline val ShroudValue = 128
   inline val VisibleValue = 255
 
-  // Indexed by VisionGrid cell byte (`0 = Unexplored`, `1 = Shroud`, `2 = Visible`).
-  private val VisibilityLut: IArray[Byte] = IArray(UnexploredValue.toByte, ShroudValue.toByte, VisibleValue.toByte)
-
   def encodeInto(vision: VisionGrid, target: Array[Byte]): Unit =
     val w: Int = vision.width
     val h: Int = vision.height
@@ -23,8 +20,11 @@ object FogTextureData:
       while tx < w do
         val idx: Int = rowOffset + tx
         if idx < limit then
-          val vis: Int = vision.visibilityAt(tx, ty).toInt
-          target(idx) = if vis >= 0 && vis < VisibilityLut.length then VisibilityLut(vis) else UnexploredValue.toByte
+          val vis: Byte = vision.visibilityAt(tx, ty)
+          target(idx) =
+            if vis == VisionGrid.Visible then VisibleValue.toByte
+            else if vis == VisionGrid.Shroud then ShroudValue.toByte
+            else UnexploredValue.toByte
         tx += 1
       ty += 1
   end encodeInto

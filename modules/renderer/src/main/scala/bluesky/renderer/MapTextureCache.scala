@@ -49,9 +49,6 @@ object MapTextureCache:
   inline val ArgbShroudFog = 0x85080a0e
   inline val ArgbVisibleFog = 0x00000000
 
-  // Indexed by VisionGrid cell byte (`0 = Unexplored`, `1 = Shroud`, `2 = Visible`).
-  private val FogArgbLut: IArray[Int] = IArray(ArgbUnexploredFog, ArgbShroudFog, ArgbVisibleFog)
-
   /** Encodes `StaticMap` tiles into a flat ARGB pixel buffer for the minimap terrain texture. */
   def encodeMinimapTerrainPixels(map: StaticMap): Array[Int] =
     val len: Int = map.width * map.height
@@ -81,8 +78,11 @@ object MapTextureCache:
       while tx < w do
         val idx: Int = rowOffset + tx
         if idx < maxLen then
-          val vis: Int = vision.visibilityAt(tx, ty).toInt
-          target(idx) = if vis >= 0 && vis < FogArgbLut.length then FogArgbLut(vis) else ArgbUnexploredFog
+          val vis: Byte = vision.visibilityAt(tx, ty)
+          target(idx) =
+            if vis == VisionGrid.Visible then ArgbVisibleFog
+            else if vis == VisionGrid.Shroud then ArgbShroudFog
+            else ArgbUnexploredFog
         tx += Step
       ty += Step
   end encodeFogPixels
