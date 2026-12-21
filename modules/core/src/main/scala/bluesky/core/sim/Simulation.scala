@@ -103,7 +103,7 @@ object CommandPhase:
     rules: GameRules,
   ): (Vector[WorldDelta], Vector[GameEvent]) =
     val ordered: Vector[PlayerCommand] =
-      if commands.size <= 1 then commands
+      if commands.size == 1 then commands
       else
         commands.zipWithIndex
           .sortBy((cmd, idx) => (cmd.playerId.value, idx))
