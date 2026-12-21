@@ -1051,5 +1051,44 @@
       "visionGrid": 0.1202,
       "total": 2.3741
     }
+  },
+  {
+    "sha": "a60960dfe177311d4850bdaea5b498333c3c0f2b",
+    "shortSha": "a60960d",
+    "date": "2026-12-21T16:34:23+02:00",
+    "message": "feat(renderer-gl,app): add Phase 5a LWJGL 3 GPU battlefield renderer (#70)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-5785439085019269680",
+    "sequential": {
+      "avgMs": 1.7621,
+      "p50Ms": 1.4339,
+      "p95Ms": 2.3318,
+      "p99Ms": 10.9921,
+      "maxMs": 11.0305
+    },
+    "parallel": {
+      "avgMs": 1.3242,
+      "p50Ms": 1.0687,
+      "p95Ms": 2.4024,
+      "p99Ms": 5.6816,
+      "maxMs": 6.6214
+    },
+    "phasesMs": {
+      "command": 0.0083,
+      "economy": 0.0221,
+      "flowFields": 0.3666,
+      "movement": 1.267,
+      "combat": 0.1131,
+      "resolution": 0.0278,
+      "spatialGrid": 0.0292,
+      "visionGrid": 0.0962,
+      "total": 1.9302
+    }
   }
 ]
