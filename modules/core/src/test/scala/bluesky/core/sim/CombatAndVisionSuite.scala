@@ -23,6 +23,7 @@ final class CombatAndVisionSuite extends FunSuite:
   private val duelistKind: UnitKindId = UnitKindId(1)
   private val tankKind: UnitKindId = UnitKindId(2)
   private val targetKind: UnitKindId = UnitKindId(3)
+  private val outpostKind: UnitKindId = UnitKindId(4)
 
   private val rules: GameRules = GameRules.fromSpecs(
     specs = Seq(
@@ -69,6 +70,17 @@ final class CombatAndVisionSuite extends FunSuite:
         layer = MovementLayer.Ground,
         sightRange = Fixed.fromInt(4),
       ),
+      UnitSpec(
+        kind = outpostKind,
+        name = "Outpost",
+        maxHp = Fixed.fromInt(20),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.One,
+        supplyCost = 0,
+        footprintTiles = 2,
+        layer = MovementLayer.Ground,
+        sightRange = Fixed.fromInt(4),
+      ),
     ),
     map = StaticMap.open(MapSize, MapSize),
   )
@@ -77,8 +89,8 @@ final class CombatAndVisionSuite extends FunSuite:
     GameState.initial(
       seed = Seed,
       players = Vector(
-        PlayerState(player1, 50, 0, 0, 50),
-        PlayerState(player2, 50, 0, 0, 50),
+        PlayerState(player1, 50, 0, 0, 50, 0),
+        PlayerState(player2, 50, 0, 0, 50, 0),
       ),
     )
   end freshMatch
@@ -101,15 +113,18 @@ final class CombatAndVisionSuite extends FunSuite:
   test("artillery projectile deals AoE splash damage to clustered enemies and triggers victory"):
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(outpostKind, Vec2.fromInts(2, 2))),
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(6, 10))),
         PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(12, 10))),
         PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(13, 10))),
-        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(12, 11))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(outpostKind, Vec2.fromInts(12, 11))),
       ),
     )
 
     val (finalState, events) = Simulation.runScript(freshMatch, rules, script, 25L)
-    assertEquals(finalState.entityCount, 1)
+    assertEquals(finalState.entityCount, 2)
+    assertEquals(finalState.playerOf(player1).map(_.buildingCount), Some(1))
+    assertEquals(finalState.playerOf(player2).map(_.buildingCount), Some(0))
     assertEquals(finalState.winner, Some(player1))
     assert(events.contains(GameEvent.MatchWon(player1)))
     assert(events.exists:
@@ -119,24 +134,26 @@ final class CombatAndVisionSuite extends FunSuite:
 
   test("AttackMove engages enemies along the path and resumes moving once cleared"):
     val destination: Vec2 = Vec2.fromInts(18, 10)
+    val tankId: EntityId = EntityId(2)
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(outpostKind, Vec2.fromInts(2, 2))),
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(3, 10))),
-        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(targetKind, Vec2.fromInts(10, 10))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(outpostKind, Vec2.fromInts(10, 10))),
       ),
       Tick(1L) -> Vector(
         PlayerCommand(
           Tick(1L),
           player1,
-          CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.AttackMove(destination), queued = false),
+          CommandPayload.IssueOrder(Vector(tankId), UnitOrder.AttackMove(destination), queued = false),
         ),
       ),
     )
 
     val (finalState, _) = Simulation.runScript(freshMatch, rules, script, 140L)
-    assertEquals(finalState.entityCount, 1)
+    assertEquals(finalState.entityCount, 2)
     assertEquals(finalState.winner, Some(player1))
-    val tankPos: Vec2 = finalState.entityOf(EntityId.First).get.transform.position
+    val tankPos: Vec2 = finalState.entityOf(tankId).get.transform.position
     assert(tankPos.distanceTo(destination) <= Fixed.One, s"Expected tank near $destination, got $tankPos")
 
   test("per-player VisionGrid reveals sight radius and transitions Visible -> Shroud when unit moves away"):

@@ -129,7 +129,7 @@ final class EconomySuite extends FunSuite:
   )
 
   private def initialMatch(minerals: Int, gas: Int = 0, supplyCap: Int = 0): GameState =
-    GameState.initial(Seed, Vector(PlayerState(player1, minerals, gas, 0, supplyCap)))
+    GameState.initial(Seed, Vector(PlayerState(player1, minerals, gas, 0, supplyCap, 0)))
   end initialMatch
 
   test("worker harvests minerals, delivers to Command Base, and loops automatically"):
@@ -417,8 +417,8 @@ final class EconomySuite extends FunSuite:
     val initial: GameState = GameState.initial(
       Seed,
       Vector(
-        PlayerState(player1, 0, 0, 0, 10),
-        PlayerState(player2, 0, 0, 0, 10),
+        PlayerState(player1, 0, 0, 0, 10, 0),
+        PlayerState(player2, 0, 0, 0, 10, 0),
       ),
     )
 

@@ -86,27 +86,31 @@ final class SkirmishBotSuite extends CatsEffectSuite:
     GameState.initial(
       seed = Seed,
       players = Vector(
-        PlayerState(player1, 200, 0, 0, 0),
-        PlayerState(player2, 200, 0, 0, 0),
+        PlayerState(player1, 200, 0, 0, 0, 0),
+        PlayerState(player2, 200, 0, 0, 0, 0),
       ),
     )
   end freshMatch
 
-  test("FogView hides unseen enemy units while preserving friendly units and resources"):
+  test("FogView hides unseen enemy units and masks opponent buildingCount while preserving own state"):
     val spawns: Vector[PlayerCommand] = Vector(
       PlayerCommand(
         Tick.Zero,
         PlayerId.Neutral,
         CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(2, 2), 1000),
       ),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(4, 4))),
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(3, 3))),
-      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(20, 20))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(20, 20))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(19, 19))),
     )
     val (state, _) = Simulation.step(freshMatch, spawns, rules)
     val p1View: GameState = FogView.forPlayer(state, player1)
 
-    assertEquals(state.entityCount, 3)
-    assertEquals(p1View.entityCount, 2) // Mineral + P1 Marine; distant P2 Marine hidden!
+    assertEquals(state.entityCount, 5)
+    assertEquals(p1View.entityCount, 3) // Mineral + P1 Base + P1 Marine; distant P2 entities hidden!
+    assertEquals(p1View.playerOf(player1).map(_.buildingCount), Some(1))
+    assertEquals(p1View.playerOf(player2).map(_.buildingCount), Some(0))
 
   test("SkirmishBot.decide orders idle workers to mine, trains Marines, and launches AttackMove waves"):
     val spawns: Vector[PlayerCommand] = Vector(

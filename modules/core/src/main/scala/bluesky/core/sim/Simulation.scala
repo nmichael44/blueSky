@@ -315,7 +315,7 @@ object ResolutionPhase:
 
       val winnerOpt: Option[PlayerId] =
         if state.winner.isEmpty && state.players.size >= MinPlayersForVictory then
-          findWinner(state.entities, deadIds.toSet)
+          findWinner(state, deadIds)
         else None
 
       val deltas: Vector[WorldDelta] =
@@ -323,26 +323,25 @@ object ResolutionPhase:
       (deltas, Vector.empty)
   end run
 
-  /** Returns the sole surviving player if elimination occurred.
-    *
-    * In matches with buildings, a player is eliminated once all of their buildings are destroyed.
-    * In unit-only scenarios (no buildings on the map), elimination checks surviving units instead.
-    */
-  private def findWinner(entities: IntMap[EntityBase], deadIds: Set[Int]): Option[PlayerId] =
-    val hasBuildings: Boolean =
-      entities.exists((_, base) => !base.owner.isNeutral && base.spec.isBuilding)
+  /** Returns the sole surviving player when building destruction leaves exactly one player with buildings. */
+  private def findWinner(state: GameState, deadIds: Vector[Int]): Option[PlayerId] =
+    val deadBuildingsByPlayer: IntMap[Int] =
+      deadIds.foldLeft(IntMap.empty[Int]): (acc, id) =>
+        state.entities.get(id) match
+          case Some(base) if base.spec.isBuilding && !base.owner.isNeutral =>
+            val key: Int = base.owner.value
+            acc.updated(key, acc.getOrElse(key, 0) + 1)
+          case _ => acc
 
-    val survivors: Set[PlayerId] =
-      entities.iterator
-        .collect:
-          case (id, base)
-              if !deadIds.contains(id) &&
-                !base.owner.isNeutral &&
-                (!hasBuildings || base.spec.isBuilding) =>
-            base.owner
-        .toSet
-
-    if survivors.size == 1 then survivors.headOption else None
+    if deadBuildingsByPlayer.isEmpty then None
+    else
+      val survivors: Vector[PlayerId] =
+        state.players.valuesIterator
+          .collect:
+            case player if player.buildingCount - deadBuildingsByPlayer.getOrElse(player.id.value, 0) > 0 =>
+              player.id
+          .toVector
+      if survivors.size == 1 then survivors.headOption else None
   end findWinner
 
 end ResolutionPhase

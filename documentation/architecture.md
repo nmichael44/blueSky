@@ -177,7 +177,7 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 3. **`MicroFsmPhase`:** Evaluates each unit's `OrderQueue` (`Idle`, `Move`, `AttackMove`, `Attack`, `Gather`, `Build`, `HoldPosition`, `Patrol`, `Cast`) and handles auto-acquiring enemies within acquisition range and Fog-of-War visibility.
 4. **`MovementPhase`:** Computes/looks up flow fields, blends steering & local separation forces (via `SpatialGrid` inside `ShardRunner`), resolves terrain/building collisions, and emits `BatchUpdateMovement` transform/velocity/order updates.
 5. **`CombatPhase`:** Ticks weapon cooldowns, enforces Fog-of-War target visibility (`VisionGrid.isPositionVisible`), fires hitscan or projectile attacks, advances active projectiles, triggers impacts and AoE splash `DealDamage` deltas, and ticks timed `ActiveBuff` durations.
-6. **`ResolutionPhase`:** Applies all damage deltas, processes entity deaths (`hp <= 0`), runs a bounded fixed-point loop for chained on-death effects (e.g., explosive splash deaths), updates player supply, and checks victory/defeat conditions.
+6. **`ResolutionPhase`:** Applies all damage deltas, processes entity deaths (`hp <= 0`), runs a bounded fixed-point loop for chained on-death effects (e.g., explosive splash deaths), updates player supply, and detects building-elimination victory in `O(players)` using `PlayerState.buildingCount` (maintained incrementally in `Reducer` and masked for opponents in `FogView`).
 7. **`VisionAndSpatialPhase`:** Rebuilds `SpatialGrid` and per-player `VisionGrid` (Fog of War) for the next tick using referentially transparent local mutation (`Array` -> frozen `IArray`).
 
 ### Delta vs. Event Separation
@@ -462,7 +462,6 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **Optional uphill combat modifiers:** Configurable miss chance or damage reduction for low-ground units firing up at spotted high-ground targets (building on Phase 10 high-ground FoW occlusion).
 - **External data-driven map & scenario format:** Load maps/scenarios from external files rather than hardcoding Scala objects like `Skirmish80x56`, enabling easy map authoring and multi-map pools.
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
-- **Per-player building count for victory detection (explore):** Investigate maintaining a count of each player's buildings directly in `GameState` / `PlayerState` (updated on building spawn/destruction/ownership change) so `ResolutionPhase` can determine elimination victory without scanning `entities`.
 
 ### Track 5 — LWJGL 3 Presentation Layer & Audio (`modules/renderer-gl` -> `modules/renderer`)
 - Build a modern, GPU-instanced **LWJGL 3** client side-by-side with JavaFX until it reaches full parity:

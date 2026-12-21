@@ -111,8 +111,10 @@ final class CommandCardSuite extends FunSuite:
   )
 
   test("selecting a Worker shows build buttons and gates Factory on Barracks tech prerequisite"):
-    val empty: GameState =
-      GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 100, supplyUsed = 0, supplyCap = 20)))
+    val empty: GameState = GameState.initial(
+      1L,
+      Vector(PlayerState(player1, minerals = 200, gas = 100, supplyUsed = 0, supplyCap = 20, buildingCount = 0)),
+    )
     val (stateNoBarracks, _) = Simulation.step(
       empty,
       Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 4)))),
@@ -143,8 +145,10 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(unlockedFactory.hotkey, UiKey.E)
 
   test("selecting a Factory exposes Tank [Q] and Scout [W] training buttons with resource checks"):
-    val empty: GameState =
-      GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 40, supplyUsed = 0, supplyCap = 20)))
+    val empty: GameState = GameState.initial(
+      1L,
+      Vector(PlayerState(player1, minerals = 200, gas = 40, supplyUsed = 0, supplyCap = 20, buildingCount = 0)),
+    )
     val (state, _) = Simulation.step(
       empty,
       Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(factoryKind, Vec2.fromInts(8, 8)))),
@@ -184,8 +188,10 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(CommandCard.hitTest(50.0, 50.0, w, h, buttons), None)
 
   test("selecting mobile combat units exposes Attack-Move, Patrol, Hold Position, and Stop"):
-    val empty: GameState =
-      GameState.initial(1L, Vector(PlayerState(player1, minerals = 100, gas = 0, supplyUsed = 0, supplyCap = 20)))
+    val empty: GameState = GameState.initial(
+      1L,
+      Vector(PlayerState(player1, minerals = 100, gas = 0, supplyUsed = 0, supplyCap = 20, buildingCount = 0)),
+    )
     val (state, _) = Simulation.step(
       empty,
       Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(6, 6)))),
@@ -204,8 +210,10 @@ final class CommandCardSuite extends FunSuite:
     )
 
   test("mixed selection of combat units + worker + barracks prioritizes Squad Attack-Move card"):
-    val empty: GameState =
-      GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 0, supplyUsed = 0, supplyCap = 20)))
+    val empty: GameState = GameState.initial(
+      1L,
+      Vector(PlayerState(player1, minerals = 200, gas = 0, supplyUsed = 0, supplyCap = 20, buildingCount = 0)),
+    )
     val (state, _) = Simulation.step(
       empty,
       Vector(

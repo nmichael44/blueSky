@@ -61,6 +61,7 @@ object StateHash:
       h.int(p.gas)
       h.int(p.supplyUsed)
       h.int(p.supplyCap)
+      h.int(p.buildingCount)
 
     h.int(SectionEntities)
     h.intMap(state.entities): (id, e) =>

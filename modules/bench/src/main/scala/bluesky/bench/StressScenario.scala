@@ -146,8 +146,8 @@ object StressScenario:
     val empty: GameState = GameState.initial(
       seed = seed,
       players = Vector(
-        PlayerState(Player1, InitialMinerals, InitialGas, Zero, InitialSupplyCap),
-        PlayerState(Player2, InitialMinerals, InitialGas, Zero, InitialSupplyCap),
+        PlayerState(Player1, InitialMinerals, InitialGas, Zero, InitialSupplyCap, Zero),
+        PlayerState(Player2, InitialMinerals, InitialGas, Zero, InitialSupplyCap, Zero),
       ),
     )
 

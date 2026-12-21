@@ -41,8 +41,8 @@ final class ReplaySuite extends CatsEffectSuite:
   private val initialMatch: GameState = GameState.initial(
     seed = Seed,
     players = Vector(
-      PlayerState(player1, 100, 0, 0, 50),
-      PlayerState(player2, 100, 0, 0, 50),
+      PlayerState(player1, 100, 0, 0, 50, 0),
+      PlayerState(player2, 100, 0, 0, 50, 0),
     ),
   )
 

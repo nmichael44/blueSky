@@ -45,7 +45,7 @@ final class SimulationEngineSuite extends CatsEffectSuite:
   private def initialMatch: GameState =
     GameState.initial(
       seed = DefaultSeed,
-      players = Vector(PlayerState(player1, 50, 0, 0, 10)),
+      players = Vector(PlayerState(player1, 50, 0, 0, 10, 0)),
     )
   end initialMatch
 

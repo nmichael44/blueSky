@@ -354,7 +354,11 @@ object Reducer:
             owner = owner,
             transform = Transform(position = spawnPosition, facing = Fixed.Zero, radius = spec.radius),
           )
-          updatePlayer(owner, p => p.addSupplyUsed(spec.supplyCost).addSupplyCap(spec.supplyProvided))
+          val buildingDelta: Int = if spec.isBuilding then 1 else 0
+          updatePlayer(
+            owner,
+            p => p.addSupplyUsed(spec.supplyCost).addSupplyCap(spec.supplyProvided).addBuildingCount(buildingDelta),
+          )
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
           if spec.isDropoff then
@@ -431,6 +435,7 @@ object Reducer:
             )
             nextEntityId = entityId.next
             obstacleVersion += 1
+            updatePlayer(owner, _.addBuildingCount(1))
             entities = entities.updated(key, base)
             vitals = vitals.updated(key, Vitals(hp = spec.maxHp, maxHp = spec.maxHp))
             velocities = velocities.updated(key, Vec2.Zero)
@@ -483,7 +488,11 @@ object Reducer:
           val supplyRefund: Int = -spec.supplyCost
           val supplyCapLoss: Int =
             if !underConstruction.contains(key) then -spec.supplyProvided else 0
-          updatePlayer(base.owner, p => p.addSupplyUsed(supplyRefund).addSupplyCap(supplyCapLoss))
+          val buildingDelta: Int = if spec.isBuilding then -1 else 0
+          updatePlayer(
+            base.owner,
+            p => p.addSupplyUsed(supplyRefund).addSupplyCap(supplyCapLoss).addBuildingCount(buildingDelta),
+          )
           if spec.isBuilding then
             val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
             dynamicBlocked = clearFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
