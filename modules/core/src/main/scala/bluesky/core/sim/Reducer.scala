@@ -532,10 +532,10 @@ object Reducer:
     var dy: Int = 0
     var valid: Boolean = true
     while dy < footprint && valid do
+      val ty: Int = anchor.y + dy
       var dx: Int = 0
       while dx < footprint && valid do
         val tx: Int = anchor.x + dx
-        val ty: Int = anchor.y + dy
         valid = map.isBuildable(tx, ty) && !dynamicBlocked.contains(map.indexOf(tx, ty))
         dx += 1
       dy += 1
@@ -546,10 +546,10 @@ object Reducer:
     var acc: BitSet = blocked
     var dy: Int = 0
     while dy < footprint do
+      val ty: Int = anchor.y + dy
       var dx: Int = 0
       while dx < footprint do
         val tx: Int = anchor.x + dx
-        val ty: Int = anchor.y + dy
         if map.inBounds(tx, ty) then acc = acc + map.indexOf(tx, ty)
         dx += 1
       dy += 1
@@ -560,10 +560,10 @@ object Reducer:
     var acc: BitSet = blocked
     var dy: Int = 0
     while dy < footprint do
+      val ty: Int = anchor.y + dy
       var dx: Int = 0
       while dx < footprint do
         val tx: Int = anchor.x + dx
-        val ty: Int = anchor.y + dy
         if map.inBounds(tx, ty) then acc = acc - map.indexOf(tx, ty)
         dx += 1
       dy += 1
