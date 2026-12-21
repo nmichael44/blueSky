@@ -54,21 +54,21 @@ object Main extends IOApp:
         IO.consoleForIO.errorln(s"Invalid arguments: $err").as(ExitCode.Error)
       case Right(mode) =>
         val program: IO[ExitCode] = (mode.tag: @switch) match
-          case LaunchMode.TagLocalSkirmish =>
+          case LaunchMode.LocalSkirmishTag =>
             val local: LaunchMode.LocalSkirmish = mode.asInstanceOf[LaunchMode.LocalSkirmish]
             resolveScenario(local.scenarioId)
               .flatMap(runLocalSkirmish(_, local.replayDir))
               .as(ExitCode.Success)
-          case LaunchMode.TagHostRoom =>
+          case LaunchMode.HostRoomTag =>
             val host: LaunchMode.HostRoom = mode.asInstanceOf[LaunchMode.HostRoom]
             runNetworkedHost(host).as(ExitCode.Success)
-          case LaunchMode.TagJoinRoom =>
+          case LaunchMode.JoinRoomTag =>
             val join: LaunchMode.JoinRoom = mode.asInstanceOf[LaunchMode.JoinRoom]
             runNetworkedJoin(join).as(ExitCode.Success)
-          case LaunchMode.TagVerifyReplay =>
+          case LaunchMode.VerifyReplayTag =>
             val verify: LaunchMode.VerifyReplay = mode.asInstanceOf[LaunchMode.VerifyReplay]
             runVerifyReplay(verify.replayPath)
-          case LaunchMode.TagInspectReplay =>
+          case LaunchMode.InspectReplayTag =>
             val inspect: LaunchMode.InspectReplay = mode.asInstanceOf[LaunchMode.InspectReplay]
             runInspectReplay(inspect.replayPath)
           case other =>
@@ -237,14 +237,14 @@ object Main extends IOApp:
     elapsedMs: Double,
   ): IO[ExitCode] =
     (result.tag: @switch) match
-      case ReplayVerificationResult.TagVerified =>
+      case ReplayVerificationResult.VerifiedTag =>
         val v: ReplayVerificationResult.Verified = result.asInstanceOf[ReplayVerificationResult.Verified]
         IO.println(
           f"VERIFIED: $path | scenario=${v.scenarioId} | ticks=${v.totalTicks} | " +
             f"commands=${v.commandCount} | StateHash=${v.computedHash} | elapsed=$elapsedMs%.1f ms",
         ).as(ExitCode.Success)
 
-      case ReplayVerificationResult.TagReplayedWithoutExpectedHash =>
+      case ReplayVerificationResult.ReplayedWithoutExpectedHashTag =>
         val r: ReplayVerificationResult.ReplayedWithoutExpectedHash =
           result.asInstanceOf[ReplayVerificationResult.ReplayedWithoutExpectedHash]
         IO.println(
@@ -252,7 +252,7 @@ object Main extends IOApp:
             f"commands=${r.commandCount} | computed StateHash=${r.computedHash} | elapsed=$elapsedMs%.1f ms",
         ).as(ExitCode.Success)
 
-      case ReplayVerificationResult.TagRulesHashMismatch =>
+      case ReplayVerificationResult.RulesHashMismatchTag =>
         val m: ReplayVerificationResult.RulesHashMismatch =
           result.asInstanceOf[ReplayVerificationResult.RulesHashMismatch]
         IO.consoleForIO
@@ -262,7 +262,7 @@ object Main extends IOApp:
           )
           .as(ExitCode.Error)
 
-      case ReplayVerificationResult.TagStateHashMismatch =>
+      case ReplayVerificationResult.StateHashMismatchTag =>
         val m: ReplayVerificationResult.StateHashMismatch =
           result.asInstanceOf[ReplayVerificationResult.StateHashMismatch]
         IO.consoleForIO
@@ -272,7 +272,7 @@ object Main extends IOApp:
           )
           .as(ExitCode.Error)
 
-      case ReplayVerificationResult.TagUnknownScenario =>
+      case ReplayVerificationResult.UnknownScenarioTag =>
         val u: ReplayVerificationResult.UnknownScenario =
           result.asInstanceOf[ReplayVerificationResult.UnknownScenario]
         IO.consoleForIO

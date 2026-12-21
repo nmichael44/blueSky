@@ -19,18 +19,18 @@ object FramedSocket:
   def readFrame[F[_]: { Monad as monad }](socket: Socket[F]): F[Option[Either[CodecError, Array[Byte]]]] =
     readExact(socket, BinaryCodec.FrameHeaderBytes).flatMap: res =>
       (res.tag: @switch) match
-        case ReadResult.TagCleanEof =>
+        case ReadResult.CleanEofTag =>
           monad.pure(None)
-        case ReadResult.TagTruncated =>
+        case ReadResult.TruncatedTag =>
           monad.pure(Some(Left(CodecError.UnexpectedEof("frame header"))))
-        case ReadResult.TagComplete =>
+        case ReadResult.CompleteTag =>
           val header: Array[Byte] = res.asInstanceOf[ReadResult.Complete].bytes
           BinaryCodec.decodeFrameHeader(header) match
             case Left(err) =>
               monad.pure(Some(Left(err)))
             case Right(validLen) =>
               readExact(socket, validLen).map: payloadRes =>
-                if payloadRes.tag == ReadResult.TagComplete then
+                if payloadRes.tag == ReadResult.CompleteTag then
                   Some(Right(payloadRes.asInstanceOf[ReadResult.Complete].bytes))
                 else Some(Left(CodecError.UnexpectedEof("frame payload")))
         case other =>
@@ -58,15 +58,15 @@ object FramedSocket:
   end writeClientMessage
 
   private enum ReadResult(val tag: Int):
-    case CleanEof extends ReadResult(ReadResult.TagCleanEof)
-    case Truncated extends ReadResult(ReadResult.TagTruncated)
-    case Complete(bytes: Array[Byte]) extends ReadResult(ReadResult.TagComplete)
+    case CleanEof extends ReadResult(ReadResult.CleanEofTag)
+    case Truncated extends ReadResult(ReadResult.TruncatedTag)
+    case Complete(bytes: Array[Byte]) extends ReadResult(ReadResult.CompleteTag)
   end ReadResult
 
   private object ReadResult:
-    inline val TagCleanEof = 0
-    inline val TagTruncated = 1
-    inline val TagComplete = 2
+    inline val CleanEofTag = 0
+    inline val TruncatedTag = 1
+    inline val CompleteTag = 2
   end ReadResult
 
   private def readExact[F[_]: { Monad as monad }](socket: Socket[F], count: Int): F[ReadResult] =

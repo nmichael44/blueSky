@@ -47,10 +47,10 @@ object MovementPhase:
     state.orders.foreach: (rawId, queue) =>
       val targetOpt: Option[Vec2] = queue.current.flatMap: order =>
         (order.tag: @switch) match
-          case UnitOrder.TagMoveTo     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
-          case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
-          case UnitOrder.TagPatrol     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
-          case UnitOrder.TagAttack =>
+          case UnitOrder.MoveToTag     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
+          case UnitOrder.AttackMoveTag => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
+          case UnitOrder.PatrolTag     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
+          case UnitOrder.AttackTag =>
             val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
             for
               attacker <- state.entities.get(rawId)
@@ -151,22 +151,22 @@ object MovementPhase:
               idleSeparate(rawId, base)
             case Some(order) =>
               (order.tag: @switch) match
-                case UnitOrder.TagHoldPosition =>
+                case UnitOrder.HoldPositionTag =>
                   clearVelocity(rawId)
 
-                case UnitOrder.TagMoveTo =>
+                case UnitOrder.MoveToTag =>
                   stepToWaypoint(rawId, base, order.asInstanceOf[UnitOrder.MoveTo].target, queue)
 
-                case UnitOrder.TagAttackMove =>
+                case UnitOrder.AttackMoveTag =>
                   val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
                   scanEnemyForMove(rawId, base) match
                     case Some((_, enemyBase)) => engageOrChase(rawId, base, enemyBase)
                     case None                 => stepToWaypoint(rawId, base, target, queue)
 
-                case UnitOrder.TagPatrol =>
+                case UnitOrder.PatrolTag =>
                   stepPatrol(rawId, base, order.asInstanceOf[UnitOrder.Patrol], queue)
 
-                case UnitOrder.TagAttack =>
+                case UnitOrder.AttackTag =>
                   val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
                   val visionOpt: Option[VisionGrid] = state.fogOfWar.get(base.owner.value)
                   state.entityOf(targetId) match
@@ -351,9 +351,9 @@ object MovementPhase:
     flowFields: Map[TileCoord, FlowField],
   ): Vec2 =
     (layer.tag: @switch) match
-      case MovementLayer.TagAir =>
+      case MovementLayer.AirTag =>
         (target - pos).normalized
-      case MovementLayer.TagGround =>
+      case MovementLayer.GroundTag =>
         val currentTile: TileCoord = map.worldToTile(pos)
         val goalTile: TileCoord = map.worldToTile(target)
         if currentTile == goalTile then (target - pos).normalized
@@ -421,9 +421,9 @@ object MovementPhase:
   ): Vec2 =
     val fullTarget: Vec2 = map.clampToBounds(origin + delta, radius)
     (layer.tag: @switch) match
-      case MovementLayer.TagAir =>
+      case MovementLayer.AirTag =>
         fullTarget
-      case MovementLayer.TagGround =>
+      case MovementLayer.GroundTag =>
         if canOccupy(fullTarget, radius, map, dynamicBlocked) then fullTarget
         else
           val slideX: Vec2 = map.clampToBounds(Vec2(origin.x + delta.x, origin.y), radius)

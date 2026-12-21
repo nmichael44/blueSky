@@ -225,8 +225,8 @@ final class NetworkCommandSourceSuite extends CatsEffectSuite:
         _ = assert(res2.isLeft)
         status1 <- net1.status.get
         status2 <- net2.status.get
-        _ = assertEquals(status1.tag, NetworkStatus.TagDesynced)
-        _ = assertEquals(status2.tag, NetworkStatus.TagDesynced)
+        _ = assertEquals(status1.tag, NetworkStatus.DesyncedTag)
+        _ = assertEquals(status2.tag, NetworkStatus.DesyncedTag)
       yield ()
 
   test("mid-match peer disconnect unblocks waiting SimulationEngine with NetworkMatchTerminated"):
@@ -252,7 +252,7 @@ final class NetworkCommandSourceSuite extends CatsEffectSuite:
           res <- eng1.runTicks(10L).attempt
           _ = assert(res.isLeft)
           st <- net1.status.get
-          _ = assertEquals(st.tag, NetworkStatus.TagDisconnected)
+          _ = assertEquals(st.tag, NetworkStatus.DisconnectedTag)
         yield ()
 
   test("live Skirmish80x56 match produces byte-identical P1/P2 .bsrep files and matching server .bsrep"):
@@ -432,7 +432,7 @@ final class NetworkCommandSourceSuite extends CatsEffectSuite:
             ReplayVerificationResult.Verified(Skirmish80x56.id, SkirmishMatchTicks, ExpectedSubmittedCommands, hash2),
           )
           serverVerif = ReplayVerifier.verifyFile(serverReplay)
-          _ = assertEquals(serverVerif.tag, ReplayVerificationResult.TagReplayedWithoutExpectedHash)
+          _ = assertEquals(serverVerif.tag, ReplayVerificationResult.ReplayedWithoutExpectedHashTag)
           _ = assert(serverVerif.isSuccess)
           _ = assertEquals(
             serverVerif.asInstanceOf[ReplayVerificationResult.ReplayedWithoutExpectedHash].commandCount,

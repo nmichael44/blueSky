@@ -166,7 +166,7 @@ final class ReplayCodecSuite extends ScalaCheckSuite:
     while len < validBytes.length do
       val slice: Array[Byte] = java.util.Arrays.copyOf(validBytes, len).nn
       val err = ReplayCodec.decode(slice)
-      assert(err.left.exists(_.tag == CodecError.TagUnexpectedEof), s"Expected UnexpectedEof at len=$len, got $err")
+      assert(err.left.exists(_.tag == CodecError.UnexpectedEofTag), s"Expected UnexpectedEof at len=$len, got $err")
       len += 1
 
     // Trailing byte rejected

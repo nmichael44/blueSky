@@ -5,23 +5,23 @@ import bluesky.protocol.{ RoomCode, RoomSlot }
 
 /** Observable multiplayer connection & lockstep synchronization state for UI/HUD rendering. */
 enum NetworkStatus(val tag: Int):
-  case Connecting extends NetworkStatus(NetworkStatus.TagConnecting)
+  case Connecting extends NetworkStatus(NetworkStatus.ConnectingTag)
   case InLobby(roomCode: RoomCode, slots: Vector[RoomSlot])
-      extends NetworkStatus(NetworkStatus.TagInLobby)
-  case Running extends NetworkStatus(NetworkStatus.TagRunning)
-  case WaitingForTurn(tick: Tick) extends NetworkStatus(NetworkStatus.TagWaitingForTurn)
+      extends NetworkStatus(NetworkStatus.InLobbyTag)
+  case Running extends NetworkStatus(NetworkStatus.RunningTag)
+  case WaitingForTurn(tick: Tick) extends NetworkStatus(NetworkStatus.WaitingForTurnTag)
   case Desynced(tick: Tick, hashesByPlayer: Vector[(PlayerId, Long)])
-      extends NetworkStatus(NetworkStatus.TagDesynced)
-  case Disconnected(reason: String) extends NetworkStatus(NetworkStatus.TagDisconnected)
+      extends NetworkStatus(NetworkStatus.DesyncedTag)
+  case Disconnected(reason: String) extends NetworkStatus(NetworkStatus.DisconnectedTag)
 end NetworkStatus
 
 object NetworkStatus:
-  inline val TagConnecting = 0
-  inline val TagInLobby = 1
-  inline val TagRunning = 2
-  inline val TagWaitingForTurn = 3
-  inline val TagDesynced = 4
-  inline val TagDisconnected = 5
+  inline val ConnectingTag = 0
+  inline val InLobbyTag = 1
+  inline val RunningTag = 2
+  inline val WaitingForTurnTag = 3
+  inline val DesyncedTag = 4
+  inline val DisconnectedTag = 5
 end NetworkStatus
 
 /** Authoritative match startup metadata assigned by the Relay Server in `ServerMessage.MatchStart`. */

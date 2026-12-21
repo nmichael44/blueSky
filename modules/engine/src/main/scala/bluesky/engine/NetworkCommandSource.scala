@@ -78,13 +78,13 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
                   (st.copy(waiters = st.waiters.updated(tick, deferred)), WaitOutcome.Suspend(deferred))
         .flatMap: outcome =>
           (outcome.tag: @switch) match
-            case WaitOutcome.TagReady =>
+            case WaitOutcome.ReadyTag =>
               val cmds: Vector[PlayerCommand] = outcome.asInstanceOf[WaitOutcome.Ready].commands
               setNonTerminalStatus(NetworkStatus.Running).as(cmds)
-            case WaitOutcome.TagFailed =>
+            case WaitOutcome.FailedTag =>
               val term: NetworkStatus = outcome.asInstanceOf[WaitOutcome.Failed].status
               async.raiseError(NetworkMatchTerminated(term))
-            case WaitOutcome.TagSuspend =>
+            case WaitOutcome.SuspendTag =>
               val d: Deferred[F, Either[NetworkStatus, Vector[PlayerCommand]]] =
                 outcome.asInstanceOf[WaitOutcome.Suspend[F]].deferred
               for
@@ -100,24 +100,24 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
 
   private[engine] def handleServerMessage(message: ServerMessage): F[Boolean] =
     (message.tag: @switch) match
-      case ServerMessage.TagTurnBundle =>
+      case ServerMessage.TurnBundleTag =>
         val bundle: ServerMessage.TurnBundle = message.asInstanceOf[ServerMessage.TurnBundle]
         deliverTurnBundle(bundle.tick, bundle.commands).as(true)
 
-      case ServerMessage.TagDesyncDetected =>
+      case ServerMessage.DesyncDetectedTag =>
         val desync: ServerMessage.DesyncDetected = message.asInstanceOf[ServerMessage.DesyncDetected]
         terminate(NetworkStatus.Desynced(desync.tick, desync.hashesByPlayer)).as(false)
 
-      case ServerMessage.TagPlayerDisconnected =>
+      case ServerMessage.PlayerDisconnectedTag =>
         val disc: ServerMessage.PlayerDisconnected = message.asInstanceOf[ServerMessage.PlayerDisconnected]
         terminate(NetworkStatus.Disconnected(s"Player ${disc.playerId.value} disconnected (${disc.reason})")).as(false)
 
-      case ServerMessage.TagProtocolError =>
+      case ServerMessage.ProtocolErrorTag =>
         val err: ServerMessage.ProtocolError = message.asInstanceOf[ServerMessage.ProtocolError]
         terminate(NetworkStatus.Disconnected(s"Protocol error ${err.code}: ${err.message}")).as(false)
 
-      case ServerMessage.TagPong | ServerMessage.TagRoomUpdated | ServerMessage.TagWelcome |
-          ServerMessage.TagRoomCreated | ServerMessage.TagMatchStart =>
+      case ServerMessage.PongTag | ServerMessage.RoomUpdatedTag | ServerMessage.WelcomeTag |
+          ServerMessage.RoomCreatedTag | ServerMessage.MatchStartTag =>
         async.pure(true)
 
       case other =>
@@ -126,7 +126,7 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
 
   private def setNonTerminalStatus(next: NetworkStatus): F[Unit] =
     status.update: current =>
-      if current.tag == NetworkStatus.TagDesynced || current.tag == NetworkStatus.TagDisconnected then current
+      if current.tag == NetworkStatus.DesyncedTag || current.tag == NetworkStatus.DisconnectedTag then current
       else next
   end setNonTerminalStatus
 
@@ -169,16 +169,16 @@ object NetworkCommandSource:
   )
 
   private enum WaitOutcome[+F[_]](val tag: Int):
-    case Ready(commands: Vector[PlayerCommand]) extends WaitOutcome[Nothing](WaitOutcome.TagReady)
-    case Failed(status: NetworkStatus) extends WaitOutcome[Nothing](WaitOutcome.TagFailed)
+    case Ready(commands: Vector[PlayerCommand]) extends WaitOutcome[Nothing](WaitOutcome.ReadyTag)
+    case Failed(status: NetworkStatus) extends WaitOutcome[Nothing](WaitOutcome.FailedTag)
     case Suspend[G[_]](deferred: Deferred[G, Either[NetworkStatus, Vector[PlayerCommand]]])
-        extends WaitOutcome[G](WaitOutcome.TagSuspend)
+        extends WaitOutcome[G](WaitOutcome.SuspendTag)
   end WaitOutcome
 
   private object WaitOutcome:
-    inline val TagReady = 0
-    inline val TagFailed = 1
-    inline val TagSuspend = 2
+    inline val ReadyTag = 0
+    inline val FailedTag = 1
+    inline val SuspendTag = 2
   end WaitOutcome
 
   private[engine] def create[F[_]: { Async }](
@@ -220,9 +220,9 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
       _ <- FramedSocket.writeClientMessage(socket, ClientMessage.CreateRoom(scenarioId, maxPlayers))
       msg <- readExpectedServerMessage
       code <- (msg.tag: @switch) match
-        case ServerMessage.TagRoomCreated =>
+        case ServerMessage.RoomCreatedTag =>
           async.pure(msg.asInstanceOf[ServerMessage.RoomCreated].roomCode)
-        case ServerMessage.TagProtocolError =>
+        case ServerMessage.ProtocolErrorTag =>
           val err: ServerMessage.ProtocolError = msg.asInstanceOf[ServerMessage.ProtocolError]
           async.raiseError[RoomCode](IllegalStateException(s"CreateRoom rejected (${err.code}): ${err.message}"))
         case other =>
@@ -246,15 +246,15 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
     def waitLoop: F[ServerMessage.MatchStart] =
       readExpectedServerMessage.flatMap: msg =>
         (msg.tag: @switch) match
-          case ServerMessage.TagMatchStart =>
+          case ServerMessage.MatchStartTag =>
             async.pure(msg.asInstanceOf[ServerMessage.MatchStart])
-          case ServerMessage.TagRoomUpdated =>
+          case ServerMessage.RoomUpdatedTag =>
             val upd: ServerMessage.RoomUpdated = msg.asInstanceOf[ServerMessage.RoomUpdated]
             status.set(NetworkStatus.InLobby(upd.roomCode, upd.slots)) >> waitLoop
-          case ServerMessage.TagProtocolError =>
+          case ServerMessage.ProtocolErrorTag =>
             val err: ServerMessage.ProtocolError = msg.asInstanceOf[ServerMessage.ProtocolError]
             async.raiseError(IllegalStateException(s"Relay protocol error (${err.code}): ${err.message}"))
-          case ServerMessage.TagPlayerDisconnected =>
+          case ServerMessage.PlayerDisconnectedTag =>
             val disc: ServerMessage.PlayerDisconnected = msg.asInstanceOf[ServerMessage.PlayerDisconnected]
             val term: NetworkStatus =
               NetworkStatus.Disconnected(s"Player ${disc.playerId.value} disconnected (${disc.reason})")
@@ -286,10 +286,10 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
   private def awaitRoomUpdate: F[Unit] =
     readExpectedServerMessage.flatMap: msg =>
       (msg.tag: @switch) match
-        case ServerMessage.TagRoomUpdated =>
+        case ServerMessage.RoomUpdatedTag =>
           val upd: ServerMessage.RoomUpdated = msg.asInstanceOf[ServerMessage.RoomUpdated]
           status.set(NetworkStatus.InLobby(upd.roomCode, upd.slots))
-        case ServerMessage.TagProtocolError =>
+        case ServerMessage.ProtocolErrorTag =>
           val err: ServerMessage.ProtocolError = msg.asInstanceOf[ServerMessage.ProtocolError]
           async.raiseError(IllegalStateException(s"Lobby error (${err.code}): ${err.message}"))
         case other =>
@@ -344,9 +344,9 @@ object RelayClient:
           )
           resp <- FramedSocket.readServerMessage(socket)
           _ <- resp match
-            case Some(Right(msg)) if msg.tag == ServerMessage.TagWelcome =>
+            case Some(Right(msg)) if msg.tag == ServerMessage.WelcomeTag =>
               async.unit
-            case Some(Right(msg)) if msg.tag == ServerMessage.TagProtocolError =>
+            case Some(Right(msg)) if msg.tag == ServerMessage.ProtocolErrorTag =>
               val err: ServerMessage.ProtocolError = msg.asInstanceOf[ServerMessage.ProtocolError]
               async.raiseError[Unit](IllegalStateException(s"Handshake rejected (${err.code}): ${err.message}"))
             case Some(Left(err)) =>

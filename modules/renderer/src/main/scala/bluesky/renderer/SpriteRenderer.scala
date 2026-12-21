@@ -93,7 +93,7 @@ object SpriteRenderer:
     elevation: Int = 0,
   ): Unit =
     (terrain.tag: @switch) match
-      case TerrainKind.TagWalkable =>
+      case TerrainKind.WalkableTag =>
         val even: Boolean = ((tx + ty) & ParityMask) == 0
         val fillColor: Color =
           if elevation > 0 then if even then HighGroundEvenColor else HighGroundOddColor
@@ -105,7 +105,7 @@ object SpriteRenderer:
         gc.setLineWidth(Half)
         gc.strokeRect(sx, sy, tilePx, tilePx)
 
-      case TerrainKind.TagUnbuildable =>
+      case TerrainKind.UnbuildableTag =>
         gc.setFill(RampBaseColor)
         gc.fillRect(sx, sy, tilePx, tilePx)
         val inset: Double = tilePx * 0.14
@@ -117,7 +117,7 @@ object SpriteRenderer:
         gc.setLineWidth(Half)
         gc.strokeRect(sx, sy, tilePx, tilePx)
 
-      case TerrainKind.TagBlocked =>
+      case TerrainKind.BlockedTag =>
         val bevel: Double = math.max(Two, tilePx * 0.14)
         gc.setFill(WallBaseColor)
         gc.fillRect(sx, sy, tilePx, tilePx)
@@ -153,7 +153,7 @@ object SpriteRenderer:
     val depletionRatio: Double = Math.clamp(remaining.toDouble / MaxResourceAmount, Zero, One)
     val r: Double = radiusPx * (MinResourceScale + (One - MinResourceScale) * depletionRatio)
     (kind.tag: @switch) match
-      case ResourceKind.TagMinerals =>
+      case ResourceKind.MineralsTag =>
         // Shadow base
         gc.setFill(DropShadowColor)
         gc.fillOval(sx - r * 1.05, sy - r * 0.72 + r * 0.25, r * 2.1, r * 1.45)
@@ -166,7 +166,7 @@ object SpriteRenderer:
         // Bright specular core shard
         drawShard(gc, sx - r * 0.12, sy - r * 0.18, r * 0.34, r * 0.68, -0.1, MineralBright)
 
-      case ResourceKind.TagGas =>
+      case ResourceKind.GasTag =>
         val pulse: Double = One + math.sin(timeSeconds * PulseFreq + sx * 0.05) * PulseAmp
         // Rocky crater rim
         gc.setFill(DropShadowColor)
@@ -215,13 +215,13 @@ object SpriteRenderer:
     gc.fillRoundRect(sx - half + shadowOff, sy - half + shadowOff, sidePx, sidePx, sidePx * 0.12, sidePx * 0.12)
 
     (kind.tag: @switch) match
-      case SpriteKind.TagCommandBase =>
+      case SpriteKind.CommandBaseTag =>
         drawCommandBase(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam, timeSeconds)
-      case SpriteKind.TagBarracks =>
+      case SpriteKind.BarracksTag =>
         drawBarracks(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam)
-      case SpriteKind.TagSupplyDepot =>
+      case SpriteKind.SupplyDepotTag =>
         drawSupplyDepot(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam)
-      case SpriteKind.TagFactory =>
+      case SpriteKind.FactoryTag =>
         drawFactory(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam, timeSeconds)
       case other =>
         throw IllegalStateException(s"Unhandled building SpriteKind tag: $other")
@@ -258,7 +258,7 @@ object SpriteRenderer:
   ): Unit =
     val darkTeam: Color = teamColor.deriveColor(Zero, 0.95, 0.58, One)
     val brightTeam: Color = teamColor.deriveColor(Zero, 0.75, 1.22, One)
-    val isAir: Boolean = kind.tag == SpriteKind.TagScout
+    val isAir: Boolean = kind.tag == SpriteKind.ScoutTag
 
     // Drop shadow (drawn in unrotated screen space below/right of entity)
     if isAir then
@@ -275,13 +275,13 @@ object SpriteRenderer:
     gc.rotate((headingRadians * RadToDeg) % FullCircle)
 
     (kind.tag: @switch) match
-      case SpriteKind.TagWorker =>
+      case SpriteKind.WorkerTag =>
         drawWorker(gc, radiusPx, teamColor, darkTeam, cargoKind)
-      case SpriteKind.TagMarine =>
+      case SpriteKind.MarineTag =>
         drawMarine(gc, radiusPx, teamColor, darkTeam, brightTeam)
-      case SpriteKind.TagScout =>
+      case SpriteKind.ScoutTag =>
         drawScout(gc, radiusPx, teamColor, darkTeam, brightTeam, timeSeconds)
-      case SpriteKind.TagArtilleryTank =>
+      case SpriteKind.ArtilleryTankTag =>
         drawArtilleryTank(gc, radiusPx, teamColor, darkTeam, brightTeam)
       case other =>
         throw IllegalStateException(s"Unhandled unit SpriteKind tag: $other")
@@ -681,7 +681,7 @@ object SpriteRenderer:
     // Glowing harvested crystal carried between front prongs
     cargoKind.foreach: kind =>
       val cargoColor: Color =
-        if kind.tag == ResourceKind.TagMinerals then MineralBright else GasGlowInner
+        if kind.tag == ResourceKind.MineralsTag then MineralBright else GasGlowInner
       val cr: Double = r * 0.36
       gc.setFill(cargoColor)
       gc.fillOval(r * 0.65 - cr, -cr, cr * Two, cr * Two)

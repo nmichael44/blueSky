@@ -26,7 +26,7 @@ object Reducer:
     rules: GameRules,
   ): (GameState, Vector[GameEvent]) =
     (single.tag: @switch) match
-      case WorldDelta.TagBatchUpdateMovement =>
+      case WorldDelta.BatchUpdateMovementTag =>
         val d: WorldDelta.BatchUpdateMovement = single.asInstanceOf[WorldDelta.BatchUpdateMovement]
         if d.transforms.isEmpty && d.velocities.isEmpty && d.orders.isEmpty then (initialState, Vector.empty)
         else
@@ -43,18 +43,18 @@ object Reducer:
             ),
             Vector.empty,
           )
-      case WorldDelta.TagSetSpatialGrid =>
+      case WorldDelta.SetSpatialGridTag =>
         (initialState.copy(spatialGrid = single.asInstanceOf[WorldDelta.SetSpatialGrid].grid), Vector.empty)
-      case WorldDelta.TagSetFogOfWar =>
+      case WorldDelta.SetFogOfWarTag =>
         (initialState.copy(fogOfWar = single.asInstanceOf[WorldDelta.SetFogOfWar].grids), Vector.empty)
-      case WorldDelta.TagAdvanceTick =>
+      case WorldDelta.AdvanceTickTag =>
         (initialState.copy(tick = initialState.tick.next), Vector.empty)
-      case WorldDelta.TagSetFlowFieldCache =>
+      case WorldDelta.SetFlowFieldCacheTag =>
         (
           initialState.copy(flowFieldCache = single.asInstanceOf[WorldDelta.SetFlowFieldCache].cache),
           Vector.empty,
         )
-      case WorldDelta.TagBatchUpdateProjectiles =>
+      case WorldDelta.BatchUpdateProjectilesTag =>
         (
           initialState.copy(projectiles = single.asInstanceOf[WorldDelta.BatchUpdateProjectiles].projectiles),
           Vector.empty,
@@ -146,11 +146,11 @@ object Reducer:
 
     def applyDelta(delta: WorldDelta): Unit =
       (delta.tag: @switch) match
-        case WorldDelta.TagSpawnEntity =>
+        case WorldDelta.SpawnEntityTag =>
           val d: WorldDelta.SpawnEntity = delta.asInstanceOf[WorldDelta.SpawnEntity]
           spawnEntity(d.kind, d.owner, d.position, d.initialOrders)
 
-        case WorldDelta.TagSpawnResource =>
+        case WorldDelta.SpawnResourceTag =>
           val d: WorldDelta.SpawnResource = delta.asInstanceOf[WorldDelta.SpawnResource]
           val entityId: EntityId = nextEntityId
           val key: Int = entityId.value
@@ -165,13 +165,13 @@ object Reducer:
           mutated = true
           emit(GameEvent.EntitySpawned(entityId, UnitSpec.Resource.kind, PlayerId.Neutral, d.position))
 
-        case WorldDelta.TagSetOrderQueue =>
+        case WorldDelta.SetOrderQueueTag =>
           val d: WorldDelta.SetOrderQueue = delta.asInstanceOf[WorldDelta.SetOrderQueue]
           if entities.contains(d.entityId.value) then
             orders = orders.updated(d.entityId.value, d.queue)
             mutated = true
 
-        case WorldDelta.TagBatchUpdateMovement =>
+        case WorldDelta.BatchUpdateMovementTag =>
           val d: WorldDelta.BatchUpdateMovement = delta.asInstanceOf[WorldDelta.BatchUpdateMovement]
           if d.transforms.nonEmpty then
             entities = applyTransformBatch(entities, d.transforms)
@@ -183,13 +183,13 @@ object Reducer:
             orders = applyComponentBatch(orders, entities, d.orders)
             mutated = true
 
-        case WorldDelta.TagSetCombatState =>
+        case WorldDelta.SetCombatStateTag =>
           val d: WorldDelta.SetCombatState = delta.asInstanceOf[WorldDelta.SetCombatState]
           if entities.contains(d.entityId.value) then
             combat = combat.updated(d.entityId.value, d.state)
             mutated = true
 
-        case WorldDelta.TagSpawnProjectile =>
+        case WorldDelta.SpawnProjectileTag =>
           val d: WorldDelta.SpawnProjectile = delta.asInstanceOf[WorldDelta.SpawnProjectile]
           val projId: EntityId = nextEntityId
           val projectile: Projectile = Projectile(
@@ -206,24 +206,24 @@ object Reducer:
           projectiles = projectiles.updated(projId.value, projectile)
           mutated = true
 
-        case WorldDelta.TagBatchUpdateProjectiles =>
+        case WorldDelta.BatchUpdateProjectilesTag =>
           val d: WorldDelta.BatchUpdateProjectiles = delta.asInstanceOf[WorldDelta.BatchUpdateProjectiles]
           projectiles = d.projectiles
           mutated = true
 
-        case WorldDelta.TagSpendResources =>
+        case WorldDelta.SpendResourcesTag =>
           val d: WorldDelta.SpendResources = delta.asInstanceOf[WorldDelta.SpendResources]
           updatePlayer(d.playerId, _.addResources(-d.minerals, -d.gas))
 
-        case WorldDelta.TagAddResources =>
+        case WorldDelta.AddResourcesTag =>
           val d: WorldDelta.AddResources = delta.asInstanceOf[WorldDelta.AddResources]
           updatePlayer(d.playerId, _.addResources(d.minerals, d.gas))
 
-        case WorldDelta.TagStartBuilding =>
+        case WorldDelta.StartBuildingTag =>
           val d: WorldDelta.StartBuilding = delta.asInstanceOf[WorldDelta.StartBuilding]
           startBuilding(d.kind, d.owner, d.anchor, d.builderId)
 
-        case WorldDelta.TagSetConstructionState =>
+        case WorldDelta.SetConstructionStateTag =>
           val d: WorldDelta.SetConstructionState = delta.asInstanceOf[WorldDelta.SetConstructionState]
           val key: Int = d.buildingId.value
           d.state match
@@ -233,13 +233,13 @@ object Reducer:
             case None =>
               completeBuilding(d.buildingId)
 
-        case WorldDelta.TagSetProductionQueue =>
+        case WorldDelta.SetProductionQueueTag =>
           val d: WorldDelta.SetProductionQueue = delta.asInstanceOf[WorldDelta.SetProductionQueue]
           if entities.contains(d.buildingId.value) then
             producers = producers.updated(d.buildingId.value, d.queue)
             mutated = true
 
-        case WorldDelta.TagEnqueueProduction =>
+        case WorldDelta.EnqueueProductionTag =>
           val d: WorldDelta.EnqueueProduction = delta.asInstanceOf[WorldDelta.EnqueueProduction]
           producers.get(d.buildingId.value) match
             case Some(existing) =>
@@ -247,7 +247,7 @@ object Reducer:
               mutated = true
             case None => ()
 
-        case WorldDelta.TagSetRallyPoint =>
+        case WorldDelta.SetRallyPointTag =>
           val d: WorldDelta.SetRallyPoint = delta.asInstanceOf[WorldDelta.SetRallyPoint]
           producers.get(d.buildingId.value) match
             case Some(existing) =>
@@ -260,7 +260,7 @@ object Reducer:
               mutated = true
             case None => ()
 
-        case WorldDelta.TagSetHarvesterState =>
+        case WorldDelta.SetHarvesterStateTag =>
           val d: WorldDelta.SetHarvesterState = delta.asInstanceOf[WorldDelta.SetHarvesterState]
           val key: Int = d.workerId.value
           d.state match
@@ -272,7 +272,7 @@ object Reducer:
                 harvesters = harvesters - key
                 mutated = true
 
-        case WorldDelta.TagDepleteResource =>
+        case WorldDelta.DepleteResourceTag =>
           val d: WorldDelta.DepleteResource = delta.asInstanceOf[WorldDelta.DepleteResource]
           val key: Int = d.resourceId.value
           resources.get(key) match
@@ -286,7 +286,7 @@ object Reducer:
               mutated = true
             case None => ()
 
-        case WorldDelta.TagDealDamage =>
+        case WorldDelta.DealDamageTag =>
           val d: WorldDelta.DealDamage = delta.asInstanceOf[WorldDelta.DealDamage]
           vitals.get(d.target.value) match
             case Some(currentVitals) =>
@@ -294,33 +294,33 @@ object Reducer:
               mutated = true
             case None => ()
 
-        case WorldDelta.TagDestroyEntity =>
+        case WorldDelta.DestroyEntityTag =>
           val d: WorldDelta.DestroyEntity = delta.asInstanceOf[WorldDelta.DestroyEntity]
           destroyEntity(d.entityId)
 
-        case WorldDelta.TagSetSpatialGrid =>
+        case WorldDelta.SetSpatialGridTag =>
           val d: WorldDelta.SetSpatialGrid = delta.asInstanceOf[WorldDelta.SetSpatialGrid]
           spatialGrid = d.grid
           mutated = true
 
-        case WorldDelta.TagSetFogOfWar =>
+        case WorldDelta.SetFogOfWarTag =>
           val d: WorldDelta.SetFogOfWar = delta.asInstanceOf[WorldDelta.SetFogOfWar]
           fogOfWar = d.grids
           mutated = true
 
-        case WorldDelta.TagSetFlowFieldCache =>
+        case WorldDelta.SetFlowFieldCacheTag =>
           val d: WorldDelta.SetFlowFieldCache = delta.asInstanceOf[WorldDelta.SetFlowFieldCache]
           flowFieldCache = d.cache
           mutated = true
 
-        case WorldDelta.TagSetWinner =>
+        case WorldDelta.SetWinnerTag =>
           val d: WorldDelta.SetWinner = delta.asInstanceOf[WorldDelta.SetWinner]
           if winner.isEmpty then
             winner = Some(d.winner)
             mutated = true
             emit(GameEvent.MatchWon(d.winner))
 
-        case WorldDelta.TagAdvanceTick =>
+        case WorldDelta.AdvanceTickTag =>
           tick = tick.next
           mutated = true
 
@@ -382,20 +382,20 @@ object Reducer:
                   var prevPos: Vec2 = spawnPosition
                   val resolved: Vector[UnitOrder] = initialOrders.orders.flatMap: order =>
                     (order.tag: @switch) match
-                      case UnitOrder.TagGather =>
+                      case UnitOrder.GatherTag =>
                         val resId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
                         entities.get(resId.value).map: resBase =>
                           prevPos = resBase.transform.position
                           UnitOrder.MoveTo(resBase.transform.position)
-                      case UnitOrder.TagPatrol =>
+                      case UnitOrder.PatrolTag =>
                         val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
                         val origin: Vec2 = patrol.returnPoint.getOrElse(prevPos)
                         prevPos = patrol.target
                         Some(UnitOrder.Patrol(patrol.target, Some(origin)))
-                      case UnitOrder.TagMoveTo =>
+                      case UnitOrder.MoveToTag =>
                         prevPos = order.asInstanceOf[UnitOrder.MoveTo].target
                         Some(order)
-                      case UnitOrder.TagAttackMove =>
+                      case UnitOrder.AttackMoveTag =>
                         prevPos = order.asInstanceOf[UnitOrder.AttackMove].target
                         Some(order)
                       case _ =>

@@ -73,13 +73,13 @@ object JavaFxClient:
   )
 
   private enum ArmedTargetOrder(val tag: Int):
-    case AttackMove extends ArmedTargetOrder(ArmedTargetOrder.TagAttackMove)
-    case Patrol extends ArmedTargetOrder(ArmedTargetOrder.TagPatrol)
+    case AttackMove extends ArmedTargetOrder(ArmedTargetOrder.AttackMoveTag)
+    case Patrol extends ArmedTargetOrder(ArmedTargetOrder.PatrolTag)
   end ArmedTargetOrder
 
   private object ArmedTargetOrder:
-    inline val TagAttackMove = 0
-    inline val TagPatrol = 1
+    inline val AttackMoveTag = 0
+    inline val PatrolTag = 1
   end ArmedTargetOrder
 
   private val BlockedColor: Color = Color.rgb(18, 22, 28)
@@ -154,12 +154,12 @@ object JavaFxClient:
             .subscribe(EventTopicBuffer)
             .evalMap: evt =>
               val relevant: Boolean =
-                evt.tag == GameEvent.TagWeaponFired ||
-                  evt.tag == GameEvent.TagProjectileImpacted ||
-                  evt.tag == GameEvent.TagInsufficientResources ||
-                  evt.tag == GameEvent.TagSupplyBlocked ||
-                  evt.tag == GameEvent.TagTechPrerequisiteMissing ||
-                  evt.tag == GameEvent.TagPlacementBlocked
+                evt.tag == GameEvent.WeaponFiredTag ||
+                  evt.tag == GameEvent.ProjectileImpactedTag ||
+                  evt.tag == GameEvent.InsufficientResourcesTag ||
+                  evt.tag == GameEvent.SupplyBlockedTag ||
+                  evt.tag == GameEvent.TechPrerequisiteMissingTag ||
+                  evt.tag == GameEvent.PlacementBlockedTag
               if relevant then async.delay(vfxEvents.add(evt)).void
               else async.unit
             .compile
@@ -240,12 +240,12 @@ object JavaFxClient:
 
       def executeCardAction(action: CardAction, state: GameState, queued: Boolean): Unit =
         (action.tag: @switch) match
-          case CardAction.TagEnterBuildMode =>
+          case CardAction.EnterBuildModeTag =>
             val bKind: UnitKindId = action.asInstanceOf[CardAction.EnterBuildMode].buildingKind
             armedTargetOrder = None
             pendingBuildKind = Some(bKind)
 
-          case CardAction.TagTrainUnit =>
+          case CardAction.TrainUnitTag =>
             val act: CardAction.TrainUnit = action.asInstanceOf[CardAction.TrainUnit]
             selected.foreach: id =>
               state.entityOf(id).foreach: base =>
@@ -256,17 +256,17 @@ object JavaFxClient:
                 if canTrain then
                   submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, act.unitKind)))
 
-          case CardAction.TagArmAttackMove =>
+          case CardAction.ArmAttackMoveTag =>
             if selected.nonEmpty then
               pendingBuildKind = None
               armedTargetOrder = Some(ArmedTargetOrder.AttackMove)
 
-          case CardAction.TagArmPatrol =>
+          case CardAction.ArmPatrolTag =>
             if selected.nonEmpty then
               pendingBuildKind = None
               armedTargetOrder = Some(ArmedTargetOrder.Patrol)
 
-          case CardAction.TagHoldPositionSelected =>
+          case CardAction.HoldPositionSelectedTag =>
             if selected.nonEmpty then
               armedTargetOrder = None
               pendingBuildKind = None
@@ -278,13 +278,13 @@ object JavaFxClient:
                 ),
               )
 
-          case CardAction.TagStopSelected =>
+          case CardAction.StopSelectedTag =>
             if selected.nonEmpty then
               armedTargetOrder = None
               pendingBuildKind = None
               submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
 
-          case CardAction.TagCancelBuildMode =>
+          case CardAction.CancelBuildModeTag =>
             pendingBuildKind = None
 
           case other =>
@@ -293,8 +293,8 @@ object JavaFxClient:
 
       def issueArmedTargetOrder(mode: ArmedTargetOrder, state: GameState, target: Vec2, queued: Boolean): Unit =
         val order: UnitOrder = (mode.tag: @switch) match
-          case ArmedTargetOrder.TagAttackMove => UnitOrder.AttackMove(target)
-          case ArmedTargetOrder.TagPatrol     => UnitOrder.Patrol(target)
+          case ArmedTargetOrder.AttackMoveTag => UnitOrder.AttackMove(target)
+          case ArmedTargetOrder.PatrolTag     => UnitOrder.Patrol(target)
           case other                          => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
         submitCommand(
           PlayerCommand(
@@ -613,7 +613,7 @@ object JavaFxClient:
 
           Iterator.continually(Option(vfxEvents.poll())).takeWhile(_.isDefined).flatten.foreach: evt =>
             (evt.tag: @switch) match
-              case GameEvent.TagWeaponFired =>
+              case GameEvent.WeaponFiredTag =>
                 val wf: GameEvent.WeaponFired = evt.asInstanceOf[GameEvent.WeaponFired]
                 tracers = tracers :+ VisualTracer(
                   wf.from.x.toDouble,
@@ -622,7 +622,7 @@ object JavaFxClient:
                   wf.to.y.toDouble,
                   nowSys + TracerLifetimeNanos,
                 )
-              case GameEvent.TagProjectileImpacted =>
+              case GameEvent.ProjectileImpactedTag =>
                 val pi: GameEvent.ProjectileImpacted = evt.asInstanceOf[GameEvent.ProjectileImpacted]
                 if pi.splashRadius.isPositive then
                   splashes = splashes :+ VisualSplash(
@@ -632,21 +632,21 @@ object JavaFxClient:
                     nowSys,
                     nowSys + SplashLifetimeNanos,
                   )
-              case GameEvent.TagInsufficientResources =>
+              case GameEvent.InsufficientResourcesTag =>
                 val ir: GameEvent.InsufficientResources = evt.asInstanceOf[GameEvent.InsufficientResources]
                 if ir.playerId == controlledPlayer then
-                  val resName: String = if ir.kind.tag == ResourceKind.TagMinerals then "Minerals" else "Gas"
+                  val resName: String = if ir.kind.tag == ResourceKind.MineralsTag then "Minerals" else "Gas"
                   toastState = Some((s"Not enough $resName!", nowSys + ToastLifetimeNanos))
-              case GameEvent.TagSupplyBlocked =>
+              case GameEvent.SupplyBlockedTag =>
                 val sb: GameEvent.SupplyBlocked = evt.asInstanceOf[GameEvent.SupplyBlocked]
                 if sb.playerId == controlledPlayer then
                   toastState = Some(("Supply blocked! Build a Supply Depot", nowSys + ToastLifetimeNanos))
-              case GameEvent.TagTechPrerequisiteMissing =>
+              case GameEvent.TechPrerequisiteMissingTag =>
                 val tp: GameEvent.TechPrerequisiteMissing = evt.asInstanceOf[GameEvent.TechPrerequisiteMissing]
                 if tp.playerId == controlledPlayer then
                   val reqName: String = rules.specOf(tp.requiredKind).map(_.name).getOrElse("Tech")
                   toastState = Some((s"Requires $reqName!", nowSys + ToastLifetimeNanos))
-              case GameEvent.TagPlacementBlocked =>
+              case GameEvent.PlacementBlockedTag =>
                 val pb: GameEvent.PlacementBlocked = evt.asInstanceOf[GameEvent.PlacementBlocked]
                 if pb.playerId == controlledPlayer then
                   toastState = Some(("Cannot build there!", nowSys + ToastLifetimeNanos))
@@ -659,7 +659,7 @@ object JavaFxClient:
 
           val netStatusOpt: Option[NetworkStatus] = latestNetRef.get().nn
           val showWaitOverlay: Boolean = netStatusOpt match
-            case Some(st) if st.tag == NetworkStatus.TagWaitingForTurn =>
+            case Some(st) if st.tag == NetworkStatus.WaitingForTurnTag =>
               val waitTick: Long = st.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
               val since: Long = waitingSinceTick match
                 case Some((prevTick, prevSince)) if prevTick == waitTick => prevSince
@@ -890,7 +890,7 @@ object JavaFxClient:
           var (prevSx, prevSy) = camera.worldToScreen(startWx, startWy)
           ordersToDraw.foreach: order =>
             (order.tag: @switch) match
-              case UnitOrder.TagMoveTo =>
+              case UnitOrder.MoveToTag =>
                 val target: Vec2 = order.asInstanceOf[UnitOrder.MoveTo].target
                 gc.setStroke(OrderLineColor)
                 gc.setFill(OrderLineColor)
@@ -900,7 +900,7 @@ object JavaFxClient:
                 gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, wpDiam, wpDiam)
                 prevSx = nextSx
                 prevSy = nextSy
-              case UnitOrder.TagAttackMove =>
+              case UnitOrder.AttackMoveTag =>
                 val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
                 gc.setStroke(AttackOrderLineColor)
                 gc.setFill(AttackOrderLineColor)
@@ -910,7 +910,7 @@ object JavaFxClient:
                 gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, wpDiam, wpDiam)
                 prevSx = nextSx
                 prevSy = nextSy
-              case UnitOrder.TagAttack =>
+              case UnitOrder.AttackTag =>
                 val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
                 frame.current.entityOf(targetId).foreach: targetBase =>
                   gc.setStroke(AttackOrderLineColor)
@@ -919,7 +919,7 @@ object JavaFxClient:
                   gc.strokeLine(prevSx, prevSy, nextSx, nextSy)
                   prevSx = nextSx
                   prevSy = nextSy
-              case UnitOrder.TagGather =>
+              case UnitOrder.GatherTag =>
                 val resourceId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
                 frame.current.entityOf(resourceId).foreach: resBase =>
                   gc.setStroke(GatherRallyLineColor)
@@ -931,7 +931,7 @@ object JavaFxClient:
                   gc.fillOval(nextSx - WaypointRadiusPx, nextSy - WaypointRadiusPx, wpDiam, wpDiam)
                   prevSx = nextSx
                   prevSy = nextSy
-              case UnitOrder.TagPatrol =>
+              case UnitOrder.PatrolTag =>
                 val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
                 gc.setStroke(PatrolOrderLineColor)
                 gc.setFill(PatrolOrderLineColor)
@@ -945,7 +945,7 @@ object JavaFxClient:
                   gc.fillOval(retSx - WaypointRadiusPx, retSy - WaypointRadiusPx, wpDiam, wpDiam)
                 prevSx = nextSx
                 prevSy = nextSy
-              case UnitOrder.TagStop | UnitOrder.TagBuild | UnitOrder.TagHoldPosition => ()
+              case UnitOrder.StopTag | UnitOrder.BuildTag | UnitOrder.HoldPositionTag => ()
               case other => throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
   end drawOrderLines
 
@@ -1240,8 +1240,8 @@ object JavaFxClient:
         armedTargetOrder match
           case Some(mode) =>
             (mode.tag: @switch) match
-              case ArmedTargetOrder.TagAttackMove => " [A-MOVE]"
-              case ArmedTargetOrder.TagPatrol     => " [PATROL]"
+              case ArmedTargetOrder.AttackMoveTag => " [A-MOVE]"
+              case ArmedTargetOrder.PatrolTag     => " [PATROL]"
               case other => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
           case None => ""
     val fogTag: String = if fogEnabled then "Fog:ON" else "Fog:OFF"
@@ -1249,12 +1249,12 @@ object JavaFxClient:
 
     networkStatus.foreach: st =>
       val effectiveStatus: NetworkStatus =
-        if st.tag == NetworkStatus.TagWaitingForTurn && !showWaitOverlay then NetworkStatus.Running
+        if st.tag == NetworkStatus.WaitingForTurnTag && !showWaitOverlay then NetworkStatus.Running
         else st
       val badgeColor: Color = (effectiveStatus.tag: @switch) match
-        case NetworkStatus.TagRunning        => SelectionColor
-        case NetworkStatus.TagWaitingForTurn => WarningColor
-        case NetworkStatus.TagDesynced | NetworkStatus.TagDisconnected => Player2Color
+        case NetworkStatus.RunningTag        => SelectionColor
+        case NetworkStatus.WaitingForTurnTag => WarningColor
+        case NetworkStatus.DesyncedTag | NetworkStatus.DisconnectedTag => Player2Color
         case _                               => HudHintColor
       drawSegment(WorldPicking.formatNetBadge(effectiveStatus), badgeColor)
 
@@ -1275,18 +1275,18 @@ object JavaFxClient:
     showWaitOverlay: Boolean,
   ): Unit =
     val overlayOpt: Option[(String, Color)] = (status.tag: @switch) match
-      case NetworkStatus.TagWaitingForTurn =>
+      case NetworkStatus.WaitingForTurnTag =>
         if showWaitOverlay then
           val waitTick: Long = status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
           Some((s"Waiting for opponent (tick $waitTick)...", WarningColor))
         else None
-      case NetworkStatus.TagDesynced =>
+      case NetworkStatus.DesyncedTag =>
         val desyncTick: Long = status.asInstanceOf[NetworkStatus.Desynced].tick.value
         Some((s"DESYNC DETECTED at tick $desyncTick", Player2Color))
-      case NetworkStatus.TagDisconnected =>
+      case NetworkStatus.DisconnectedTag =>
         val reason: String = status.asInstanceOf[NetworkStatus.Disconnected].reason
         Some((s"DISCONNECTED: $reason", Player2Color))
-      case NetworkStatus.TagConnecting | NetworkStatus.TagInLobby | NetworkStatus.TagRunning =>
+      case NetworkStatus.ConnectingTag | NetworkStatus.InLobbyTag | NetworkStatus.RunningTag =>
         None
       case other =>
         throw IllegalStateException(s"Unhandled NetworkStatus tag: $other")

@@ -136,27 +136,27 @@ final class RoomManager[F[_]: { Sync as sync }] private (
   /** Handles one decoded `ClientMessage` from `connId` and dispatches resulting outbound frames. */
   def handleMessage(connId: ConnectionId, message: ClientMessage): F[Unit] =
     (message.tag: @switch) match
-      case ClientMessage.TagPing =>
+      case ClientMessage.PingTag =>
         val ping: ClientMessage.Ping = message.asInstanceOf[ClientMessage.Ping]
         sendTo(connId, ServerMessage.Pong(ping.nonce))
 
-      case ClientMessage.TagHello =>
+      case ClientMessage.HelloTag =>
         val hello: ClientMessage.Hello = message.asInstanceOf[ClientMessage.Hello]
         handleHello(connId, hello)
 
-      case ClientMessage.TagCreateRoom =>
+      case ClientMessage.CreateRoomTag =>
         val create: ClientMessage.CreateRoom = message.asInstanceOf[ClientMessage.CreateRoom]
         handleCreateRoom(connId, create)
 
-      case ClientMessage.TagJoinRoom =>
+      case ClientMessage.JoinRoomTag =>
         val join: ClientMessage.JoinRoom = message.asInstanceOf[ClientMessage.JoinRoom]
         handleJoinRoom(connId, join)
 
-      case ClientMessage.TagSetReady =>
+      case ClientMessage.SetReadyTag =>
         val ready: ClientMessage.SetReady = message.asInstanceOf[ClientMessage.SetReady]
         handleSetReady(connId, ready)
 
-      case ClientMessage.TagSubmitTurn =>
+      case ClientMessage.SubmitTurnTag =>
         val turn: ClientMessage.SubmitTurn = message.asInstanceOf[ClientMessage.SubmitTurn]
         handleSubmitTurn(connId, turn)
 

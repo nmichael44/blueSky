@@ -65,7 +65,7 @@ object FxMinimap:
           rect,
         )
         val color: Color =
-          if resNode.kind.tag == ResourceKind.TagMinerals then MineralBlipColor else GasBlipColor
+          if resNode.kind.tag == ResourceKind.MineralsTag then MineralBlipColor else GasBlipColor
         gc.setFill(color)
         gc.fillRect(mx - ResourceBlipSize * 0.5, my - ResourceBlipSize * 0.5, ResourceBlipSize, ResourceBlipSize)
 

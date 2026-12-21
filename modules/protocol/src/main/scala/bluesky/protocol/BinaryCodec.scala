@@ -9,44 +9,44 @@ import scala.annotation.switch
 
 /** Structured failure returned when decoding a malformed or unsupported wire frame. */
 enum CodecError(val tag: Int, val message: String):
-  case EmptyFrame extends CodecError(CodecError.TagEmptyFrame, "Frame payload is empty")
+  case EmptyFrame extends CodecError(CodecError.EmptyFrameTag, "Frame payload is empty")
   case FrameTooLarge(size: Int, maxAllowed: Int)
-      extends CodecError(CodecError.TagFrameTooLarge, s"Frame size $size exceeds maximum allowed $maxAllowed bytes")
+      extends CodecError(CodecError.FrameTooLargeTag, s"Frame size $size exceeds maximum allowed $maxAllowed bytes")
   case NegativeLength(length: Int)
-      extends CodecError(CodecError.TagNegativeLength, s"Negative length prefix: $length")
+      extends CodecError(CodecError.NegativeLengthTag, s"Negative length prefix: $length")
   case FrameLengthMismatch(expected: Int, actual: Int)
       extends CodecError(
-        CodecError.TagFrameLengthMismatch,
+        CodecError.FrameLengthMismatchTag,
         s"Frame length header $expected does not match payload size $actual",
       )
   case CollectionTooLarge(size: Int, maxAllowed: Int)
-      extends CodecError(CodecError.TagCollectionTooLarge, s"Collection size $size exceeds maximum allowed $maxAllowed")
+      extends CodecError(CodecError.CollectionTooLargeTag, s"Collection size $size exceeds maximum allowed $maxAllowed")
   case UnknownTag(context: String, unknownTag: Int)
-      extends CodecError(CodecError.TagUnknownTag, s"Unknown $context tag: $unknownTag")
+      extends CodecError(CodecError.UnknownTagTag, s"Unknown $context tag: $unknownTag")
   case UnexpectedEof(context: String)
-      extends CodecError(CodecError.TagUnexpectedEof, s"Unexpected end of input while reading $context")
+      extends CodecError(CodecError.UnexpectedEofTag, s"Unexpected end of input while reading $context")
   case TrailingBytes(remaining: Int)
-      extends CodecError(CodecError.TagTrailingBytes, s"Unexpected $remaining trailing bytes in frame")
+      extends CodecError(CodecError.TrailingBytesTag, s"Unexpected $remaining trailing bytes in frame")
   case InvalidMagic
-      extends CodecError(CodecError.TagInvalidMagic, "Invalid replay file header magic (expected 'BSRP')")
+      extends CodecError(CodecError.InvalidMagicTag, "Invalid replay file header magic (expected 'BSRP')")
   case UnsupportedFormatVersion(found: Int, expected: Int)
       extends CodecError(
-        CodecError.TagUnsupportedFormatVersion,
+        CodecError.UnsupportedFormatVersionTag,
         s"Unsupported replay format version $found (expected $expected)",
       )
 end CodecError
 
 object CodecError:
-  inline val TagEmptyFrame = 0
-  inline val TagFrameTooLarge = 1
-  inline val TagNegativeLength = 2
-  inline val TagFrameLengthMismatch = 3
-  inline val TagCollectionTooLarge = 4
-  inline val TagUnknownTag = 5
-  inline val TagUnexpectedEof = 6
-  inline val TagTrailingBytes = 7
-  inline val TagInvalidMagic = 8
-  inline val TagUnsupportedFormatVersion = 9
+  inline val EmptyFrameTag = 0
+  inline val FrameTooLargeTag = 1
+  inline val NegativeLengthTag = 2
+  inline val FrameLengthMismatchTag = 3
+  inline val CollectionTooLargeTag = 4
+  inline val UnknownTagTag = 5
+  inline val UnexpectedEofTag = 6
+  inline val TrailingBytesTag = 7
+  inline val InvalidMagicTag = 8
+  inline val UnsupportedFormatVersionTag = 9
 end CodecError
 
 /** Pure, deterministic, length-prefixed big-endian binary codec for BlueSky wire messages.
@@ -69,8 +69,8 @@ object BinaryCodec:
   private inline val MinSlotBytes = 9
   private[protocol] inline val MinCommandBytes = 13
   private inline val HashEntryBytes = 12
-  private[protocol] inline val TagNone = 0
-  private[protocol] inline val TagSome = 1
+  private[protocol] inline val NoneTag = 0
+  private[protocol] inline val SomeTag = 1
   private inline val InitialBufferBytes = 128
   private inline val ByteMask = 0xff
   private inline val UnsignedIntMask = 0xffffffffL
@@ -274,8 +274,8 @@ object BinaryCodec:
     def readOptionLong(context: String): Either[CodecError, Option[Long]] =
       readUnsignedByte(context).flatMap: tag =>
         (tag: @switch) match
-          case TagNone => RightNone
-          case TagSome => readLong(context).map(Some(_))
+          case NoneTag => RightNone
+          case SomeTag => readLong(context).map(Some(_))
           case other   => Left(CodecError.UnknownTag("Option[Long]", other))
     end readOptionLong
 
@@ -324,36 +324,36 @@ object BinaryCodec:
   private def writeClientMessage(out: DataOutputStream, message: ClientMessage): Unit =
     out.writeByte(message.tag)
     (message.tag: @switch) match
-      case ClientMessage.TagHello =>
+      case ClientMessage.HelloTag =>
         val m: ClientMessage.Hello = message.asInstanceOf[ClientMessage.Hello]
         out.writeInt(m.protocolVersion)
         writeString(out, m.playerName)
         out.writeLong(m.rulesHash)
 
-      case ClientMessage.TagCreateRoom =>
+      case ClientMessage.CreateRoomTag =>
         val m: ClientMessage.CreateRoom = message.asInstanceOf[ClientMessage.CreateRoom]
         writeString(out, m.scenarioId)
         out.writeInt(m.maxPlayers)
 
-      case ClientMessage.TagJoinRoom =>
+      case ClientMessage.JoinRoomTag =>
         val m: ClientMessage.JoinRoom = message.asInstanceOf[ClientMessage.JoinRoom]
         writeString(out, m.roomCode.value)
 
-      case ClientMessage.TagSetReady =>
+      case ClientMessage.SetReadyTag =>
         val m: ClientMessage.SetReady = message.asInstanceOf[ClientMessage.SetReady]
         out.writeBoolean(m.ready)
 
-      case ClientMessage.TagSubmitTurn =>
+      case ClientMessage.SubmitTurnTag =>
         val m: ClientMessage.SubmitTurn = message.asInstanceOf[ClientMessage.SubmitTurn]
         out.writeLong(m.tick.value)
         writeVector(out, m.commands)(writePlayerCommand)
         m.stateHash match
-          case None => out.writeByte(TagNone)
+          case None => out.writeByte(NoneTag)
           case Some(hash) =>
-            out.writeByte(TagSome)
+            out.writeByte(SomeTag)
             out.writeLong(hash)
 
-      case ClientMessage.TagPing =>
+      case ClientMessage.PingTag =>
         val m: ClientMessage.Ping = message.asInstanceOf[ClientMessage.Ping]
         out.writeLong(m.nonce)
 
@@ -364,12 +364,12 @@ object BinaryCodec:
   private def readClientMessage(in: ByteReader): Either[CodecError, ClientMessage] =
     in.readUnsignedByte("ClientMessage tag").flatMap: tag =>
       (tag: @switch) match
-        case ClientMessage.TagHello      => readHello(in)
-        case ClientMessage.TagCreateRoom => readCreateRoom(in)
-        case ClientMessage.TagJoinRoom   => readJoinRoom(in)
-        case ClientMessage.TagSetReady   => readSetReady(in)
-        case ClientMessage.TagSubmitTurn => readSubmitTurn(in)
-        case ClientMessage.TagPing       => readPing(in)
+        case ClientMessage.HelloTag      => readHello(in)
+        case ClientMessage.CreateRoomTag => readCreateRoom(in)
+        case ClientMessage.JoinRoomTag   => readJoinRoom(in)
+        case ClientMessage.SetReadyTag   => readSetReady(in)
+        case ClientMessage.SubmitTurnTag => readSubmitTurn(in)
+        case ClientMessage.PingTag       => readPing(in)
         case other                       => Left(CodecError.UnknownTag("ClientMessage", other))
   end readClientMessage
 
@@ -413,16 +413,16 @@ object BinaryCodec:
   private def writeServerMessage(out: DataOutputStream, message: ServerMessage): Unit =
     out.writeByte(message.tag)
     (message.tag: @switch) match
-      case ServerMessage.TagWelcome =>
+      case ServerMessage.WelcomeTag =>
         val m: ServerMessage.Welcome = message.asInstanceOf[ServerMessage.Welcome]
         out.writeInt(m.protocolVersion)
 
-      case ServerMessage.TagRoomCreated =>
+      case ServerMessage.RoomCreatedTag =>
         val m: ServerMessage.RoomCreated = message.asInstanceOf[ServerMessage.RoomCreated]
         writeString(out, m.roomCode.value)
         out.writeInt(m.assignedPlayerId.value)
 
-      case ServerMessage.TagRoomUpdated =>
+      case ServerMessage.RoomUpdatedTag =>
         val m: ServerMessage.RoomUpdated = message.asInstanceOf[ServerMessage.RoomUpdated]
         writeString(out, m.roomCode.value)
         writeString(out, m.scenarioId)
@@ -432,7 +432,7 @@ object BinaryCodec:
           writeString(o, slot.playerName)
           o.writeBoolean(slot.ready)
 
-      case ServerMessage.TagMatchStart =>
+      case ServerMessage.MatchStartTag =>
         val m: ServerMessage.MatchStart = message.asInstanceOf[ServerMessage.MatchStart]
         writeString(out, m.roomCode.value)
         writeString(out, m.scenarioId)
@@ -443,28 +443,28 @@ object BinaryCodec:
         out.writeInt(m.inputDelayTicks)
         out.writeInt(m.hashIntervalTicks)
 
-      case ServerMessage.TagTurnBundle =>
+      case ServerMessage.TurnBundleTag =>
         val m: ServerMessage.TurnBundle = message.asInstanceOf[ServerMessage.TurnBundle]
         out.writeLong(m.tick.value)
         writeVector(out, m.commands)(writePlayerCommand)
 
-      case ServerMessage.TagDesyncDetected =>
+      case ServerMessage.DesyncDetectedTag =>
         val m: ServerMessage.DesyncDetected = message.asInstanceOf[ServerMessage.DesyncDetected]
         out.writeLong(m.tick.value)
         writeVector(out, m.hashesByPlayer): (o, entry) =>
           o.writeInt(entry._1.value)
           o.writeLong(entry._2)
 
-      case ServerMessage.TagPlayerDisconnected =>
+      case ServerMessage.PlayerDisconnectedTag =>
         val m: ServerMessage.PlayerDisconnected = message.asInstanceOf[ServerMessage.PlayerDisconnected]
         out.writeInt(m.playerId.value)
         out.writeByte(m.reason.tag)
 
-      case ServerMessage.TagPong =>
+      case ServerMessage.PongTag =>
         val m: ServerMessage.Pong = message.asInstanceOf[ServerMessage.Pong]
         out.writeLong(m.nonce)
 
-      case ServerMessage.TagProtocolError =>
+      case ServerMessage.ProtocolErrorTag =>
         val m: ServerMessage.ProtocolError = message.asInstanceOf[ServerMessage.ProtocolError]
         out.writeInt(m.code)
         writeString(out, m.message)
@@ -476,15 +476,15 @@ object BinaryCodec:
   private def readServerMessage(in: ByteReader): Either[CodecError, ServerMessage] =
     in.readUnsignedByte("ServerMessage tag").flatMap: tag =>
       (tag: @switch) match
-        case ServerMessage.TagWelcome            => readWelcome(in)
-        case ServerMessage.TagRoomCreated        => readRoomCreated(in)
-        case ServerMessage.TagRoomUpdated        => readRoomUpdated(in)
-        case ServerMessage.TagMatchStart         => readMatchStart(in)
-        case ServerMessage.TagTurnBundle         => readTurnBundle(in)
-        case ServerMessage.TagDesyncDetected     => readDesyncDetected(in)
-        case ServerMessage.TagPlayerDisconnected => readPlayerDisconnected(in)
-        case ServerMessage.TagPong               => readPong(in)
-        case ServerMessage.TagProtocolError      => readProtocolError(in)
+        case ServerMessage.WelcomeTag            => readWelcome(in)
+        case ServerMessage.RoomCreatedTag        => readRoomCreated(in)
+        case ServerMessage.RoomUpdatedTag        => readRoomUpdated(in)
+        case ServerMessage.MatchStartTag         => readMatchStart(in)
+        case ServerMessage.TurnBundleTag         => readTurnBundle(in)
+        case ServerMessage.DesyncDetectedTag     => readDesyncDetected(in)
+        case ServerMessage.PlayerDisconnectedTag => readPlayerDisconnected(in)
+        case ServerMessage.PongTag               => readPong(in)
+        case ServerMessage.ProtocolErrorTag      => readProtocolError(in)
         case other                               => Left(CodecError.UnknownTag("ServerMessage", other))
   end readServerMessage
 
@@ -594,39 +594,39 @@ object BinaryCodec:
   private def writeCommandPayload(out: DataOutputStream, payload: CommandPayload): Unit =
     out.writeByte(payload.tag)
     (payload.tag: @switch) match
-      case CommandPayload.TagSpawnUnit =>
+      case CommandPayload.SpawnUnitTag =>
         val p: CommandPayload.SpawnUnit = payload.asInstanceOf[CommandPayload.SpawnUnit]
         out.writeInt(p.kind.value)
         writeVec2(out, p.position)
 
-      case CommandPayload.TagSpawnResourceNode =>
+      case CommandPayload.SpawnResourceNodeTag =>
         val p: CommandPayload.SpawnResourceNode = payload.asInstanceOf[CommandPayload.SpawnResourceNode]
         out.writeByte(p.kind.tag)
         writeVec2(out, p.position)
         out.writeInt(p.amount)
 
-      case CommandPayload.TagIssueOrder =>
+      case CommandPayload.IssueOrderTag =>
         val p: CommandPayload.IssueOrder = payload.asInstanceOf[CommandPayload.IssueOrder]
         writeVector(out, p.entityIds)((o, eid) => o.writeInt(eid.value))
         writeUnitOrder(out, p.order)
         out.writeBoolean(p.queued)
 
-      case CommandPayload.TagStopUnits =>
+      case CommandPayload.StopUnitsTag =>
         val p: CommandPayload.StopUnits = payload.asInstanceOf[CommandPayload.StopUnits]
         writeVector(out, p.entityIds)((o, eid) => o.writeInt(eid.value))
 
-      case CommandPayload.TagTrainUnit =>
+      case CommandPayload.TrainUnitTag =>
         val p: CommandPayload.TrainUnit = payload.asInstanceOf[CommandPayload.TrainUnit]
         out.writeInt(p.buildingId.value)
         out.writeInt(p.unitKind.value)
 
-      case CommandPayload.TagPlaceBuilding =>
+      case CommandPayload.PlaceBuildingTag =>
         val p: CommandPayload.PlaceBuilding = payload.asInstanceOf[CommandPayload.PlaceBuilding]
         out.writeInt(p.workerId.value)
         out.writeInt(p.buildingKind.value)
         writeTileCoord(out, p.anchor)
 
-      case CommandPayload.TagDebugDealDamage =>
+      case CommandPayload.DebugDealDamageTag =>
         val p: CommandPayload.DebugDealDamage = payload.asInstanceOf[CommandPayload.DebugDealDamage]
         out.writeInt(p.target.value)
         out.writeLong(p.amount.raw)
@@ -638,13 +638,13 @@ object BinaryCodec:
   private def readCommandPayload(in: ByteReader): Either[CodecError, CommandPayload] =
     in.readUnsignedByte("CommandPayload tag").flatMap: tag =>
       (tag: @switch) match
-        case CommandPayload.TagSpawnUnit         => readSpawnUnit(in)
-        case CommandPayload.TagSpawnResourceNode => readSpawnResourceNode(in)
-        case CommandPayload.TagIssueOrder        => readIssueOrder(in)
-        case CommandPayload.TagStopUnits         => readStopUnits(in)
-        case CommandPayload.TagTrainUnit         => readTrainUnit(in)
-        case CommandPayload.TagPlaceBuilding     => readPlaceBuilding(in)
-        case CommandPayload.TagDebugDealDamage   => readDebugDealDamage(in)
+        case CommandPayload.SpawnUnitTag         => readSpawnUnit(in)
+        case CommandPayload.SpawnResourceNodeTag => readSpawnResourceNode(in)
+        case CommandPayload.IssueOrderTag        => readIssueOrder(in)
+        case CommandPayload.StopUnitsTag         => readStopUnits(in)
+        case CommandPayload.TrainUnitTag         => readTrainUnit(in)
+        case CommandPayload.PlaceBuildingTag     => readPlaceBuilding(in)
+        case CommandPayload.DebugDealDamageTag   => readDebugDealDamage(in)
         case other                               => Left(CodecError.UnknownTag("CommandPayload", other))
   end readCommandPayload
 
@@ -701,27 +701,27 @@ object BinaryCodec:
   private def writeUnitOrder(out: DataOutputStream, order: UnitOrder): Unit =
     out.writeByte(order.tag)
     (order.tag: @switch) match
-      case UnitOrder.TagStop => ()
-      case UnitOrder.TagMoveTo =>
+      case UnitOrder.StopTag => ()
+      case UnitOrder.MoveToTag =>
         writeVec2(out, order.asInstanceOf[UnitOrder.MoveTo].target)
-      case UnitOrder.TagAttack =>
+      case UnitOrder.AttackTag =>
         out.writeInt(order.asInstanceOf[UnitOrder.Attack].targetId.value)
-      case UnitOrder.TagAttackMove =>
+      case UnitOrder.AttackMoveTag =>
         writeVec2(out, order.asInstanceOf[UnitOrder.AttackMove].target)
-      case UnitOrder.TagGather =>
+      case UnitOrder.GatherTag =>
         out.writeInt(order.asInstanceOf[UnitOrder.Gather].resourceId.value)
-      case UnitOrder.TagBuild =>
+      case UnitOrder.BuildTag =>
         val b: UnitOrder.Build = order.asInstanceOf[UnitOrder.Build]
         out.writeInt(b.buildingKind.value)
         writeTileCoord(out, b.anchor)
-      case UnitOrder.TagHoldPosition => ()
-      case UnitOrder.TagPatrol =>
+      case UnitOrder.HoldPositionTag => ()
+      case UnitOrder.PatrolTag =>
         val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
         writeVec2(out, p.target)
         p.returnPoint match
-          case None => out.writeByte(TagNone)
+          case None => out.writeByte(NoneTag)
           case Some(origin) =>
-            out.writeByte(TagSome)
+            out.writeByte(SomeTag)
             writeVec2(out, origin)
       case other =>
         throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
@@ -730,14 +730,14 @@ object BinaryCodec:
   private def readUnitOrder(in: ByteReader): Either[CodecError, UnitOrder] =
     in.readUnsignedByte("UnitOrder tag").flatMap: tag =>
       (tag: @switch) match
-        case UnitOrder.TagStop         => RightUnitOrderStop
-        case UnitOrder.TagMoveTo       => readMoveToOrder(in)
-        case UnitOrder.TagAttack       => readAttackOrder(in)
-        case UnitOrder.TagAttackMove   => readAttackMoveOrder(in)
-        case UnitOrder.TagGather       => readGatherOrder(in)
-        case UnitOrder.TagBuild        => readBuildOrder(in)
-        case UnitOrder.TagHoldPosition => RightUnitOrderHoldPosition
-        case UnitOrder.TagPatrol       => readPatrolOrder(in)
+        case UnitOrder.StopTag         => RightUnitOrderStop
+        case UnitOrder.MoveToTag       => readMoveToOrder(in)
+        case UnitOrder.AttackTag       => readAttackOrder(in)
+        case UnitOrder.AttackMoveTag   => readAttackMoveOrder(in)
+        case UnitOrder.GatherTag       => readGatherOrder(in)
+        case UnitOrder.BuildTag        => readBuildOrder(in)
+        case UnitOrder.HoldPositionTag => RightUnitOrderHoldPosition
+        case UnitOrder.PatrolTag       => readPatrolOrder(in)
         case other                     => Left(CodecError.UnknownTag("UnitOrder", other))
   end readUnitOrder
 
@@ -774,26 +774,26 @@ object BinaryCodec:
   private def readOptionVec2(in: ByteReader, context: String): Either[CodecError, Option[Vec2]] =
     in.readUnsignedByte(context).flatMap: tag =>
       (tag: @switch) match
-        case TagNone => RightNoneVec2
-        case TagSome => in.readVec2(context).map(Some(_))
+        case NoneTag => RightNoneVec2
+        case SomeTag => in.readVec2(context).map(Some(_))
         case other   => Left(CodecError.UnknownTag("Option[Vec2]", other))
   end readOptionVec2
 
   private def readResourceKind(in: ByteReader): Either[CodecError, ResourceKind] =
     in.readUnsignedByte("ResourceKind tag").flatMap: tag =>
       (tag: @switch) match
-        case ResourceKind.TagMinerals => RightMinerals
-        case ResourceKind.TagGas      => RightGas
+        case ResourceKind.MineralsTag => RightMinerals
+        case ResourceKind.GasTag      => RightGas
         case other                    => Left(CodecError.UnknownTag("ResourceKind", other))
   end readResourceKind
 
   private def readDisconnectReason(in: ByteReader): Either[CodecError, DisconnectReason] =
     in.readUnsignedByte("DisconnectReason tag").flatMap: tag =>
       (tag: @switch) match
-        case DisconnectReason.TagClientClosed  => RightClientClosed
-        case DisconnectReason.TagTurnTimeout   => RightTurnTimeout
-        case DisconnectReason.TagProtocolError => RightProtocolError
-        case DisconnectReason.TagRoomClosed    => RightRoomClosed
+        case DisconnectReason.ClientClosedTag  => RightClientClosed
+        case DisconnectReason.TurnTimeoutTag   => RightTurnTimeout
+        case DisconnectReason.ProtocolErrorTag => RightProtocolError
+        case DisconnectReason.RoomClosedTag    => RightRoomClosed
         case other                             => Left(CodecError.UnknownTag("DisconnectReason", other))
   end readDisconnectReason
 

@@ -74,9 +74,9 @@ object ReplayCodec:
     out.writeLong(replay.totalTicks)
     replay.finalStateHash match
       case None =>
-        out.writeByte(BinaryCodec.TagNone)
+        out.writeByte(BinaryCodec.NoneTag)
       case Some(hash) =>
-        out.writeByte(BinaryCodec.TagSome)
+        out.writeByte(BinaryCodec.SomeTag)
         out.writeLong(hash)
 
     val sortedTurns: Vector[(Tick, Vector[PlayerCommand])] =
