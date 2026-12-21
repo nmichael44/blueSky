@@ -203,4 +203,20 @@ final class CommandCardSuite extends FunSuite:
       ),
     )
 
+  test("mixed selection of combat units + worker + barracks prioritizes Squad Attack-Move card"):
+    val empty: GameState =
+      GameState.initial(1L, Vector(PlayerState(player1, minerals = 200, gas = 0, supplyUsed = 0, supplyCap = 20)))
+    val (state, _) = Simulation.step(
+      empty,
+      Vector(
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(6, 6))),
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(7, 6))),
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10))),
+      ),
+      rules,
+    )
+    val (header, btns) = CommandCard.buttonsFor(state, rules, player1, Set(EntityId(1), EntityId(2), EntityId(3)), None)
+    assertEquals(header, "Squad (3)")
+    assert(btns.exists(b => b.hotkey == UiKey.A && b.action == CardAction.ArmAttackMove))
+
 end CommandCardSuite

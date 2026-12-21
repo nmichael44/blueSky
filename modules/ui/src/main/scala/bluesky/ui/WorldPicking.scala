@@ -2,6 +2,7 @@ package bluesky.ui
 
 import bluesky.core.math.Fixed
 import bluesky.core.model.{ EntityId, GameState, PlayerId }
+import bluesky.core.world.VisionGrid
 import bluesky.engine.NetworkStatus
 import scala.annotation.switch
 
@@ -34,7 +35,11 @@ object WorldPicking:
     hit.toSet
   end selectSingleAt
 
-  /** Selects all friendly entities whose world centers lie inside the screen drag box `(x0, y0)..(x1, y1)`. */
+  /** Selects friendly entities inside screen drag box `(x0, y0)..(x1, y1)`.
+    *
+    * Follows standard RTS priority: if any mobile units are inside the box, only mobile units are selected;
+    * buildings are selected by a drag box only when no mobile units are enclosed.
+    */
   def selectInBox(
     x0: Double,
     y0: Double,
@@ -46,23 +51,36 @@ object WorldPicking:
   ): Set[EntityId] =
     val (wx0, wy0) = camera.screenToWorld(math.min(x0, x1), math.min(y0, y1))
     val (wx1, wy1) = camera.screenToWorld(math.max(x0, x1), math.max(y0, y1))
+    val units = Set.newBuilder[EntityId]
+    val buildings = Set.newBuilder[EntityId]
+    var hasUnits: Boolean = false
+    state.entities.foreach: (id, base) =>
+      if base.owner == player && !base.spec.isResource then
+        val ex: Double = base.transform.position.x.toDouble
+        val ey: Double = base.transform.position.y.toDouble
+        if ex >= wx0 && ex <= wx1 && ey >= wy0 && ey <= wy1 then
+          if base.spec.isBuilding then buildings += EntityId(id)
+          else
+            hasUnits = true
+            units += EntityId(id)
+    if hasUnits then units.result() else buildings.result()
+  end selectInBox
+
+  /** Returns the closest visible enemy entity under world coordinate `(wx, wy)`, if within its padded radius. */
+  def findEnemyAt(
+    wx: Double,
+    wy: Double,
+    state: GameState,
+    player: PlayerId,
+    visionOpt: Option[VisionGrid],
+  ): Option[EntityId] =
     state.entities.iterator
       .collect:
         case (id, base)
-            if base.owner == player &&
-              base.transform.position.x.toDouble >= wx0 &&
-              base.transform.position.x.toDouble <= wx1 &&
-              base.transform.position.y.toDouble >= wy0 &&
-              base.transform.position.y.toDouble <= wy1 =>
-          EntityId(id)
-      .toSet
-  end selectInBox
-
-  /** Returns the closest enemy entity under world coordinate `(wx, wy)`, if within its padded radius. */
-  def findEnemyAt(wx: Double, wy: Double, state: GameState, player: PlayerId): Option[EntityId] =
-    state.entities.iterator
-      .collect:
-        case (id, base) if !base.owner.isNeutral && base.owner != player =>
+            if !base.owner.isNeutral && base.owner != player &&
+              visionOpt.forall(v =>
+                v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt),
+              ) =>
           val dx: Double = base.transform.position.x.toDouble - wx
           val dy: Double = base.transform.position.y.toDouble - wy
           val pickR: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles

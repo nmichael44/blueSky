@@ -111,109 +111,114 @@ object CommandCard:
 
         if selectedOwned.isEmpty then ("No Selection", Vector.empty)
         else
+          val hasCombatUnits: Boolean = selectedOwned.exists((_, _, spec) => !spec.isBuilding && !spec.isWorker)
+          val hasWorkers: Boolean = selectedOwned.exists((_, _, spec) => spec.isWorker)
           val completedProducerOpt: Option[(EntityId, EntityBase, UnitSpec)] =
             selectedOwned.find: (id, _, spec) =>
               spec.isBuilding && spec.trainableKinds.nonEmpty && !state.underConstruction.contains(id.value)
 
-          val workerOpt: Option[(EntityId, EntityBase, UnitSpec)] =
-            selectedOwned.find((_, _, spec) => spec.isWorker)
-
-          completedProducerOpt match
-            case Some((_, _, bSpec)) =>
-              val trainButtons: Vector[CardButton] =
-                bSpec.trainableKinds.zip(SlotHotkeys).flatMap:
-                  case (uKind, (key, keyLabel)) =>
-                    rules.specOf(uKind).map: uSpec =>
-                      val (enabled, note) = checkTrainAvailability(state, rules, controlledPlayer, playerOpt, uSpec)
-                      CardButton(
-                        hotkey = key,
-                        hotkeyLabel = keyLabel,
-                        title = shortName(uSpec.name),
-                        costLabel = formatCost(uSpec.mineralCost, uSpec.gasCost),
-                        statusNote = note,
-                        enabled = enabled,
-                        action = CardAction.TrainUnit(bSpec.kind, uKind),
-                      )
-              (s"${bSpec.name} (Train)", trainButtons)
-
-            case None =>
-              workerOpt match
-                case Some(_) =>
-                  val buildableSpecs: Vector[UnitSpec] =
-                    rules.unitSpecs.valuesIterator
-                      .filter(_.isBuilding)
-                      .toVector
-                      .sortBy(s => (s.mineralCost, s.gasCost, s.kind.value))
-                  val buildButtons: Vector[CardButton] =
-                    buildableSpecs.zip(SlotHotkeys).map:
-                      case (bSpec, (key, keyLabel)) =>
-                        val (enabled, note) = checkBuildAvailability(state, rules, controlledPlayer, playerOpt, bSpec)
+          if hasCombatUnits then
+            val btns: Vector[CardButton] = Vector(
+              CardButton(
+                UiKey.A,
+                UiKey.A.label,
+                "Attack-Move",
+                "A + LMB",
+                None,
+                enabled = true,
+                CardAction.ArmAttackMove,
+              ),
+              CardButton(
+                UiKey.P,
+                UiKey.P.label,
+                "Patrol",
+                "P + LMB",
+                None,
+                enabled = true,
+                CardAction.ArmPatrol,
+              ),
+              CardButton(
+                UiKey.H,
+                UiKey.H.label,
+                "Hold Pos",
+                "",
+                None,
+                enabled = true,
+                CardAction.HoldPositionSelected,
+              ),
+              CardButton(
+                UiKey.S,
+                UiKey.S.label,
+                "Stop",
+                "",
+                None,
+                enabled = true,
+                CardAction.StopSelected,
+              ),
+            )
+            (s"Squad (${selectedOwned.size})", btns)
+          else
+            completedProducerOpt match
+              case Some((_, _, bSpec)) =>
+                val trainButtons: Vector[CardButton] =
+                  bSpec.trainableKinds.zip(SlotHotkeys).flatMap:
+                    case (uKind, (key, keyLabel)) =>
+                      rules.specOf(uKind).map: uSpec =>
+                        val (enabled, note) = checkTrainAvailability(state, rules, controlledPlayer, playerOpt, uSpec)
                         CardButton(
                           hotkey = key,
                           hotkeyLabel = keyLabel,
-                          title = shortName(bSpec.name),
-                          costLabel = formatCost(bSpec.mineralCost, bSpec.gasCost),
+                          title = shortName(uSpec.name),
+                          costLabel = formatCost(uSpec.mineralCost, uSpec.gasCost),
                           statusNote = note,
                           enabled = enabled,
-                          action = CardAction.EnterBuildMode(bSpec.kind),
+                          action = CardAction.TrainUnit(bSpec.kind, uKind),
                         )
-                  val stopBtn: CardButton = CardButton(
-                    hotkey = UiKey.S,
-                    hotkeyLabel = UiKey.S.label,
-                    title = "Stop",
-                    costLabel = "",
-                    statusNote = None,
-                    enabled = true,
-                    action = CardAction.StopSelected,
-                  )
-                  ("Worker (Build)", buildButtons :+ stopBtn)
+                (s"${bSpec.name} (Train)", trainButtons)
 
-                case None =>
-                  val hasMobile: Boolean = selectedOwned.exists((_, _, s) => !s.isBuilding)
-                  if hasMobile then
-                    val btns: Vector[CardButton] = Vector(
+              case None if hasWorkers =>
+                val buildableSpecs: Vector[UnitSpec] =
+                  rules.unitSpecs.valuesIterator
+                    .filter(_.isBuilding)
+                    .toVector
+                    .sortBy(s => (s.mineralCost, s.gasCost, s.kind.value))
+                val buildButtons: Vector[CardButton] =
+                  buildableSpecs.zip(SlotHotkeys).map:
+                    case (bSpec, (key, keyLabel)) =>
+                      val (enabled, note) = checkBuildAvailability(state, rules, controlledPlayer, playerOpt, bSpec)
                       CardButton(
-                        UiKey.A,
-                        UiKey.A.label,
-                        "Attack-Move",
-                        "A + LMB",
-                        None,
-                        enabled = true,
-                        CardAction.ArmAttackMove,
-                      ),
-                      CardButton(
-                        UiKey.P,
-                        UiKey.P.label,
-                        "Patrol",
-                        "P + LMB",
-                        None,
-                        enabled = true,
-                        CardAction.ArmPatrol,
-                      ),
-                      CardButton(
-                        UiKey.H,
-                        UiKey.H.label,
-                        "Hold Pos",
-                        "",
-                        None,
-                        enabled = true,
-                        CardAction.HoldPositionSelected,
-                      ),
-                      CardButton(
-                        UiKey.S,
-                        UiKey.S.label,
-                        "Stop",
-                        "",
-                        None,
-                        enabled = true,
-                        CardAction.StopSelected,
-                      ),
-                    )
-                    (s"Squad (${selectedOwned.size})", btns)
-                  else
-                    val bName: String = selectedOwned.head._3.name
-                    val constructing: Boolean = state.underConstruction.contains(selectedOwned.head._1.value)
-                    (if constructing then s"$bName (Building...)" else bName, Vector.empty)
+                        hotkey = key,
+                        hotkeyLabel = keyLabel,
+                        title = shortName(bSpec.name),
+                        costLabel = formatCost(bSpec.mineralCost, bSpec.gasCost),
+                        statusNote = note,
+                        enabled = enabled,
+                        action = CardAction.EnterBuildMode(bSpec.kind),
+                      )
+                val attackMoveBtn: CardButton = CardButton(
+                  hotkey = UiKey.A,
+                  hotkeyLabel = UiKey.A.label,
+                  title = "Attack-Move",
+                  costLabel = "A + LMB",
+                  statusNote = None,
+                  enabled = true,
+                  action = CardAction.ArmAttackMove,
+                )
+                val stopBtn: CardButton = CardButton(
+                  hotkey = UiKey.S,
+                  hotkeyLabel = UiKey.S.label,
+                  title = "Stop",
+                  costLabel = "",
+                  statusNote = None,
+                  enabled = true,
+                  action = CardAction.StopSelected,
+                )
+                ("Worker (Build)", buildButtons :+ attackMoveBtn :+ stopBtn)
+
+              case None =>
+                val bName: String = selectedOwned.head._3.name
+                val constructing: Boolean = state.underConstruction.contains(selectedOwned.head._1.value)
+                (if constructing then s"$bName (Building...)" else bName, Vector.empty)
   end buttonsFor
 
   /** Returns `true` if `(screenX, screenY)` lies inside the Command Card panel bounds. */
@@ -286,10 +291,11 @@ object CommandCard:
   end formatCost
 
   private def shortName(name: String): String =
-    if name == "Artillery Tank" then "Tank"
-    else if name == "Command Base" then "Cmd Base"
-    else if name == "Supply Depot" then "Depot"
-    else name
+    name match
+      case "Artillery Tank" => "Tank"
+      case "Command Base"   => "Cmd Base"
+      case "Supply Depot"   => "Depot"
+      case other            => other
   end shortName
 
 end CommandCard
