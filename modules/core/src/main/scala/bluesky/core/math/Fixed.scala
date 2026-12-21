@@ -12,6 +12,7 @@ object Fixed:
   private inline val IntegerBits = 64 - FractionalBits
   private inline val Scale = 1L << FractionalBits
   private inline val ScaleDouble = 65536.0
+  private inline val ScaleFloat = 65536.0f
   private inline val FractionMask = Scale - 1L
   private inline val DivFastMax = Long.MaxValue >> FractionalBits
   private inline val DivFastMin = Long.MinValue >> FractionalBits
@@ -112,6 +113,9 @@ object Fixed:
 
     /** For rendering and debugging display ONLY — never use inside simulation logic. */
     def toDouble: Double = a.toDouble / ScaleDouble
+
+    /** For 32-bit GPU rendering ONLY — never use inside simulation logic. */
+    def toFloat: Float = a.toFloat / ScaleFloat
   end extension
 
   private def mul(a: Long, b: Long): Long =

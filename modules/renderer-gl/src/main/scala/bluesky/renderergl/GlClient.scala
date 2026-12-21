@@ -620,19 +620,19 @@ object GlClient:
         case GameEvent.WeaponFiredTag =>
           val wf: GameEvent.WeaponFired = evt.asInstanceOf[GameEvent.WeaponFired]
           tracers = tracers :+ GlTracer(
-            wf.from.x.toDouble.toFloat,
-            wf.from.y.toDouble.toFloat,
-            wf.to.x.toDouble.toFloat,
-            wf.to.y.toDouble.toFloat,
+            wf.from.x.toFloat,
+            wf.from.y.toFloat,
+            wf.to.x.toFloat,
+            wf.to.y.toFloat,
             nowNanos + TracerLifetimeNanos,
           )
         case GameEvent.ProjectileImpactedTag =>
           val pi: GameEvent.ProjectileImpacted = evt.asInstanceOf[GameEvent.ProjectileImpacted]
           if pi.splashRadius.isPositive then
             splashes = splashes :+ GlSplash(
-              pi.position.x.toDouble.toFloat,
-              pi.position.y.toDouble.toFloat,
-              pi.splashRadius.toDouble.toFloat,
+              pi.position.x.toFloat,
+              pi.position.y.toFloat,
+              pi.splashRadius.toFloat,
               nowNanos,
               nowNanos + SplashLifetimeNanos,
             )

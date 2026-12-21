@@ -38,6 +38,14 @@ object BattlefieldPacker:
   private inline val RingStrokeSplash = 0.14f
   private inline val BorderStrokeBuilding = 0.06f
 
+  private final case class Rgb(r: Float, g: Float, b: Float)
+
+  private val Player1Color: Rgb = Rgb(0.25f, 0.77f, 1.0f)
+  private val Player2Color: Rgb = Rgb(1.0f, 0.36f, 0.36f)
+  private val NeutralColor: Rgb = Rgb(0.82f, 0.82f, 0.47f)
+  private val PlacementOkColor: Rgb = Rgb(0.25f, 0.92f, 0.45f)
+  private val PlacementBlockedColor: Rgb = Rgb(1.0f, 0.28f, 0.28f)
+
   def pack(
     batch: InstanceBatch,
     frame: RenderFrame,
@@ -73,21 +81,21 @@ object BattlefieldPacker:
       visionOpt.forall(v => v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
   end isVisibleTo
 
-  private def teamRgb(owner: PlayerId): (Float, Float, Float) =
+  private def teamRgb(owner: PlayerId): Rgb =
     owner.value match
-      case 1 => (0.25f, 0.77f, 1.0f)
-      case 2 => (1.0f, 0.36f, 0.36f)
-      case _ => (0.82f, 0.82f, 0.47f)
+      case 1 => Player1Color
+      case 2 => Player2Color
+      case _ => NeutralColor
   end teamRgb
 
   private def packResources(batch: InstanceBatch, state: GameState, timeSeconds: Float): Unit =
     state.resources.foreach: (rawId, resNode) =>
       state.entities.get(rawId).foreach: base =>
-        val wx: Float = base.transform.position.x.toDouble.toFloat
-        val wy: Float = base.transform.position.y.toDouble.toFloat
+        val wx: Float = base.transform.position.x.toFloat
+        val wy: Float = base.transform.position.y.toFloat
         val ratio: Float = Math.clamp(resNode.remaining.toFloat / MaxResourceAmount, 0.0f, 1.0f)
         val scale: Float = MinResourceScale + (1.0f - MinResourceScale) * ratio
-        val r: Float = base.transform.radius.toDouble.toFloat * scale
+        val r: Float = base.transform.radius.toFloat * scale
         batch.push(
           wx + GroundShadowOffsetX,
           wy + GroundShadowOffsetY,
@@ -147,12 +155,12 @@ object BattlefieldPacker:
       val spec: UnitSpec = base.spec
       if !spec.isResource && spec.isBuilding && isVisibleTo(base, controlledPlayer, visionOpt) then
         val entityId: EntityId = EntityId(rawId)
-        val wx: Float = base.transform.position.x.toDouble.toFloat
-        val wy: Float = base.transform.position.y.toDouble.toFloat
+        val wx: Float = base.transform.position.x.toFloat
+        val wy: Float = base.transform.position.y.toFloat
         val halfSide: Float = spec.footprintTiles.toFloat * 0.5f
         val isSelected: Boolean = selected.contains(entityId)
         val underBuild: Boolean = state.underConstruction.contains(rawId)
-        val (tr, tg, tb) = teamRgb(base.owner)
+        val team: Rgb = teamRgb(base.owner)
         val shapeId: Int = InstanceBatch.shapeIdFor(SpriteKind.require(spriteKinds, base.kind))
         val buildFlag: Float = if underBuild then 1.0f else 0.0f
         val bodyAlpha: Float = if underBuild then ConstructionAlpha else 1.0f
@@ -171,7 +179,7 @@ object BattlefieldPacker:
           0.0f,
           timeSeconds,
         )
-        batch.push(wx, wy, halfSide, halfSide, tr, tg, tb, bodyAlpha, 0.0f, shapeId, buildFlag, timeSeconds)
+        batch.push(wx, wy, halfSide, halfSide, team.r, team.g, team.b, bodyAlpha, 0.0f, shapeId, buildFlag, timeSeconds)
 
         if isSelected then
           val pad: Float = halfSide + SelectionExpandTiles
@@ -193,7 +201,7 @@ object BattlefieldPacker:
         state.vitals.get(rawId).foreach: vitals =>
           if vitals.hp < vitals.maxHp || isSelected then
             val hpRatio: Float =
-              if vitals.maxHp.isPositive then (vitals.hp.toDouble / vitals.maxHp.toDouble).toFloat else 0.0f
+              if vitals.maxHp.isPositive then vitals.hp.raw.toFloat / vitals.maxHp.raw.toFloat else 0.0f
             packBar(batch, wx, wy - halfSide - HpBarOffsetTiles, halfSide * 2.0f, hpRatio, 0.31f, 0.86f, 0.39f)
 
         state.underConstruction.get(rawId).foreach: c =>
@@ -221,26 +229,27 @@ object BattlefieldPacker:
       val anchor: TileCoord = CommandCard.placementAnchorFor(cursorWorld._1, cursorWorld._2, bSpec.footprintTiles)
       val fp: Int = bSpec.footprintTiles
       val shapeId: Int = InstanceBatch.shapeIdFor(SpriteKind.require(spriteKinds, bSpec.kind))
-      val (tr, tg, tb) = teamRgb(controlledPlayer)
+      val team: Rgb = teamRgb(controlledPlayer)
       val cx: Float = anchor.x.toFloat + fp.toFloat * 0.5f
       val cy: Float = anchor.y.toFloat + fp.toFloat * 0.5f
 
       var dy: Int = 0
       while dy < fp do
+        val ty: Int = anchor.y + dy
+        val tileCy: Float = ty.toFloat + 0.5f
         var dx: Int = 0
         while dx < fp do
           val tx: Int = anchor.x + dx
-          val ty: Int = anchor.y + dy
           val ok: Boolean = rules.map.isBuildable(tx, ty) && !state.dynamicBlocked.contains(rules.map.indexOf(tx, ty))
-          val (r, g, b) = if ok then (0.25f, 0.92f, 0.45f) else (1.0f, 0.28f, 0.28f)
+          val col: Rgb = if ok then PlacementOkColor else PlacementBlockedColor
           batch.push(
             tx.toFloat + 0.5f,
-            ty.toFloat + 0.5f,
+            tileCy,
             0.47f,
             0.47f,
-            r,
-            g,
-            b,
+            col.r,
+            col.g,
+            col.b,
             0.35f,
             0.0f,
             InstanceBatch.SolidRectShape,
@@ -250,7 +259,8 @@ object BattlefieldPacker:
           dx += 1
         dy += 1
 
-      batch.push(cx, cy, fp.toFloat * 0.5f, fp.toFloat * 0.5f, tr, tg, tb, GhostAlpha, 0.0f, shapeId, 1.0f, timeSeconds)
+      val halfFp: Float = fp.toFloat * 0.5f
+      batch.push(cx, cy, halfFp, halfFp, team.r, team.g, team.b, GhostAlpha, 0.0f, shapeId, 1.0f, timeSeconds)
   end packPlacementPreview
 
   private def packOrderLines(
@@ -275,8 +285,8 @@ object BattlefieldPacker:
             (order.tag: @switch) match
               case UnitOrder.MoveToTag =>
                 val target: Vec2 = order.asInstanceOf[UnitOrder.MoveTo].target
-                val nx: Float = target.x.toDouble.toFloat
-                val ny: Float = target.y.toDouble.toFloat
+                val nx: Float = target.x.toFloat
+                val ny: Float = target.y.toFloat
                 batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 0.43f, 1.0f, 0.55f, 0.65f, 0.0f, timeSeconds)
                 batch.push(
                   nx,
@@ -296,8 +306,8 @@ object BattlefieldPacker:
                 prevY = ny
               case UnitOrder.AttackMoveTag =>
                 val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
-                val nx: Float = target.x.toDouble.toFloat
-                val ny: Float = target.y.toDouble.toFloat
+                val nx: Float = target.x.toFloat
+                val ny: Float = target.y.toFloat
                 batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.35f, 0.35f, 0.75f, 0.0f, timeSeconds)
                 batch.push(
                   nx,
@@ -318,27 +328,27 @@ object BattlefieldPacker:
               case UnitOrder.AttackTag =>
                 val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
                 state.entityOf(targetId).foreach: targetBase =>
-                  val nx: Float = targetBase.transform.position.x.toDouble.toFloat
-                  val ny: Float = targetBase.transform.position.y.toDouble.toFloat
+                  val nx: Float = targetBase.transform.position.x.toFloat
+                  val ny: Float = targetBase.transform.position.y.toFloat
                   batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.35f, 0.35f, 0.78f, 0.0f, timeSeconds)
                   prevX = nx
                   prevY = ny
               case UnitOrder.GatherTag =>
                 val resourceId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
                 state.entityOf(resourceId).foreach: resBase =>
-                  val nx: Float = resBase.transform.position.x.toDouble.toFloat
-                  val ny: Float = resBase.transform.position.y.toDouble.toFloat
+                  val nx: Float = resBase.transform.position.x.toFloat
+                  val ny: Float = resBase.transform.position.y.toFloat
                   batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 0.45f, 0.95f, 1.0f, 0.75f, 0.0f, timeSeconds)
                   prevX = nx
                   prevY = ny
               case UnitOrder.PatrolTag =>
                 val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
-                val nx: Float = patrol.target.x.toDouble.toFloat
-                val ny: Float = patrol.target.y.toDouble.toFloat
+                val nx: Float = patrol.target.x.toFloat
+                val ny: Float = patrol.target.y.toFloat
                 batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 0.37f, 0.75f, 1.0f, 0.78f, 0.0f, timeSeconds)
                 patrol.returnPoint.foreach: origin =>
-                  val rx: Float = origin.x.toDouble.toFloat
-                  val ry: Float = origin.y.toDouble.toFloat
+                  val rx: Float = origin.x.toFloat
+                  val ry: Float = origin.y.toFloat
                   batch.pushLine(nx, ny, rx, ry, OrderLineThickness, 0.37f, 0.75f, 1.0f, 0.55f, 0.0f, timeSeconds)
                 prevX = nx
                 prevY = ny
@@ -368,9 +378,9 @@ object BattlefieldPacker:
         val (wxD, wyD) = Interpolation.interpolatedPosition(rawId, base, frame, alpha)
         val wx: Float = wxD.toFloat
         val wy: Float = wyD.toFloat
-        val radius: Float = base.transform.radius.toDouble.toFloat
+        val radius: Float = base.transform.radius.toFloat
         val isSelected: Boolean = selected.contains(entityId)
-        val (tr, tg, tb) = teamRgb(base.owner)
+        val team: Rgb = teamRgb(base.owner)
         val heading: Float = resolveHeading(rawId, base, state, lastHeadings).toFloat
         val shapeId: Int = InstanceBatch.shapeIdFor(SpriteKind.require(spriteKinds, base.kind))
 
@@ -404,13 +414,14 @@ object BattlefieldPacker:
             case Some(ResourceKind.Minerals) => 1.0f
             case Some(ResourceKind.Gas)      => 2.0f
             case None                        => 0.0f
-        batch.push(wx, wy, radius * 1.15f, radius * 1.15f, tr, tg, tb, 1.0f, heading, shapeId, cargoParam, timeSeconds)
+        val spriteR: Float = radius * 1.15f
+        batch.push(wx, wy, spriteR, spriteR, team.r, team.g, team.b, 1.0f, heading, shapeId, cargoParam, timeSeconds)
 
         // HP bar when damaged or selected
         state.vitals.get(rawId).foreach: vitals =>
           if vitals.hp < vitals.maxHp || isSelected then
             val hpRatio: Float =
-              if vitals.maxHp.isPositive then (vitals.hp.toDouble / vitals.maxHp.toDouble).toFloat else 0.0f
+              if vitals.maxHp.isPositive then vitals.hp.raw.toFloat / vitals.maxHp.raw.toFloat else 0.0f
             packBar(batch, wx, wy - radius - HpBarOffsetTiles, radius * 2.1f, hpRatio, 0.31f, 0.86f, 0.39f)
   end packUnits
 
@@ -426,10 +437,10 @@ object BattlefieldPacker:
       batch.pushLine(t.fromX, t.fromY, t.toX, t.toY, TracerThickness, 1.0f, 0.92f, 0.48f, 0.95f, 1.0f, timeSeconds)
 
     state.projectiles.valuesIterator.foreach: proj =>
-      val sx: Float = proj.position.x.toDouble.toFloat
-      val sy: Float = proj.position.y.toDouble.toFloat
-      val tx: Float = proj.targetPos.x.toDouble.toFloat
-      val ty: Float = proj.targetPos.y.toDouble.toFloat
+      val sx: Float = proj.position.x.toFloat
+      val sy: Float = proj.position.y.toFloat
+      val tx: Float = proj.targetPos.x.toFloat
+      val ty: Float = proj.targetPos.y.toFloat
       val heading: Float = math.atan2((ty - sy).toDouble, (tx - sx).toDouble).toFloat
       batch.push(
         sx,
