@@ -527,8 +527,7 @@ object Reducer:
       else if existing.contains(id) then existing
       else
         val insertAt: Int = existing.indexWhere(_.value > id.value)
-        if insertAt < 0 then existing :+ id
-        else (existing.take(insertAt) :+ id) ++ existing.drop(insertAt)
+        existing.patch(insertAt, Vector(id), 0)
     dropoffs.updated(ownerKey, updated)
   end addDropoff
 
