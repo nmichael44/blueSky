@@ -1012,5 +1012,44 @@
       "visionGrid": 0.0888,
       "total": 1.8267
     }
+  },
+  {
+    "sha": "e366ac0ffdb6f72148260990b3908fda8ef16ae7",
+    "shortSha": "e366ac0",
+    "date": "2026-12-21T15:17:38+02:00",
+    "message": "refactor: rename ADT tag constants from TagFoo to FooTag across codebase (#69)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-5785439085019269680",
+    "sequential": {
+      "avgMs": 2.2153,
+      "p50Ms": 1.7914,
+      "p95Ms": 2.845,
+      "p99Ms": 14.9605,
+      "maxMs": 15.6339
+    },
+    "parallel": {
+      "avgMs": 1.8519,
+      "p50Ms": 1.4894,
+      "p95Ms": 3.9498,
+      "p99Ms": 9.1085,
+      "maxMs": 9.2439
+    },
+    "phasesMs": {
+      "command": 0.0099,
+      "economy": 0.0251,
+      "flowFields": 0.4731,
+      "movement": 1.547,
+      "combat": 0.1262,
+      "resolution": 0.0329,
+      "spatialGrid": 0.0398,
+      "visionGrid": 0.1202,
+      "total": 2.3741
+    }
   }
 ]
