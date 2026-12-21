@@ -13,22 +13,17 @@ object Fixed:
   private inline val Scale = 1L << FractionalBits
   private inline val ScaleDouble = 65536.0
   private inline val FractionMask = Scale - 1L
-  private inline val HalfRaw = Scale >>> 1
-  private inline val ZeroRaw = 0L
-  private inline val OneRaw = Scale
-  private inline val NegOneRaw = -Scale
-  private inline val EpsilonRaw = 1L
   private inline val DivFastMax = Long.MaxValue >> FractionalBits
   private inline val DivFastMin = Long.MinValue >> FractionalBits
   private inline val SqrtFastMax = Long.MaxValue >> FractionalBits
   private inline val LongBits = 64
   private val BigOne: BigInt = BigInt(1)
 
-  val Zero: Fixed = ZeroRaw
-  val One: Fixed = OneRaw
-  val Half: Fixed = HalfRaw
-  val NegOne: Fixed = NegOneRaw
-  val Epsilon: Fixed = EpsilonRaw
+  val Zero: Fixed = 0L
+  val One: Fixed = Scale
+  val Half: Fixed = Scale >>> 1
+  val NegOne: Fixed = -Scale
+  val Epsilon: Fixed = 1L
   val MaxValue: Fixed = Long.MaxValue
   val MinValue: Fixed = Long.MinValue
 
@@ -39,7 +34,7 @@ object Fixed:
   def fromLong(value: Long): Fixed = value << FractionalBits
 
   def fromRatio(numerator: Long, denominator: Long): Fixed =
-    if denominator == ZeroRaw then throw ArithmeticException("Fixed.fromRatio: division by zero")
+    if denominator == 0L then throw ArithmeticException("Fixed.fromRatio: division by zero")
     else if numerator >= DivFastMin && numerator <= DivFastMax then (numerator << FractionalBits) / denominator
     else ((BigInt(numerator) << FractionalBits) / BigInt(denominator)).toLong
   end fromRatio
@@ -67,7 +62,7 @@ object Fixed:
     def /(b: Fixed): Fixed = div(a, b)
 
     def divOption(b: Fixed): Option[Fixed] =
-      if b == ZeroRaw then None else Some(div(a, b))
+      if b == 0L then None else Some(div(a, b))
     end divOption
 
     def <(b: Fixed): Boolean = a < b
@@ -76,12 +71,12 @@ object Fixed:
     def >=(b: Fixed): Boolean = a >= b
 
     def abs: Fixed =
-      if a < ZeroRaw then -a else a
+      if a < 0L then -a else a
     end abs
 
-    def isZero: Boolean = a == ZeroRaw
-    def isPositive: Boolean = a > ZeroRaw
-    def isNegative: Boolean = a < ZeroRaw
+    def isZero: Boolean = a == 0L
+    def isPositive: Boolean = a > 0L
+    def isNegative: Boolean = a < 0L
 
     def clamp(low: Fixed, high: Fixed): Fixed =
       if a < low then low
@@ -93,8 +88,8 @@ object Fixed:
 
     /** Deterministic fixed-point square root. Throws `IllegalArgumentException` for negative inputs. */
     def sqrt: Fixed =
-      if a < ZeroRaw then throw IllegalArgumentException(s"Fixed.sqrt of negative value: $a")
-      else if a == ZeroRaw then ZeroRaw
+      if a < 0L then throw IllegalArgumentException(s"Fixed.sqrt of negative value: $a")
+      else if a == 0L then 0L
       else if a <= SqrtFastMax then isqrtLong(a << FractionalBits)
       else isqrtBigInt(BigInt(a) << FractionalBits)
     end sqrt
@@ -108,12 +103,12 @@ object Fixed:
     /** Rounds toward positive infinity (ceil). */
     def ceilInt: Int =
       val floored: Long = a >> FractionalBits
-      if (a & FractionMask) == ZeroRaw then floored.toInt
+      if (a & FractionMask) == 0L then floored.toInt
       else (floored + 1L).toInt
     end ceilInt
 
     /** Rounds to nearest integer (half up). */
-    def roundInt: Int = ((a + HalfRaw) >> FractionalBits).toInt
+    def roundInt: Int = ((a + Half) >> FractionalBits).toInt
 
     /** For rendering and debugging display ONLY — never use inside simulation logic. */
     def toDouble: Double = a.toDouble / ScaleDouble
@@ -126,7 +121,7 @@ object Fixed:
   end mul
 
   private def div(a: Long, b: Long): Long =
-    if b == ZeroRaw then throw ArithmeticException("Fixed division by zero")
+    if b == 0L then throw ArithmeticException("Fixed division by zero")
     else if a >= DivFastMin && a <= DivFastMax then (a << FractionalBits) / b
     else ((BigInt(a) << FractionalBits) / BigInt(b)).toLong
   end div
