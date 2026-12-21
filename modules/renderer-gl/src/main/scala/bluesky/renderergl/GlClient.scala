@@ -373,63 +373,76 @@ object GlClient:
       glfwSetKeyCallback(
         window,
         (_, key, _, action, mods) =>
-          if action == GLFW_PRESS then
-            pressedKeys += key
-            val shiftDown: Boolean = (mods & GLFW_MOD_SHIFT) != 0
-            val ctrlDown: Boolean = (mods & GLFW_MOD_CONTROL) != 0
-            val state: GameState = latestFrameRef.get().nn.current
-            if key == GLFW_KEY_F11 then
-              toggleBorderlessFullscreen()
-            else if key == GLFW_KEY_V then
-              vsyncEnabled = !vsyncEnabled
-              glfwSwapInterval(if vsyncEnabled then 1 else 0)
-            else if key == GLFW_KEY_C then
-              cursorConfined = !cursorConfined
-              glfwSetInputMode(window, GLFW_CURSOR, if cursorConfined then GLFW_CURSOR_CAPTURED else GLFW_CURSOR_NORMAL)
-            else
-              GlKeys.fromGlfwKey(key).foreach: uiKey =>
-                if uiKey == UiKey.F then fogEnabled = !fogEnabled
-                else if uiKey == UiKey.Escape then
-                  armedTargetOrder = None
-                  pendingBuildKind = None
-                  syncCursorShape()
-                else
-                  ControlGroups.slotForKey(uiKey) match
-                    case Some(slot) =>
-                      if ctrlDown then controlGroups = controlGroups.assign(slot, selected)
-                      else if shiftDown then controlGroups = controlGroups.add(slot, selected)
-                      else recallControlGroup(slot, state)
-                    case None =>
-                      val (_, cardButtons) =
-                        CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
-                      cardButtons.find(_.hotkey == uiKey) match
-                        case Some(btn) if btn.enabled =>
-                          executeCardAction(btn.action, state, queued = shiftDown)
-                        case Some(_) => ()
-                        case None if selected.nonEmpty =>
-                          (uiKey.tag: @switch) match
-                            case UiKey.ATag =>
-                              executeCardAction(CardAction.ArmAttackMove, state, queued = shiftDown)
-                            case UiKey.PTag =>
-                              executeCardAction(CardAction.ArmPatrol, state, queued = shiftDown)
-                            case UiKey.HTag =>
-                              executeCardAction(CardAction.HoldPositionSelected, state, queued = shiftDown)
-                            case UiKey.STag =>
-                              executeCardAction(CardAction.StopSelected, state, queued = shiftDown)
-                            case UiKey.TTag =>
-                              selected.foreach: id =>
-                                for
-                                  base <- state.entityOf(id)
-                                  unitKind <- base.spec.trainableKinds.headOption
-                                  if base.owner == controlledPlayer
-                                do
-                                  submitCommand(
-                                    PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
-                                  )
-                            case _ => ()
-                        case None => ()
-          else if action == GLFW_RELEASE then
-            pressedKeys -= key,
+          (action: @switch) match
+            case GLFW_PRESS =>
+              pressedKeys += key
+              val shiftDown: Boolean = (mods & GLFW_MOD_SHIFT) != 0
+              val ctrlDown: Boolean = (mods & GLFW_MOD_CONTROL) != 0
+              val state: GameState = latestFrameRef.get().nn.current
+              (key: @switch) match
+                case GLFW_KEY_F11 =>
+                  toggleBorderlessFullscreen()
+                case GLFW_KEY_V =>
+                  vsyncEnabled = !vsyncEnabled
+                  glfwSwapInterval(if vsyncEnabled then 1 else 0)
+                case GLFW_KEY_C =>
+                  cursorConfined = !cursorConfined
+                  glfwSetInputMode(
+                    window,
+                    GLFW_CURSOR,
+                    if cursorConfined then GLFW_CURSOR_CAPTURED else GLFW_CURSOR_NORMAL,
+                  )
+                case _ =>
+                  GlKeys.fromGlfwKey(key).foreach: uiKey =>
+                    (uiKey.tag: @switch) match
+                      case UiKey.FTag =>
+                        fogEnabled = !fogEnabled
+                      case UiKey.EscapeTag =>
+                        armedTargetOrder = None
+                        pendingBuildKind = None
+                        syncCursorShape()
+                      case _ =>
+                        ControlGroups.slotForKey(uiKey) match
+                          case Some(slot) =>
+                            if ctrlDown then controlGroups = controlGroups.assign(slot, selected)
+                            else if shiftDown then controlGroups = controlGroups.add(slot, selected)
+                            else recallControlGroup(slot, state)
+                          case None =>
+                            val (_, cardButtons) =
+                              CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+                            cardButtons.find(_.hotkey == uiKey) match
+                              case Some(btn) if btn.enabled =>
+                                executeCardAction(btn.action, state, queued = shiftDown)
+                              case Some(_) => ()
+                              case None if selected.nonEmpty =>
+                                (uiKey.tag: @switch) match
+                                  case UiKey.ATag =>
+                                    executeCardAction(CardAction.ArmAttackMove, state, queued = shiftDown)
+                                  case UiKey.PTag =>
+                                    executeCardAction(CardAction.ArmPatrol, state, queued = shiftDown)
+                                  case UiKey.HTag =>
+                                    executeCardAction(CardAction.HoldPositionSelected, state, queued = shiftDown)
+                                  case UiKey.STag =>
+                                    executeCardAction(CardAction.StopSelected, state, queued = shiftDown)
+                                  case UiKey.TTag =>
+                                    selected.foreach: id =>
+                                      for
+                                        base <- state.entityOf(id)
+                                        unitKind <- base.spec.trainableKinds.headOption
+                                        if base.owner == controlledPlayer
+                                      do
+                                        submitCommand(
+                                          PlayerCommand(
+                                            state.tick,
+                                            controlledPlayer,
+                                            CommandPayload.TrainUnit(id, unitKind),
+                                          ),
+                                        )
+                                  case _ => ()
+                              case None => ()
+            case GLFW_RELEASE =>
+              pressedKeys -= key
+            case _ => (),
       )
 
       glfwSetMouseButtonCallback(
@@ -438,76 +451,86 @@ object GlClient:
           val shiftDown: Boolean = (mods & GLFW_MOD_SHIFT) != 0
           val frame: RenderFrame = latestFrameRef.get().nn
           val state: GameState = frame.current
-          if action == GLFW_PRESS then
-            if button == GLFW_MOUSE_BUTTON_LEFT then
-              pendingBuildKind match
-                case Some(bKind) =>
-                  val workerOpt: Option[EntityId] = selected.find: id =>
-                    state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
-                  (workerOpt, rules.specOf(bKind)) match
-                    case (Some(workerId), Some(bSpec)) =>
+          (action: @switch) match
+            case GLFW_PRESS =>
+              (button: @switch) match
+                case GLFW_MOUSE_BUTTON_LEFT =>
+                  pendingBuildKind match
+                    case Some(bKind) =>
+                      val workerOpt: Option[EntityId] = selected.find: id =>
+                        state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
+                      (workerOpt, rules.specOf(bKind)) match
+                        case (Some(workerId), Some(bSpec)) =>
+                          val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
+                          val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
+                          if Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, bSpec.footprintTiles)
+                          then
+                            submitCommand(
+                              PlayerCommand(
+                                tick = state.tick,
+                                playerId = controlledPlayer,
+                                payload = CommandPayload.PlaceBuilding(workerId, bKind, anchor),
+                              ),
+                            )
+                            if !shiftDown then pendingBuildKind = None
+                        case _ =>
+                          pendingBuildKind = None
+                    case None if armedTargetOrder.isDefined && selected.nonEmpty =>
                       val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
-                      val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
-                      if Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, bSpec.footprintTiles) then
-                        submitCommand(
-                          PlayerCommand(
-                            tick = state.tick,
-                            playerId = controlledPlayer,
-                            payload = CommandPayload.PlaceBuilding(workerId, bKind, anchor),
-                          ),
-                        )
-                        if !shiftDown then pendingBuildKind = None
-                    case _ =>
-                      pendingBuildKind = None
-                case None if armedTargetOrder.isDefined && selected.nonEmpty =>
-                  val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
-                  issueArmedTargetOrder(armedTargetOrder.get, state, wx, wy, shiftDown)
-                case None =>
-                  dragStartScreen = Some(cursorScreen)
-                  dragCurrentScreen = Some(cursorScreen)
-            else if button == GLFW_MOUSE_BUTTON_MIDDLE then
-              panLastScreen = Some(cursorScreen)
-            else if button == GLFW_MOUSE_BUTTON_RIGHT then
-              if pendingBuildKind.isDefined then
-                pendingBuildKind = None
-                syncCursorShape()
-              else
-                armedTargetOrder = None
-                syncCursorShape()
-                if selected.nonEmpty then
-                  val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
-                  val clickedEnemy: Option[EntityId] =
-                    WorldPicking.findEnemyAt(wx, wy, state, controlledPlayer, activeVision(state))
-                  val clickedResource: Option[EntityId] = WorldPicking.findResourceAt(wx, wy, state)
-                  val order: UnitOrder =
-                    clickedEnemy.map(UnitOrder.Attack(_))
-                      .orElse(clickedResource.map(UnitOrder.Gather(_)))
-                      .getOrElse(UnitOrder.MoveTo(Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))))
-                  submitCommand(
-                    PlayerCommand(
-                      tick = state.tick,
-                      playerId = controlledPlayer,
-                      payload = CommandPayload.IssueOrder(selected.toVector, order, queued = shiftDown),
-                    ),
-                  )
-          else if action == GLFW_RELEASE then
-            if button == GLFW_MOUSE_BUTTON_LEFT then
-              (dragStartScreen, dragCurrentScreen) match
-                case (Some((x0, y0)), Some((x1, y1))) =>
-                  val dx: Double = math.abs(x1 - x0)
-                  val dy: Double = math.abs(y1 - y0)
-                  val picked: Set[EntityId] =
-                    if dx < DragThresholdPx && dy < DragThresholdPx then
-                      WorldPicking.selectSingleAt(x1, y1, camera, state, controlledPlayer)
-                    else
-                      WorldPicking.selectInBox(x0, y0, x1, y1, camera, state, controlledPlayer)
-                  selected = if shiftDown then selected ++ picked else picked
-                  pendingBuildKind = None
+                      issueArmedTargetOrder(armedTargetOrder.get, state, wx, wy, shiftDown)
+                    case None =>
+                      dragStartScreen = Some(cursorScreen)
+                      dragCurrentScreen = Some(cursorScreen)
+                case GLFW_MOUSE_BUTTON_MIDDLE =>
+                  panLastScreen = Some(cursorScreen)
+                case GLFW_MOUSE_BUTTON_RIGHT =>
+                  if pendingBuildKind.isDefined then
+                    pendingBuildKind = None
+                    syncCursorShape()
+                  else
+                    armedTargetOrder = None
+                    syncCursorShape()
+                    if selected.nonEmpty then
+                      val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
+                      val clickedEnemy: Option[EntityId] =
+                        WorldPicking.findEnemyAt(wx, wy, state, controlledPlayer, activeVision(state))
+                      val clickedResource: Option[EntityId] = WorldPicking.findResourceAt(wx, wy, state)
+                      val order: UnitOrder =
+                        clickedEnemy
+                          .map(UnitOrder.Attack(_))
+                          .orElse(clickedResource.map(UnitOrder.Gather(_)))
+                          .getOrElse(
+                            UnitOrder.MoveTo(Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))),
+                          )
+                      submitCommand(
+                        PlayerCommand(
+                          tick = state.tick,
+                          playerId = controlledPlayer,
+                          payload = CommandPayload.IssueOrder(selected.toVector, order, queued = shiftDown),
+                        ),
+                      )
                 case _ => ()
-              dragStartScreen = None
-              dragCurrentScreen = None
-            else if button == GLFW_MOUSE_BUTTON_MIDDLE then
-              panLastScreen = None,
+            case GLFW_RELEASE =>
+              (button: @switch) match
+                case GLFW_MOUSE_BUTTON_LEFT =>
+                  (dragStartScreen, dragCurrentScreen) match
+                    case (Some((x0, y0)), Some((x1, y1))) =>
+                      val dx: Double = math.abs(x1 - x0)
+                      val dy: Double = math.abs(y1 - y0)
+                      val picked: Set[EntityId] =
+                        if dx < DragThresholdPx && dy < DragThresholdPx then
+                          WorldPicking.selectSingleAt(x1, y1, camera, state, controlledPlayer)
+                        else
+                          WorldPicking.selectInBox(x0, y0, x1, y1, camera, state, controlledPlayer)
+                      selected = if shiftDown then selected ++ picked else picked
+                      pendingBuildKind = None
+                    case _ => ()
+                  dragStartScreen = None
+                  dragCurrentScreen = None
+                case GLFW_MOUSE_BUTTON_MIDDLE =>
+                  panLastScreen = None
+                case _ => ()
+            case _ => (),
       )
 
       val startNanos: Long = System.nanoTime()
@@ -721,9 +744,10 @@ object GlClient:
     val vsyncStr: String = if vsyncEnabled then "ON" else "OFF"
     val lockStr: String = if cursorConfined then " [LOCK]" else ""
     val netStr: String = netStatus.fold("")(st => s" ${WorldPicking.formatNetBadge(st)}")
-    val endStr: String = state.winner.fold(""): w =>
-      if w == controlledPlayer then " | VICTORY!" else s" | DEFEAT (P${w.value})"
-    s"$baseTitle | $econ | Sel:$selectedCount$modeTag | Fog:$fogStr | FPS:$fps | VSync:$vsyncStr$lockStr$netStr$endStr"
+    val endPrefix: String = state.winner.fold(""): w =>
+      if w == controlledPlayer then "[VICTORY!] " else s"[DEFEAT - P${w.value} WINS] "
+    s"$endPrefix$baseTitle | $econ | Sel:$selectedCount$modeTag | " +
+      s"Fog:$fogStr | FPS:$fps | VSync:$vsyncStr$lockStr$netStr"
   end formatWindowTitle
 
 end GlClient

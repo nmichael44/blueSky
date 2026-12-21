@@ -4,16 +4,18 @@ import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.world.{ StaticMap, Tile, VisionGrid }
 import munit.FunSuite
+import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
 final class MapTextureCacheSuite extends FunSuite:
 
   test("encodeMinimapTerrainPixels maps Walkable, HighGround, Ramp, and Wall tiles to exact ARGB pixels"):
     val map: StaticMap = StaticMap.fromBuilder(4, 1): (x, _) =>
-      if x == 0 then Tile.Open
-      else if x == 1 then Tile.openAt(1)
-      else if x == 2 then Tile.Ramp
-      else Tile.Wall
+      (x: @switch) match
+        case 0 => Tile.Open
+        case 1 => Tile.openAt(1)
+        case 2 => Tile.Ramp
+        case _ => Tile.Wall
 
     val pixels: Array[Int] = MapTextureCache.encodeMinimapTerrainPixels(map)
     assertEquals(pixels.length, 4)

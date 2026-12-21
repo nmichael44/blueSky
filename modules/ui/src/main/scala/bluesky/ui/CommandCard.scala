@@ -291,10 +291,11 @@ object CommandCard:
   end formatCost
 
   private def shortName(name: String): String =
-    if name == "Artillery Tank" then "Tank"
-    else if name == "Command Base" then "Cmd Base"
-    else if name == "Supply Depot" then "Depot"
-    else name
+    name match
+      case "Artillery Tank" => "Tank"
+      case "Command Base"   => "Cmd Base"
+      case "Supply Depot"   => "Depot"
+      case other            => other
   end shortName
 
 end CommandCard
