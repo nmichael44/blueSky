@@ -32,8 +32,9 @@ object Reducer:
         else
           val updatedEntities: IntMap[EntityBase] = applyTransformBatch(initialState.entities, d.transforms)
           val updatedVelocities: IntMap[Vec2] =
-            applyVelocityBatch(initialState.velocities, updatedEntities, d.velocities)
-          val updatedOrders: IntMap[OrderQueue] = applyOrderBatch(initialState.orders, updatedEntities, d.orders)
+            applyComponentBatch(initialState.velocities, updatedEntities, d.velocities)
+          val updatedOrders: IntMap[OrderQueue] =
+            applyComponentBatch(initialState.orders, updatedEntities, d.orders)
           (
             initialState.copy(
               entities = updatedEntities,
@@ -172,10 +173,10 @@ object Reducer:
             entities = applyTransformBatch(entities, d.transforms)
             mutated = true
           if d.velocities.nonEmpty then
-            velocities = applyVelocityBatch(velocities, entities, d.velocities)
+            velocities = applyComponentBatch(velocities, entities, d.velocities)
             mutated = true
           if d.orders.nonEmpty then
-            orders = applyOrderBatch(orders, entities, d.orders)
+            orders = applyComponentBatch(orders, entities, d.orders)
             mutated = true
 
         case WorldDelta.TagSetCombatState =>
@@ -505,38 +506,22 @@ object Reducer:
     entities: IntMap[EntityBase],
     transforms: Vector[(Int, Transform)],
   ): IntMap[EntityBase] =
-    if transforms.isEmpty then entities
-    else
-      transforms.foldLeft(entities):
-        case (acc, (key, newTransform)) =>
-          acc.get(key) match
-            case Some(base) => acc.updated(key, base.copy(transform = newTransform))
-            case None       => acc
+    transforms.foldLeft(entities):
+      case (acc, (key, newTransform)) =>
+        acc.get(key) match
+          case Some(base) => acc.updated(key, base.copy(transform = newTransform))
+          case None       => acc
   end applyTransformBatch
 
-  private def applyVelocityBatch(
-    velocities: IntMap[Vec2],
+  private def applyComponentBatch[A](
+    table: IntMap[A],
     entities: IntMap[EntityBase],
-    updates: Vector[(Int, Vec2)],
-  ): IntMap[Vec2] =
-    if updates.isEmpty then velocities
-    else
-      updates.foldLeft(velocities):
-        case (acc, (key, newVel)) =>
-          if entities.contains(key) then acc.updated(key, newVel) else acc
-  end applyVelocityBatch
-
-  private def applyOrderBatch(
-    orders: IntMap[OrderQueue],
-    entities: IntMap[EntityBase],
-    updates: Vector[(Int, OrderQueue)],
-  ): IntMap[OrderQueue] =
-    if updates.isEmpty then orders
-    else
-      updates.foldLeft(orders):
-        case (acc, (key, newQueue)) =>
-          if entities.contains(key) then acc.updated(key, newQueue) else acc
-  end applyOrderBatch
+    updates: Vector[(Int, A)],
+  ): IntMap[A] =
+    updates.foldLeft(table):
+      case (acc, (key, value)) =>
+        if entities.contains(key) then acc.updated(key, value) else acc
+  end applyComponentBatch
 
   def canPlaceFootprint(
     dynamicBlocked: BitSet,
