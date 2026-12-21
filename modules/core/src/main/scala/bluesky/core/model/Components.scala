@@ -197,7 +197,10 @@ final case class PlayerState(
     if delta == 0 then this
     else
       val next: Int = supplyUsed + delta
-      require(next >= 0, s"Player ${id.value} supplyUsed went negative: $supplyUsed + $delta = $next")
+      if next < 0 then
+        throw IllegalArgumentException(
+          s"Player ${id.value} supplyUsed went negative: $supplyUsed + $delta = $next",
+        )
       copy(supplyUsed = next)
   end addSupplyUsed
 
@@ -205,7 +208,10 @@ final case class PlayerState(
     if delta == 0 then this
     else
       val next: Int = supplyCap + delta
-      require(next >= 0, s"Player ${id.value} supplyCap went negative: $supplyCap + $delta = $next")
+      if next < 0 then
+        throw IllegalArgumentException(
+          s"Player ${id.value} supplyCap went negative: $supplyCap + $delta = $next",
+        )
       copy(supplyCap = next)
   end addSupplyCap
 
@@ -213,7 +219,10 @@ final case class PlayerState(
     if delta == 0 then this
     else
       val next: Int = buildingCount + delta
-      require(next >= 0, s"Player ${id.value} buildingCount went negative: $buildingCount + $delta = $next")
+      if next < 0 then
+        throw IllegalArgumentException(
+          s"Player ${id.value} buildingCount went negative: $buildingCount + $delta = $next",
+        )
       copy(buildingCount = next)
   end addBuildingCount
 
