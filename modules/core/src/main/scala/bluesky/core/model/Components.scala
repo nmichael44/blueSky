@@ -154,12 +154,8 @@ final case class HarvesterState(
   carryingKind: Option[ResourceKind],
   carryingAmount: Int,
   stage: HarvestStage,
-  dropoffVersion: Int = HarvesterState.UncachedDropoffVersion,
+  dropoffVersion: Int = 0,
 )
-
-object HarvesterState:
-  inline val UncachedDropoffVersion = -1
-end HarvesterState
 
 final case class ProductionItem(
   unitKind: UnitKindId,
