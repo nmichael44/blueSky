@@ -1,10 +1,11 @@
 package bluesky.renderer
 
-import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.math.Vec2
 import bluesky.core.model.*
 import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand, Reducer }
 import bluesky.core.world.{ StaticMap, VisionGrid }
 import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
+import bluesky.ui.*
 import cats.effect.{ Async, Deferred }
 import cats.effect.std.Dispatcher
 import cats.syntax.flatMap.*
@@ -30,7 +31,6 @@ object JavaFxClient:
   inline val InitialWidth = 1200.0
   inline val InitialHeight = 820.0
   private inline val DragThresholdPx = 5.0
-  private inline val ClickSelectPaddingTiles = 0.25
   private inline val ZoomInFactor = 1.12
   private inline val ZoomOutFactor = 0.89
   private inline val KeyboardPanTilesPerSec = 26.0
@@ -50,7 +50,6 @@ object JavaFxClient:
   private inline val WaypointRadiusPx = 3.0
   private inline val SelectionStrokeWidth = 2.0
   private inline val OrderLineWidth = 1.5
-  private inline val FixedScaleDouble = 65536.0
   private inline val EventTopicBuffer = 256
   private inline val TracerLifetimeNanos = 140_000_000L
   private inline val SplashLifetimeNanos = 320_000_000L
@@ -339,34 +338,35 @@ object JavaFxClient:
             armedTargetOrder = None
             pendingBuildKind = None
           else
-            ControlGroups.slotForKey(key) match
-              case Some(slot) =>
-                if event.isControlDown then
-                  controlGroups = controlGroups.assign(slot, selected)
-                  if selected.nonEmpty then showToast(s"Control Group $slot set (${selected.size})")
-                  else showToast(s"Control Group $slot cleared")
-                else if event.isShiftDown then
-                  controlGroups = controlGroups.add(slot, selected)
-                else
-                  recallControlGroup(slot, state, forceCenter = false)
-              case None =>
-                val (_, cardButtons) =
-                  CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
-                cardButtons.find(_.hotkey == key) match
-                  case Some(btn) =>
-                    if btn.enabled then executeCardAction(btn.action, state, queued = event.isShiftDown)
-                    else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
-                  case None if key == KeyCode.T && selected.nonEmpty =>
-                    selected.foreach: id =>
-                      for
-                        base <- state.entityOf(id)
-                        unitKind <- base.spec.trainableKinds.headOption
-                        if base.owner == controlledPlayer
-                      do
-                        submitCommand(
-                          PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
-                        )
-                  case None => ()
+            FxKeys.fromKeyCode(key).foreach: uiKey =>
+              ControlGroups.slotForKey(uiKey) match
+                case Some(slot) =>
+                  if event.isControlDown then
+                    controlGroups = controlGroups.assign(slot, selected)
+                    if selected.nonEmpty then showToast(s"Control Group $slot set (${selected.size})")
+                    else showToast(s"Control Group $slot cleared")
+                  else if event.isShiftDown then
+                    controlGroups = controlGroups.add(slot, selected)
+                  else
+                    recallControlGroup(slot, state, forceCenter = false)
+                case None =>
+                  val (_, cardButtons) =
+                    CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+                  cardButtons.find(_.hotkey == uiKey) match
+                    case Some(btn) =>
+                      if btn.enabled then executeCardAction(btn.action, state, queued = event.isShiftDown)
+                      else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
+                    case None if uiKey == UiKey.T && selected.nonEmpty =>
+                      selected.foreach: id =>
+                        for
+                          base <- state.entityOf(id)
+                          unitKind <- base.spec.trainableKinds.headOption
+                          if base.owner == controlledPlayer
+                        do
+                          submitCommand(
+                            PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
+                          )
+                    case None => ()
 
       scene.setOnKeyReleased: event =>
         Option(event.getCode).foreach(pressedKeys -= _)
@@ -391,7 +391,12 @@ object JavaFxClient:
                 case Some(mode) if selected.nonEmpty =>
                   val (wx, wy) =
                     Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
-                  issueArmedTargetOrder(mode, state, Vec2(doubleToFixed(wx), doubleToFixed(wy)), event.isShiftDown)
+                  issueArmedTargetOrder(
+                    mode,
+                    state,
+                    Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy)),
+                    event.isShiftDown,
+                  )
                 case _ =>
                   minimapDragging = true
                   camera = Minimap.jumpCameraTo(
@@ -462,7 +467,7 @@ object JavaFxClient:
                           issueArmedTargetOrder(
                             armedTargetOrder.get,
                             state,
-                            Vec2(doubleToFixed(wx), doubleToFixed(wy)),
+                            Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy)),
                             event.isShiftDown,
                           )
                         case None =>
@@ -481,7 +486,8 @@ object JavaFxClient:
                 if Minimap.containsPoint(event.getX, event.getY, minimapRect) then
                   val (wx, wy) =
                     Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
-                  val order: UnitOrder = UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy)))
+                  val order: UnitOrder =
+                    UnitOrder.MoveTo(Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy)))
                   submitCommand(
                     PlayerCommand(
                       tick = tick,
@@ -491,12 +497,13 @@ object JavaFxClient:
                   )
                 else
                   val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
-                  val clickedEnemy: Option[EntityId] = findEnemyAt(wx, wy, frame.current, controlledPlayer)
-                  val clickedResource: Option[EntityId] = findResourceAt(wx, wy, frame.current)
+                  val clickedEnemy: Option[EntityId] =
+                    WorldPicking.findEnemyAt(wx, wy, frame.current, controlledPlayer)
+                  val clickedResource: Option[EntityId] = WorldPicking.findResourceAt(wx, wy, frame.current)
                   val order: UnitOrder =
                     clickedEnemy.map(UnitOrder.Attack(_))
                       .orElse(clickedResource.map(UnitOrder.Gather(_)))
-                      .getOrElse(UnitOrder.MoveTo(Vec2(doubleToFixed(wx), doubleToFixed(wy))))
+                      .getOrElse(UnitOrder.MoveTo(Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))))
                   submitCommand(
                     PlayerCommand(
                       tick = tick,
@@ -543,9 +550,9 @@ object JavaFxClient:
                 val dy: Double = math.abs(y1 - y0)
                 val newSelection: Set[EntityId] =
                   if dx < DragThresholdPx && dy < DragThresholdPx then
-                    selectSingleAt(x1, y1, camera, frame, controlledPlayer)
+                    WorldPicking.selectSingleAt(x1, y1, camera, frame.current, controlledPlayer)
                   else
-                    selectInBox(x0, y0, x1, y1, camera, frame, controlledPlayer)
+                    WorldPicking.selectInBox(x0, y0, x1, y1, camera, frame.current, controlledPlayer)
                 selected = if event.isShiftDown then selected ++ newSelection else newSelection
                 pendingBuildKind = None
               case _ => ()
@@ -580,7 +587,7 @@ object JavaFxClient:
           val panStep: Double = KeyboardPanTilesPerSec * dtSec
 
           val panUp: Boolean =
-            (pressedKeys.contains(KeyCode.W) && !cardButtons.exists(_.hotkey == KeyCode.W)) ||
+            (pressedKeys.contains(KeyCode.W) && !cardButtons.exists(_.hotkey == UiKey.W)) ||
               pressedKeys.contains(KeyCode.UP)
           if panUp then
             camera = camera.panByTiles(0.0, -panStep)
@@ -813,9 +820,9 @@ object JavaFxClient:
       showWaitOverlay,
     )
     val minimapRect: MinimapRect = Minimap.layoutFor(width, height, rules.map.width, rules.map.height)
-    Minimap.draw(gc, minimapRect, width, height, camera, frame.current, rules, textures, controlledPlayer, visionOpt)
-    ControlGroups.drawBar(gc, height, minimapRect.panelRight, controlGroups, selected)
-    CommandCard.draw(gc, width, height, cardHeader, cardButtons, toastOpt)
+    FxMinimap.draw(gc, minimapRect, width, height, camera, frame.current, rules, textures, controlledPlayer, visionOpt)
+    FxControlGroups.drawBar(gc, height, minimapRect.panelRight, controlGroups, selected)
+    FxCommandCard.draw(gc, width, height, cardHeader, cardButtons, toastOpt)
     networkStatus.foreach(drawNetworkOverlay(gc, width, height, _, showWaitOverlay))
 
     frame.current.winner.foreach: winner =>
@@ -1189,33 +1196,6 @@ object JavaFxClient:
     gc.fillRect(x, y, width * Math.clamp(ratio, 0.0, 1.0), HpBarHeightPx)
   end drawProgressBar
 
-  private def findResourceAt(wx: Double, wy: Double, state: GameState): Option[EntityId] =
-    state.resources.keysIterator
-      .flatMap(id => state.entities.get(id).map(id -> _))
-      .collect:
-        case (id, base) =>
-          val dx: Double = base.transform.position.x.toDouble - wx
-          val dy: Double = base.transform.position.y.toDouble - wy
-          val pickR: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles
-          (id, dx * dx + dy * dy, pickR * pickR)
-      .filter((_, distSq, rSq) => distSq <= rSq)
-      .minByOption((_, distSq, _) => distSq)
-      .map((id, _, _) => EntityId(id))
-  end findResourceAt
-
-  private def findEnemyAt(wx: Double, wy: Double, state: GameState, player: PlayerId): Option[EntityId] =
-    state.entities.iterator
-      .collect:
-        case (id, base) if !base.owner.isNeutral && base.owner != player =>
-          val dx: Double = base.transform.position.x.toDouble - wx
-          val dy: Double = base.transform.position.y.toDouble - wy
-          val pickR: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles
-          (id, dx * dx + dy * dy, pickR * pickR)
-      .filter((_, distSq, rSq) => distSq <= rSq)
-      .minByOption((_, distSq, _) => distSq)
-      .map((id, _, _) => EntityId(id))
-  end findEnemyAt
-
   private def drawHud(
     gc: GraphicsContext,
     width: Double,
@@ -1275,7 +1255,7 @@ object JavaFxClient:
         case NetworkStatus.TagWaitingForTurn => WarningColor
         case NetworkStatus.TagDesynced | NetworkStatus.TagDisconnected => Player2Color
         case _                               => HudHintColor
-      drawSegment(formatNetBadge(effectiveStatus), badgeColor)
+      drawSegment(WorldPicking.formatNetBadge(effectiveStatus), badgeColor)
 
     val hints: String = "Q/W/E/R: Card  A+LMB: A-Move  RMB: Act  F: Fog"
     val hintsW: Double = hints.length * (HudHintFontSize * 0.62)
@@ -1285,19 +1265,6 @@ object JavaFxClient:
       gc.setFill(HudHintColor)
       gc.fillText(hints, hintsX, HudTextY)
   end drawHud
-
-  private def formatNetBadge(status: NetworkStatus): String =
-    (status.tag: @switch) match
-      case NetworkStatus.TagConnecting     => "[NET: CONNECTING]"
-      case NetworkStatus.TagInLobby        => "[NET: LOBBY]"
-      case NetworkStatus.TagRunning        => "[NET: SYNC]"
-      case NetworkStatus.TagWaitingForTurn =>
-        val waitTick: Long = status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
-        s"[NET: WAIT T$waitTick]"
-      case NetworkStatus.TagDesynced       => "[NET: DESYNC!]"
-      case NetworkStatus.TagDisconnected   => "[NET: DISCONNECTED]"
-      case other                           => throw IllegalStateException(s"Unhandled NetworkStatus tag: $other")
-  end formatNetBadge
 
   private def drawNetworkOverlay(
     gc: GraphicsContext,
@@ -1331,55 +1298,5 @@ object JavaFxClient:
       gc.setFont(OverlayFont)
       gc.fillText(text, math.max(HudTextX, width / 2.0 - OverlayTextOffsetX), centerY + OverlayTextOffsetY)
   end drawNetworkOverlay
-
-  private def selectSingleAt(
-    sx: Double,
-    sy: Double,
-    camera: Camera,
-    frame: RenderFrame,
-    player: PlayerId,
-  ): Set[EntityId] =
-    val (wx, wy) = camera.screenToWorld(sx, sy)
-    val hit: Option[EntityId] =
-      frame.current.entities.iterator
-        .collect:
-          case (id, base) if base.owner == player =>
-            val dx: Double = base.transform.position.x.toDouble - wx
-            val dy: Double = base.transform.position.y.toDouble - wy
-            val distSq: Double = dx * dx + dy * dy
-            val pickR: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles
-            (id, distSq, pickR * pickR)
-        .filter((_, distSq, rSq) => distSq <= rSq)
-        .minByOption((_, distSq, _) => distSq)
-        .map((id, _, _) => EntityId(id))
-    hit.toSet
-  end selectSingleAt
-
-  private def selectInBox(
-    x0: Double,
-    y0: Double,
-    x1: Double,
-    y1: Double,
-    camera: Camera,
-    frame: RenderFrame,
-    player: PlayerId,
-  ): Set[EntityId] =
-    val (wx0, wy0) = camera.screenToWorld(math.min(x0, x1), math.min(y0, y1))
-    val (wx1, wy1) = camera.screenToWorld(math.max(x0, x1), math.max(y0, y1))
-    frame.current.entities.iterator
-      .collect:
-        case (id, base)
-            if base.owner == player &&
-              base.transform.position.x.toDouble >= wx0 &&
-              base.transform.position.x.toDouble <= wx1 &&
-              base.transform.position.y.toDouble >= wy0 &&
-              base.transform.position.y.toDouble <= wy1 =>
-          EntityId(id)
-      .toSet
-  end selectInBox
-
-  private def doubleToFixed(value: Double): Fixed =
-    Fixed.fromRaw(math.round(value * FixedScaleDouble))
-  end doubleToFixed
 
 end JavaFxClient

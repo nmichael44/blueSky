@@ -7,7 +7,8 @@ import bluesky.core.scenario.{ Scenario, ScenarioRegistry, Skirmish80x56 }
 import bluesky.core.sim.StateHash
 import bluesky.engine.*
 import bluesky.protocol.ReplayFile
-import bluesky.renderer.{ Camera, JavaFxClient }
+import bluesky.renderer.JavaFxClient
+import bluesky.ui.Camera
 import cats.effect.{ ExitCode, IO, IOApp }
 import cats.syntax.applicativeError.*
 import java.nio.file.{ Files, Path }

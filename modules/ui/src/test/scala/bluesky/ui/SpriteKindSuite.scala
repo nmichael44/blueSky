@@ -1,4 +1,4 @@
-package bluesky.renderer
+package bluesky.ui
 
 import bluesky.core.math.Fixed
 import bluesky.core.model.{ MovementLayer, UnitKindId, UnitSpec, WeaponSpec }

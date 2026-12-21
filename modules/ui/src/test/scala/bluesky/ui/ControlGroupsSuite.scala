@@ -1,10 +1,9 @@
-package bluesky.renderer
+package bluesky.ui
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.{ CommandPayload, PlayerCommand, Simulation }
 import bluesky.core.world.StaticMap
-import javafx.scene.input.KeyCode
 import munit.FunSuite
 
 final class ControlGroupsSuite extends FunSuite:
@@ -46,9 +45,9 @@ final class ControlGroupsSuite extends FunSuite:
     assertEquals(pruned.recall(2), None)
 
   test("slotForKey maps digit keys and hitTestBar identifies clicked control group pills"):
-    assertEquals(ControlGroups.slotForKey(KeyCode.DIGIT1), Some(1))
-    assertEquals(ControlGroups.slotForKey(KeyCode.NUMPAD9), Some(9))
-    assertEquals(ControlGroups.slotForKey(KeyCode.Q), None)
+    assertEquals(ControlGroups.slotForKey(UiKey.Digit1), Some(1))
+    assertEquals(ControlGroups.slotForKey(UiKey.Digit9), Some(9))
+    assertEquals(ControlGroups.slotForKey(UiKey.Q), None)
 
     val groups: ControlGroups = ControlGroups.Empty.assign(1, Set(EntityId(1))).assign(4, Set(EntityId(2)))
     val h: Double = 820.0

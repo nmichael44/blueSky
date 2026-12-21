@@ -1,13 +1,9 @@
-package bluesky.renderer
+package bluesky.ui
 
 import bluesky.core.model.*
-import javafx.scene.canvas.GraphicsContext
-import javafx.scene.input.KeyCode
-import javafx.scene.paint.Color
-import javafx.scene.text.Font
 
 /** Action triggered by clicking a Command Card button or pressing its hotkey. */
-enum CardAction(val tag: Int):
+enum CardAction(val tag: Int) derives CanEqual:
   case EnterBuildMode(buildingKind: UnitKindId) extends CardAction(CardAction.TagEnterBuildMode)
   case TrainUnit(buildingKind: UnitKindId, unitKind: UnitKindId) extends CardAction(CardAction.TagTrainUnit)
   case ArmAttackMove extends CardAction(CardAction.TagArmAttackMove)
@@ -29,7 +25,7 @@ end CardAction
 
 /** Single button displayed in the bottom-right RTS Command Card HUD. */
 final case class CardButton(
-  hotkey: KeyCode,
+  hotkey: UiKey,
   hotkeyLabel: String,
   title: String,
   costLabel: String,
@@ -38,7 +34,7 @@ final case class CardButton(
   action: CardAction,
 )
 
-/** Context-sensitive bottom-right RTS Command Card model, hit-testing, placement anchoring, and renderer. */
+/** Context-sensitive bottom-right RTS Command Card model, hit-testing, layout, and placement anchoring. */
 object CommandCard:
   inline val Columns = 3
   inline val Rows = 2
@@ -48,50 +44,36 @@ object CommandCard:
   inline val PanelPadding = 10.0
   inline val HeaderHeight = 22.0
   inline val PanelMargin = 12.0
-  private inline val Zero = 0
-  private inline val Half = 0.5
-  private inline val One = 1.0
-  private inline val Two = 2.0
-  private inline val TitleFontSize = 12.0
-  private inline val SubFontSize = 10.5
-  private inline val HeaderFontSize = 12.0
-  private inline val ToastFontSize = 13.0
-  private inline val ToastHeight = 28.0
-  private inline val ToastGap = 8.0
 
-  private val SlotHotkeys: Vector[(KeyCode, String)] = Vector(
-    (KeyCode.Q, "Q"),
-    (KeyCode.W, "W"),
-    (KeyCode.E, "E"),
-    (KeyCode.R, "R"),
+  private val SlotHotkeys: Vector[(UiKey, String)] = Vector(
+    (UiKey.Q, UiKey.Q.label),
+    (UiKey.W, UiKey.W.label),
+    (UiKey.E, UiKey.E.label),
+    (UiKey.R, UiKey.R.label),
   )
 
-  private val PanelBgColor: Color = Color.rgb(12, 16, 22, 0.88)
-  private val PanelBorderColor: Color = Color.rgb(68, 84, 108, 0.9)
-  private val ButtonEnabledBg: Color = Color.rgb(28, 38, 52, 0.95)
-  private val ButtonDisabledBg: Color = Color.rgb(22, 25, 30, 0.82)
-  private val ButtonEnabledBorder: Color = Color.rgb(92, 148, 210, 0.9)
-  private val ButtonDisabledBorder: Color = Color.rgb(68, 72, 82, 0.65)
-  private val HotkeyBadgeColor: Color = Color.rgb(255, 210, 80)
-  private val TitleColor: Color = Color.rgb(235, 242, 252)
-  private val DisabledTextColor: Color = Color.rgb(132, 140, 152)
-  private val CostColor: Color = Color.rgb(125, 225, 255)
-  private val ErrorNoteColor: Color = Color.rgb(255, 110, 100)
-  private val HeaderTextColor: Color = Color.rgb(185, 205, 230)
-  private val ToastBgColor: Color = Color.rgb(42, 18, 18, 0.88)
-  private val ToastTextColor: Color = Color.rgb(255, 195, 95)
+  val PanelWidth: Double = PanelPadding * 2.0 + Columns * ButtonWidth + (Columns - 1) * ButtonGap
+  val PanelHeight: Double = PanelPadding * 2.0 + HeaderHeight + Rows * ButtonHeight + (Rows - 1) * ButtonGap
 
-  private val HeaderFont: Font = Font.font("Monospaced", HeaderFontSize)
-  private val TitleFont: Font = Font.font("Monospaced", TitleFontSize)
-  private val SubFont: Font = Font.font("Monospaced", SubFontSize)
-  private val ToastFont: Font = Font.font("Monospaced", ToastFontSize)
+  def panelLeft(canvasWidth: Double): Double =
+    math.max(PanelMargin, canvasWidth - PanelWidth - PanelMargin)
+  end panelLeft
 
-  val PanelWidth: Double = PanelPadding * Two + Columns * ButtonWidth + (Columns - 1) * ButtonGap
-  val PanelHeight: Double = PanelPadding * Two + HeaderHeight + Rows * ButtonHeight + (Rows - 1) * ButtonGap
+  def panelTop(canvasHeight: Double): Double =
+    math.max(PanelMargin, canvasHeight - PanelHeight - PanelMargin)
+  end panelTop
+
+  def buttonOrigin(panelX: Double, panelY: Double, slotIndex: Int): (Double, Double) =
+    val col: Int = slotIndex % Columns
+    val row: Int = slotIndex / Columns
+    val bx: Double = panelX + PanelPadding + col * (ButtonWidth + ButtonGap)
+    val by: Double = panelY + PanelPadding + HeaderHeight + row * (ButtonHeight + ButtonGap)
+    (bx, by)
+  end buttonOrigin
 
   /** Computes the snapped top-left `TileCoord` centering a square `footprintTiles` building under `(wx, wy)`. */
   def placementAnchorFor(worldX: Double, worldY: Double, footprintTiles: Int): TileCoord =
-    val offset: Double = footprintTiles.toDouble * Half - Half
+    val offset: Double = footprintTiles.toDouble * 0.5 - 0.5
     TileCoord(math.floor(worldX - offset).toInt, math.floor(worldY - offset).toInt)
   end placementAnchorFor
 
@@ -109,8 +91,8 @@ object CommandCard:
       case Some(bKind) =>
         val name: String = rules.specOf(bKind).map(_.name).getOrElse("Building")
         val cancelBtn: CardButton = CardButton(
-          hotkey = KeyCode.ESCAPE,
-          hotkeyLabel = "ESC",
+          hotkey = UiKey.Escape,
+          hotkeyLabel = UiKey.Escape.label,
           title = "Cancel",
           costLabel = "RMB / ESC",
           statusNote = None,
@@ -176,8 +158,8 @@ object CommandCard:
                           action = CardAction.EnterBuildMode(bSpec.kind),
                         )
                   val stopBtn: CardButton = CardButton(
-                    hotkey = KeyCode.S,
-                    hotkeyLabel = "S",
+                    hotkey = UiKey.S,
+                    hotkeyLabel = UiKey.S.label,
                     title = "Stop",
                     costLabel = "",
                     statusNote = None,
@@ -191,25 +173,41 @@ object CommandCard:
                   if hasMobile then
                     val btns: Vector[CardButton] = Vector(
                       CardButton(
-                        KeyCode.A,
-                        "A",
+                        UiKey.A,
+                        UiKey.A.label,
                         "Attack-Move",
                         "A + LMB",
                         None,
                         enabled = true,
                         CardAction.ArmAttackMove,
                       ),
-                      CardButton(KeyCode.P, "P", "Patrol", "P + LMB", None, enabled = true, CardAction.ArmPatrol),
                       CardButton(
-                        KeyCode.H,
-                        "H",
+                        UiKey.P,
+                        UiKey.P.label,
+                        "Patrol",
+                        "P + LMB",
+                        None,
+                        enabled = true,
+                        CardAction.ArmPatrol,
+                      ),
+                      CardButton(
+                        UiKey.H,
+                        UiKey.H.label,
                         "Hold Pos",
                         "",
                         None,
                         enabled = true,
                         CardAction.HoldPositionSelected,
                       ),
-                      CardButton(KeyCode.S, "S", "Stop", "", None, enabled = true, CardAction.StopSelected),
+                      CardButton(
+                        UiKey.S,
+                        UiKey.S.label,
+                        "Stop",
+                        "",
+                        None,
+                        enabled = true,
+                        CardAction.StopSelected,
+                      ),
                     )
                     (s"Squad (${selectedOwned.size})", btns)
                   else
@@ -235,7 +233,7 @@ object CommandCard:
   ): Option[CardButton] =
     val px: Double = panelLeft(canvasWidth)
     val py: Double = panelTop(canvasHeight)
-    var idx: Int = Zero
+    var idx: Int = 0
     var hit: Option[CardButton] = None
     while idx < buttons.size && idx < Columns * Rows && hit.isEmpty do
       val (bx, by) = buttonOrigin(px, py, idx)
@@ -244,87 +242,6 @@ object CommandCard:
       idx += 1
     hit
   end hitTest
-
-  /** Draws the Command Card panel (and optional toast message above it) at the bottom-right corner. */
-  def draw(
-    gc: GraphicsContext,
-    canvasWidth: Double,
-    canvasHeight: Double,
-    header: String,
-    buttons: Vector[CardButton],
-    toastOpt: Option[String],
-  ): Unit =
-    val px: Double = panelLeft(canvasWidth)
-    val py: Double = panelTop(canvasHeight)
-
-    toastOpt.foreach: msg =>
-      val ty: Double = py - ToastGap - ToastHeight
-      gc.setFill(ToastBgColor)
-      gc.fillRoundRect(px, ty, PanelWidth, ToastHeight, 6.0, 6.0)
-      gc.setStroke(ErrorNoteColor)
-      gc.setLineWidth(One)
-      gc.strokeRoundRect(px, ty, PanelWidth, ToastHeight, 6.0, 6.0)
-      gc.setFill(ToastTextColor)
-      gc.setFont(ToastFont)
-      gc.fillText(msg, px + PanelPadding, ty + 18.0)
-
-    if buttons.nonEmpty || header != "No Selection" then
-      gc.setFill(PanelBgColor)
-      gc.fillRoundRect(px, py, PanelWidth, PanelHeight, 8.0, 8.0)
-      gc.setStroke(PanelBorderColor)
-      gc.setLineWidth(1.5)
-      gc.strokeRoundRect(px, py, PanelWidth, PanelHeight, 8.0, 8.0)
-
-      gc.setFill(HeaderTextColor)
-      gc.setFont(HeaderFont)
-      gc.fillText(header, px + PanelPadding, py + PanelPadding + 12.0)
-
-      var idx: Int = Zero
-      while idx < buttons.size && idx < Columns * Rows do
-        val btn: CardButton = buttons(idx)
-        val (bx, by) = buttonOrigin(px, py, idx)
-        gc.setFill(if btn.enabled then ButtonEnabledBg else ButtonDisabledBg)
-        gc.fillRoundRect(bx, by, ButtonWidth, ButtonHeight, 5.0, 5.0)
-        gc.setStroke(if btn.enabled then ButtonEnabledBorder else ButtonDisabledBorder)
-        gc.setLineWidth(One)
-        gc.strokeRoundRect(bx, by, ButtonWidth, ButtonHeight, 5.0, 5.0)
-
-        gc.setFill(if btn.enabled then HotkeyBadgeColor else DisabledTextColor)
-        gc.setFont(SubFont)
-        gc.fillText(s"[${btn.hotkeyLabel}]", bx + 6.0, by + 15.0)
-
-        gc.setFill(if btn.enabled then TitleColor else DisabledTextColor)
-        gc.setFont(TitleFont)
-        gc.fillText(btn.title, bx + 6.0, by + 31.0)
-
-        btn.statusNote match
-          case Some(note) =>
-            gc.setFill(ErrorNoteColor)
-            gc.setFont(SubFont)
-            gc.fillText(note, bx + 6.0, by + 45.0)
-          case None if btn.costLabel.nonEmpty =>
-            gc.setFill(CostColor)
-            gc.setFont(SubFont)
-            gc.fillText(btn.costLabel, bx + 6.0, by + 45.0)
-          case None => ()
-        idx += 1
-  end draw
-
-  private def panelLeft(canvasWidth: Double): Double =
-    math.max(PanelMargin, canvasWidth - PanelWidth - PanelMargin)
-  end panelLeft
-
-  private def panelTop(canvasHeight: Double): Double =
-    math.max(PanelMargin, canvasHeight - PanelHeight - PanelMargin)
-  end panelTop
-
-  private def buttonOrigin(panelX: Double, panelY: Double, slotIndex: Int): (Double, Double) =
-    val col: Int = slotIndex % Columns
-    val row: Int = slotIndex / Columns
-    val bx: Double = panelX + PanelPadding + col * (ButtonWidth + ButtonGap)
-    val by: Double = panelY + PanelPadding + HeaderHeight + row * (ButtonHeight + ButtonGap)
-    (bx, by)
-  end buttonOrigin
 
   private def checkBuildAvailability(
     state: GameState,
@@ -362,9 +279,9 @@ object CommandCard:
   end checkTrainAvailability
 
   private def formatCost(minerals: Int, gas: Int): String =
-    if minerals > Zero && gas > Zero then s"${minerals}M ${gas}G"
-    else if minerals > Zero then s"${minerals}M"
-    else if gas > Zero then s"${gas}G"
+    if minerals > 0 && gas > 0 then s"${minerals}M ${gas}G"
+    else if minerals > 0 then s"${minerals}M"
+    else if gas > 0 then s"${gas}G"
     else "Free"
   end formatCost
 

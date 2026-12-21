@@ -1,4 +1,4 @@
-package bluesky.renderer
+package bluesky.ui
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
