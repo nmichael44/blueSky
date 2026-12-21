@@ -5,10 +5,7 @@ import bluesky.core.math.Fixed
 opaque type EntityId = Int
 
 object EntityId:
-  private inline val InitialId = 1
-  private inline val Step = 1
-
-  val First: EntityId = InitialId
+  val First: EntityId = 1
 
   def apply(value: Int): EntityId = value
 
@@ -17,7 +14,7 @@ object EntityId:
 
   extension (id: EntityId)
     def value: Int = id
-    def next: EntityId = id + Step
+    def next: EntityId = id + 1
   end extension
 
 end EntityId
@@ -25,9 +22,7 @@ end EntityId
 opaque type PlayerId = Int
 
 object PlayerId:
-  private inline val NeutralValue = 0
-
-  val Neutral: PlayerId = NeutralValue
+  val Neutral: PlayerId = 0
 
   def apply(value: Int): PlayerId = value
 
@@ -36,7 +31,7 @@ object PlayerId:
 
   extension (id: PlayerId)
     def value: Int = id
-    def isNeutral: Boolean = id == NeutralValue
+    def isNeutral: Boolean = id == Neutral
   end extension
 
 end PlayerId
@@ -72,10 +67,8 @@ opaque type Tick = Long
 
 object Tick:
   inline val TicksPerSecond = 20
-  private inline val ZeroValue = 0L
-  private inline val Step = 1L
 
-  val Zero: Tick = ZeroValue
+  val Zero: Tick = 0L
   val TicksPerSecondFixed: Fixed = Fixed.fromInt(TicksPerSecond)
 
   def apply(value: Long): Tick = value
@@ -85,7 +78,7 @@ object Tick:
 
   extension (t: Tick)
     def value: Long = t
-    def next: Tick = t + Step
+    def next: Tick = t + 1L
     def +(delta: Long): Tick = t + delta
     def -(other: Tick): Long = t - other
     def <(other: Tick): Boolean = t < other
