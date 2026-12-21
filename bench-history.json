@@ -1090,5 +1090,44 @@
       "visionGrid": 0.0962,
       "total": 1.9302
     }
+  },
+  {
+    "sha": "26d64280a538ce7894fe4cd657ab927d62040698",
+    "shortSha": "26d6428",
+    "date": "2026-12-21T17:50:18+02:00",
+    "message": "fix(core): trigger elimination victory when all opponent buildings are destroyed (#72)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-5785439085019269680",
+    "sequential": {
+      "avgMs": 2.7348,
+      "p50Ms": 2.1957,
+      "p95Ms": 3.5069,
+      "p99Ms": 17.6316,
+      "maxMs": 20.4141
+    },
+    "parallel": {
+      "avgMs": 2.3299,
+      "p50Ms": 1.9657,
+      "p95Ms": 3.8438,
+      "p99Ms": 10.0781,
+      "maxMs": 13.5669
+    },
+    "phasesMs": {
+      "command": 0.0096,
+      "economy": 0.0296,
+      "flowFields": 0.5559,
+      "movement": 1.7461,
+      "combat": 0.1642,
+      "resolution": 0.0307,
+      "spatialGrid": 0.0484,
+      "visionGrid": 0.1145,
+      "total": 2.6989
+    }
   }
 ]
