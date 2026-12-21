@@ -432,4 +432,104 @@ final class CombatAndVisionSuite extends FunSuite:
     assertEquals(StateHash.compute(spottedA), StateHash.compute(spottedB))
     assertEquals(spottedEventsA, spottedEventsB)
 
+  test("destroying all opponent buildings triggers victory even when opponent units still survive"):
+    val baseKind: UnitKindId = UnitKinds.CommandBase
+    val depotKind: UnitKindId = UnitKinds.SupplyDepot
+    val bldgRules: GameRules = GameRules.fromSpecs(
+      Seq(
+        UnitSpec(
+          UnitKinds.Marine,
+          "Marine",
+          Fixed.fromInt(45),
+          Fixed.fromInt(4),
+          Fixed.Half,
+          1,
+          MovementLayer.Ground,
+        ),
+        UnitSpec(
+          baseKind,
+          "Command Base",
+          Fixed.fromInt(100),
+          Fixed.Zero,
+          Fixed.fromInt(2),
+          0,
+          MovementLayer.Ground,
+          footprintTiles = 4,
+          isDropoff = true,
+        ),
+        UnitSpec(
+          depotKind,
+          "Supply Depot",
+          Fixed.fromInt(100),
+          Fixed.Zero,
+          Fixed.One,
+          0,
+          MovementLayer.Ground,
+          footprintTiles = 2,
+        ),
+      ),
+      StaticMap.open(32, 32),
+    )
+
+    // P1: Base(1); P2: Base(2), Depot(3), Marine(4)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(20, 6))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(depotKind, Vec2.fromInts(20, 14))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(UnitKinds.Marine, Vec2.fromInts(24, 24))),
+      ),
+      // Destroy only P2's Base(2) -> P2 still owns Depot(3), so match continues
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.DebugDealDamage(EntityId(2), Fixed.fromInt(200))),
+      ),
+    )
+    val (afterFirstDestroy, _) = Simulation.runScript(freshMatch, bldgRules, script, 3L)
+    assertEquals(afterFirstDestroy.winner, None)
+    assert(afterFirstDestroy.entityOf(EntityId(4)).isDefined)
+
+    // Destroy P2's last remaining building Depot(3) -> P1 wins immediately despite P2's surviving Marine(4)
+    val (afterAllBuildingsDestroyed, events) = Simulation.step(
+      afterFirstDestroy,
+      Vector(
+        PlayerCommand(afterFirstDestroy.tick, player1, CommandPayload.DebugDealDamage(EntityId(3), Fixed.fromInt(200))),
+      ),
+      bldgRules,
+    )
+    assertEquals(afterAllBuildingsDestroyed.winner, Some(player1))
+    assert(afterAllBuildingsDestroyed.entityOf(EntityId(4)).isDefined)
+    assert(events.contains(GameEvent.MatchWon(player1)))
+
+  test("simultaneous destruction of both players' last buildings produces no winner"):
+    val baseKind: UnitKindId = UnitKinds.CommandBase
+    val bldgRules: GameRules = GameRules.fromSpecs(
+      Seq(
+        UnitSpec(
+          baseKind,
+          "Command Base",
+          Fixed.fromInt(100),
+          Fixed.Zero,
+          Fixed.fromInt(2),
+          0,
+          MovementLayer.Ground,
+          footprintTiles = 4,
+          isDropoff = true,
+        ),
+      ),
+      StaticMap.open(32, 32),
+    )
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
+        PlayerCommand(Tick(0L), player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(20, 6))),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.DebugDealDamage(EntityId(1), Fixed.fromInt(200))),
+        PlayerCommand(Tick(1L), player2, CommandPayload.DebugDealDamage(EntityId(2), Fixed.fromInt(200))),
+      ),
+    )
+    val (finalState, events) = Simulation.runScript(freshMatch, bldgRules, script, 3L)
+    assertEquals(finalState.winner, None)
+    assert(!events.exists(_.tag == GameEvent.MatchWonTag))
+
 end CombatAndVisionSuite

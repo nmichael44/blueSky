@@ -297,35 +297,53 @@ end CommandPhase
 
 object ResolutionPhase:
   private inline val MinPlayersForVictory = 2
-  private inline val SingleSurvivorCount = 1
+  private val EmptyResult: (Vector[WorldDelta], Vector[GameEvent]) = (Vector.empty, Vector.empty)
 
   def run(
     state: GameState,
     rules: GameRules,
   ): (Vector[WorldDelta], Vector[GameEvent]) =
-    val deadIds: Set[Int] =
-      state.vitals.iterator
+    if !state.vitals.exists((_, vitals) => !vitals.isAlive) then EmptyResult
+    else
+      // `IntMap` iterates in strict ascending key order, so DestroyEntity deltas are already sorted.
+      val deadIds: Vector[Int] =
+        state.vitals.iterator
+          .collect:
+            case (id, vitals) if !vitals.isAlive => id
+          .toVector
+      val deaths: Vector[WorldDelta] = deadIds.map(id => WorldDelta.DestroyEntity(EntityId(id)))
+
+      val winnerOpt: Option[PlayerId] =
+        if state.winner.isEmpty && state.players.size >= MinPlayersForVictory then
+          findWinner(state.entities, deadIds.toSet)
+        else None
+
+      val deltas: Vector[WorldDelta] =
+        winnerOpt.fold(deaths)(winner => deaths :+ WorldDelta.SetWinner(winner))
+      (deltas, Vector.empty)
+  end run
+
+  /** Returns the sole surviving player if elimination occurred.
+    *
+    * In matches with buildings, a player is eliminated once all of their buildings are destroyed.
+    * In unit-only scenarios (no buildings on the map), elimination checks surviving units instead.
+    */
+  private def findWinner(entities: IntMap[EntityBase], deadIds: Set[Int]): Option[PlayerId] =
+    val hasBuildings: Boolean =
+      entities.exists((_, base) => !base.owner.isNeutral && base.spec.isBuilding)
+
+    val survivors: Set[PlayerId] =
+      entities.iterator
         .collect:
-          case (id, vitals) if !vitals.isAlive => id
+          case (id, base)
+              if !deadIds.contains(id) &&
+                !base.owner.isNeutral &&
+                (!hasBuildings || base.spec.isBuilding) =>
+            base.owner
         .toSet
 
-    val deaths: Vector[WorldDelta] =
-      deadIds.toVector.sorted.map(id => WorldDelta.DestroyEntity(EntityId(id)))
-
-    val victoryDelta: Vector[WorldDelta] =
-      if state.winner.isEmpty && state.players.size >= MinPlayersForVictory && deadIds.nonEmpty then
-        val survivingPlayers: Set[PlayerId] =
-          state.entities.iterator
-            .collect:
-              case (id, base) if !deadIds.contains(id) && !base.owner.isNeutral => base.owner
-            .toSet
-        if survivingPlayers.size == SingleSurvivorCount then
-          Vector(WorldDelta.SetWinner(survivingPlayers.head))
-        else Vector.empty
-      else Vector.empty
-
-    (deaths ++ victoryDelta, Vector.empty)
-  end run
+    if survivors.size == 1 then survivors.headOption else None
+  end findWinner
 
 end ResolutionPhase
 
