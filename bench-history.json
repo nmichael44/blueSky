@@ -1207,5 +1207,44 @@
       "visionGrid": 0.171,
       "total": 2.8087
     }
+  },
+  {
+    "sha": "594f7212476123ce1ac9cadf2bb69566baca3c88",
+    "shortSha": "594f721",
+    "date": "2026-12-21T20:38:07+02:00",
+    "message": "feat(renderer-gl): Phase 5b NanoVG RTS HUD & interactive GPU minimap (#73)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-7887548383861379634",
+    "sequential": {
+      "avgMs": 2.6867,
+      "p50Ms": 2.1677,
+      "p95Ms": 3.5403,
+      "p99Ms": 18.7374,
+      "maxMs": 21.2163
+    },
+    "parallel": {
+      "avgMs": 2.1784,
+      "p50Ms": 1.5171,
+      "p95Ms": 5.0041,
+      "p99Ms": 10.876,
+      "maxMs": 11.0691
+    },
+    "phasesMs": {
+      "command": 0.0084,
+      "economy": 0.0243,
+      "flowFields": 0.5842,
+      "movement": 1.6903,
+      "combat": 0.1345,
+      "resolution": 0.0127,
+      "spatialGrid": 0.0414,
+      "visionGrid": 0.1687,
+      "total": 2.6645
+    }
   }
 ]
