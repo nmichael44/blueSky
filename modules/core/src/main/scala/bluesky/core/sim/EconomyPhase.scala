@@ -11,6 +11,7 @@ object EconomyPhase:
   private inline val CarryCapacity = 5
   private inline val HarvestDurationTicks = 20
   private inline val ZeroAmount = 0
+  private inline val NoEntityId = -1
   private inline val HarvestReachMarginNum = 3L
   private inline val HarvestReachMarginDen = 4L
   private inline val SpawnOffsetMarginNum = 3L
@@ -29,7 +30,7 @@ object EconomyPhase:
 
     stepConstruction(state, deltas)
     stepProduction(state, rules, deltas, events)
-    stepHarvesters(state, rules, deltas, events)
+    stepHarvesters(state, deltas, events)
 
     (deltas.result(), events.result())
   end run
@@ -76,7 +77,6 @@ object EconomyPhase:
 
   private def stepHarvesters(
     state: GameState,
-    rules: GameRules,
     deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
     events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
   ): Unit =
@@ -114,7 +114,7 @@ object EconomyPhase:
                 else
                   val taken: Int = math.min(CarryCapacity, resNode.remaining)
                   val dropoffOpt: Option[(EntityId, EntityBase)] =
-                    findNearestDropoff(worker.owner, workerPos, state, rules)
+                    resolveDropoff(harvester, worker.owner, workerPos, state)
                   deltas += WorldDelta.DepleteResource(harvester.resourceId, taken)
                   dropoffOpt match
                     case Some((dropoffId, dropoffBase)) =>
@@ -126,6 +126,7 @@ object EconomyPhase:
                             carryingKind = Some(resNode.kind),
                             carryingAmount = taken,
                             stage = HarvestStage.ReturningToDropoff,
+                            dropoffVersion = state.dropoffVersion,
                           ),
                         ),
                       )
@@ -140,13 +141,7 @@ object EconomyPhase:
 
           case HarvestStage.TagReturningToDropoff =>
             val dropoffOpt: Option[(EntityId, EntityBase)] =
-              harvester.dropoffId
-                .flatMap: id =>
-                  state
-                    .entityOf(id)
-                    .filter(b => b.owner == worker.owner && !state.underConstruction.contains(id.value))
-                    .map(id -> _)
-                .orElse(findNearestDropoff(worker.owner, workerPos, state, rules))
+              resolveDropoff(harvester, worker.owner, workerPos, state)
 
             dropoffOpt match
               case Some((dropoffId, dropoffBase)) =>
@@ -165,6 +160,7 @@ object EconomyPhase:
                     carryingKind = None,
                     carryingAmount = ZeroAmount,
                     stage = HarvestStage.MovingToResource,
+                    dropoffVersion = state.dropoffVersion,
                   )
                   deltas += WorldDelta.SetHarvesterState(workerId, Some(updatedHarvester))
                   state.entityOf(harvester.resourceId).foreach: resBase =>
@@ -173,6 +169,11 @@ object EconomyPhase:
                       OrderQueue(Vector(UnitOrder.MoveTo(resBase.transform.position))),
                     )
                 else
+                  if harvester.dropoffVersion != state.dropoffVersion || !harvester.dropoffId.contains(dropoffId) then
+                    deltas += WorldDelta.SetHarvesterState(
+                      workerId,
+                      Some(harvester.copy(dropoffId = Some(dropoffId), dropoffVersion = state.dropoffVersion)),
+                    )
                   ensureMovingToward(workerId, dropoffBase.transform.position, state, deltas)
               case None =>
                 deltas += WorldDelta.SetHarvesterState(workerId, None)
@@ -194,21 +195,45 @@ object EconomyPhase:
       deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue(Vector(UnitOrder.MoveTo(target))))
   end ensureMovingToward
 
+  private def resolveDropoff(
+    harvester: HarvesterState,
+    owner: PlayerId,
+    from: Vec2,
+    state: GameState,
+  ): Option[(EntityId, EntityBase)] =
+    if harvester.dropoffVersion == state.dropoffVersion then
+      harvester.dropoffId match
+        case Some(cachedId) =>
+          state.entityOf(cachedId) match
+            case Some(base) => Some((cachedId, base))
+            case None       => findNearestDropoff(owner, from, state)
+        case None =>
+          findNearestDropoff(owner, from, state)
+    else
+      findNearestDropoff(owner, from, state)
+  end resolveDropoff
+
   private def findNearestDropoff(
     owner: PlayerId,
     from: Vec2,
     state: GameState,
-    rules: GameRules,
   ): Option[(EntityId, EntityBase)] =
-    state.entities.iterator
-      .collect:
-        case (rawId, base)
-            if base.owner == owner &&
-              !state.underConstruction.contains(rawId) &&
-              base.spec.isDropoff =>
-          (EntityId(rawId), base, base.transform.position.distanceSquaredTo(from))
-      .minByOption(_._3)
-      .map((id, base, _) => (id, base))
+    state.dropoffs.get(owner.value) match
+      case None =>
+        None
+      case Some(playerDropoffs) =>
+        var bestId: Int = NoEntityId
+        var bestBase: EntityBase | Null = null
+        var bestDistSq: Fixed = Fixed.MaxValue
+        playerDropoffs.foreach: id =>
+          state.entities.get(id.value).foreach: base =>
+            val distSq: Fixed = base.transform.position.distanceSquaredTo(from)
+            if bestId == NoEntityId || distSq < bestDistSq then
+              bestId = id.value
+              bestBase = base
+              bestDistSq = distSq
+        if bestId == NoEntityId then None
+        else Some((EntityId(bestId), bestBase.nn))
   end findNearestDropoff
 
   private def computeSpawnPosition(

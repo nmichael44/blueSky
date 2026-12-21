@@ -12,7 +12,7 @@ final class ReducerSuite extends FunSuite:
   private inline val InitialMinerals = 500
   private inline val InitialGas = 200
   private inline val InitialSupplyCap = 20
-  private inline val ExpectedGameStateArity = 20
+  private inline val ExpectedGameStateArity = 22
 
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
@@ -165,7 +165,7 @@ final class ReducerSuite extends FunSuite:
       ),
       WorldDelta.SetHarvesterState(
         workerId,
-        Some(HarvesterState(resourceId, None, None, 0, HarvestStage.MovingToResource)),
+        Some(HarvesterState(resourceId, None, None, 0, HarvestStage.MovingToResource, dropoffVersion = 0)),
       ),
       WorldDelta.DepleteResource(resourceId, 10),
       WorldDelta.SetOrderQueue(marineId, OrderQueue(Vector(UnitOrder.MoveTo(Vec2.fromInts(15, 15))))),

@@ -81,6 +81,7 @@ object Reducer:
     private val rng: DeterministicRng = initial.rng
     private var nextEntityId: EntityId = initial.nextEntityId
     private var obstacleVersion: Int = initial.obstacleVersion
+    private var dropoffVersion: Int = initial.dropoffVersion
     private var players: IntMap[PlayerState] = initial.players
     private var entities: IntMap[EntityBase] = initial.entities
     private var vitals: IntMap[Vitals] = initial.vitals
@@ -92,6 +93,7 @@ object Reducer:
     private var harvesters: IntMap[HarvesterState] = initial.harvesters
     private var producers: IntMap[ProductionQueue] = initial.producers
     private var underConstruction: IntMap[ConstructionState] = initial.underConstruction
+    private var dropoffs: IntMap[Vector[EntityId]] = initial.dropoffs
     private var dynamicBlocked: BitSet = initial.dynamicBlocked
     private var spatialGrid: SpatialGrid = initial.spatialGrid
     private var fogOfWar: IntMap[VisionGrid] = initial.fogOfWar
@@ -109,6 +111,7 @@ object Reducer:
             rng = rng,
             nextEntityId = nextEntityId,
             obstacleVersion = obstacleVersion,
+            dropoffVersion = dropoffVersion,
             players = players,
             entities = entities,
             vitals = vitals,
@@ -120,6 +123,7 @@ object Reducer:
             harvesters = harvesters,
             producers = producers,
             underConstruction = underConstruction,
+            dropoffs = dropoffs,
             dynamicBlocked = dynamicBlocked,
             spatialGrid = spatialGrid,
             fogOfWar = fogOfWar,
@@ -353,6 +357,9 @@ object Reducer:
           updatePlayer(owner, p => p.addSupplyUsed(spec.supplyCost).addSupplyCap(spec.supplyProvided))
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
+          if spec.isDropoff then
+            dropoffs = addDropoff(dropoffs, owner, entityId)
+            dropoffVersion += 1
           val effectiveOrders: OrderQueue =
             if spec.isBuilding || initialOrders.isEmpty then OrderQueue.Empty
             else
@@ -365,6 +372,7 @@ object Reducer:
                     carryingKind = None,
                     carryingAmount = 0,
                     stage = HarvestStage.MovingToResource,
+                    dropoffVersion = 0,
                   )
                   harvesters = harvesters.updated(key, harvester)
                   entities.get(gather.resourceId.value) match
@@ -453,6 +461,9 @@ object Reducer:
           updatePlayer(base.owner, _.addSupplyCap(spec.supplyProvided))
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
+          if spec.isDropoff then
+            dropoffs = addDropoff(dropoffs, base.owner, buildingId)
+            dropoffVersion += 1
           underConstruction = underConstruction - key
           mutated = true
           emit(GameEvent.BuildingCompleted(buildingId, base.kind, base.owner))
@@ -478,6 +489,9 @@ object Reducer:
             dynamicBlocked = clearFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
             obstacleVersion += 1
             flowFieldCache = FlowFieldCache.Empty
+          if spec.isDropoff && !underConstruction.contains(key) then
+            dropoffs = removeDropoff(dropoffs, base.owner, entityId)
+            dropoffVersion += 1
           entities = entities - key
           vitals = vitals - key
           velocities = velocities - key
@@ -500,6 +514,38 @@ object Reducer:
     end updatePlayer
 
   end StateAccumulator
+
+  private def addDropoff(
+    dropoffs: IntMap[Vector[EntityId]],
+    owner: PlayerId,
+    id: EntityId,
+  ): IntMap[Vector[EntityId]] =
+    val ownerKey: Int = owner.value
+    val existing: Vector[EntityId] = dropoffs.getOrElse(ownerKey, Vector.empty)
+    val updated: Vector[EntityId] =
+      if existing.isEmpty || existing.last.value < id.value then existing :+ id
+      else if existing.contains(id) then existing
+      else
+        val insertAt: Int = existing.indexWhere(_.value > id.value)
+        if insertAt < 0 then existing :+ id
+        else (existing.take(insertAt) :+ id) ++ existing.drop(insertAt)
+    dropoffs.updated(ownerKey, updated)
+  end addDropoff
+
+  private def removeDropoff(
+    dropoffs: IntMap[Vector[EntityId]],
+    owner: PlayerId,
+    id: EntityId,
+  ): IntMap[Vector[EntityId]] =
+    val ownerKey: Int = owner.value
+    dropoffs.get(ownerKey) match
+      case Some(existing) =>
+        val remaining: Vector[EntityId] = existing.filterNot(_ == id)
+        if remaining.isEmpty then dropoffs - ownerKey
+        else dropoffs.updated(ownerKey, remaining)
+      case None =>
+        dropoffs
+  end removeDropoff
 
   private def applyTransformBatch(
     entities: IntMap[EntityBase],

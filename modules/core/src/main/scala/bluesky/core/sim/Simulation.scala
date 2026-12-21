@@ -133,6 +133,7 @@ object CommandPhase:
                       carryingKind = None,
                       carryingAmount = 0,
                       stage = HarvestStage.MovingToResource,
+                      dropoffVersion = 0,
                     )
                     deltas += WorldDelta.SetHarvesterState(entityId, Some(harvester))
                     events += GameEvent.OrderIssued(entityId, p.order, queued = false)

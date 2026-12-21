@@ -154,6 +154,7 @@ final case class HarvesterState(
   carryingKind: Option[ResourceKind],
   carryingAmount: Int,
   stage: HarvestStage,
+  dropoffVersion: Int,
 )
 
 final case class ProductionItem(

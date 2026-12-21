@@ -1,6 +1,6 @@
 package bluesky.ai
 
-import bluesky.core.model.{ EntityBase, GameState, PlayerId }
+import bluesky.core.model.{ EntityBase, EntityId, GameState, PlayerId }
 import bluesky.core.world.VisionGrid
 import scala.collection.immutable.IntMap
 
@@ -17,11 +17,18 @@ object FogView:
             base.owner == playerId ||
               base.owner.isNeutral ||
               vision.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt)
+        val visibleDropoffs: IntMap[Vector[EntityId]] =
+          state.dropoffs.flatMap: (ownerId, playerDropoffs) =>
+            if ownerId == playerId.value then Some(ownerId -> playerDropoffs)
+            else
+              val visible: Vector[EntityId] = playerDropoffs.filter(id => visibleEntities.contains(id.value))
+              if visible.isEmpty then None else Some(ownerId -> visible)
         state.copy(
           entities = visibleEntities,
           vitals = state.vitals.filter((id, _) => visibleEntities.contains(id)),
           velocities = state.velocities.filter((id, _) => visibleEntities.contains(id)),
           orders = state.orders.filter((id, _) => visibleEntities.contains(id)),
+          dropoffs = visibleDropoffs,
         )
   end forPlayer
 

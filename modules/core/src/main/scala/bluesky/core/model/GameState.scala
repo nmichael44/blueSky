@@ -10,6 +10,7 @@ final case class GameState(
   rng: DeterministicRng,
   nextEntityId: EntityId,
   obstacleVersion: Int,
+  dropoffVersion: Int,
   players: IntMap[PlayerState],
   entities: IntMap[EntityBase],
   vitals: IntMap[Vitals],
@@ -21,11 +22,12 @@ final case class GameState(
   harvesters: IntMap[HarvesterState],
   producers: IntMap[ProductionQueue],
   underConstruction: IntMap[ConstructionState],
+  dropoffs: IntMap[Vector[EntityId]],
   dynamicBlocked: BitSet,
   spatialGrid: SpatialGrid,
   fogOfWar: IntMap[VisionGrid],
   winner: Option[PlayerId],
-  flowFieldCache: FlowFieldCache = FlowFieldCache.Empty,
+  flowFieldCache: FlowFieldCache,
 ) derives CanEqual:
   def entityCount: Int = entities.size
   def playerOf(id: PlayerId): Option[PlayerState] = players.get(id.value)
@@ -50,6 +52,7 @@ object GameState:
       rng = DeterministicRng.fromSeed(seed),
       nextEntityId = EntityId.First,
       obstacleVersion = InitialObstacleVersion,
+      dropoffVersion = 0,
       players = playerTable,
       entities = IntMap.empty,
       vitals = IntMap.empty,
@@ -61,6 +64,7 @@ object GameState:
       harvesters = IntMap.empty,
       producers = IntMap.empty,
       underConstruction = IntMap.empty,
+      dropoffs = IntMap.empty,
       dynamicBlocked = BitSet.empty,
       spatialGrid = SpatialGrid.Empty,
       fogOfWar = IntMap.empty,
