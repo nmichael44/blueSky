@@ -135,6 +135,7 @@ Zero-overhead type safety via Scala 3 `opaque type`:
     rng: DeterministicRng,
     nextEntityId: EntityId,
     obstacleVersion: Int, // bumped when buildings are placed/destroyed (invalidates cached flow fields)
+    dropoffVersion: Int,  // bumped when completed dropoffs spawn/complete/die (invalidates harvester cache)
     players: IntMap[PlayerState],
 
     // Universal entity table (every physical object on the map)
@@ -152,11 +153,12 @@ Zero-overhead type safety via Scala 3 `opaque type`:
     underConstruction: IntMap[ConstructionState],
 
     // Derived / memoized structures (excluded from StateHash)
-    dynamicBlocked: BitSet, // authoritative building-blocked tiles (included in StateHash)
+    dropoffs: IntMap[Vector[EntityId]], // per-player completed dropoff IDs in ascending order (FogView-filtered)
+    dynamicBlocked: BitSet,             // authoritative building-blocked tiles (included in StateHash)
     spatialGrid: SpatialGrid,
     fogOfWar: IntMap[VisionGrid], // per PlayerId
     winner: Option[PlayerId],
-    flowFieldCache: FlowFieldCache = FlowFieldCache.Empty
+    flowFieldCache: FlowFieldCache
   )
   ```
 
@@ -179,7 +181,7 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 7. **`VisionAndSpatialPhase`:** Rebuilds `SpatialGrid` and per-player `VisionGrid` (Fog of War) for the next tick using referentially transparent local mutation (`Array` -> frozen `IArray`).
 
 ### Delta vs. Event Separation
-- **`WorldDelta` (private to `core`):** Internal state mutations (`DealDamage`, `BatchUpdateTransforms`, `SpawnUnit`, `DestroyEntity`, `AddResources`, `SetOrderQueue`, `SpawnProjectile`, etc.). Only `Reducer.applyDeltas` modifies `GameState`.
+- **`WorldDelta` (private to `core`):** Internal state mutations (`DealDamage`, `BatchUpdateMovement`, `SpawnEntity`, `DestroyEntity`, `AddResources`, `SetOrderQueue`, `SpawnProjectile`, etc.). Only `Reducer.applyDeltas` modifies `GameState` — using a local-only `StateAccumulator` plus `@switch` empty/single-delta fast paths so each phase allocates **at most one `GameState`** (<= 8 per tick regardless of army/worker count).
 - **`GameEvent` (public, published to `fs2.Topic`):** External domain notifications (`WeaponFired`, `UnitDied`, `BuildingCompleted`, `NotEnoughMinerals`, `PlacementBlocked`, `PlayerDefeated`, etc.) consumed by UI, audio, VFX, and telemetry.
 
 ### Key Invariants
@@ -435,7 +437,10 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - Added versioned binary `ReplayFile` / `ReplayCodec` (`"BSRP"` magic, format v1, `.bsrep` extension, ascending-tick deterministic encoding, bounds-checked `ByteReader` decoding) in `modules/protocol`.
   - Added `ReplayStorage` (`save`, `load`, `defaultFileName`), `ReplayVerifier.verifyFile` (`@switch`-tagged `ReplayVerificationResult`), and `ReplayFormatter.format` in `modules/engine`.
   - Made `.bsrep` persistence **opt-in** (`--replay-dir <dir>`, disabled by default) on both `RelayServer` (on match archive) and `app` client (on match end), and added headless `--verify <file.bsrep>` and `--inspect <file.bsrep>` CLI modes in `modules/app`.
-  - Verified with **33 passing test suites**, including ScalaCheck round-trip codec tests and a live `Skirmish80x56` 1v1 integration test proving Player 1 and Player 2 `.bsrep` files are 100% byte-for-byte identical and match the Relay Server `.bsrep` file.
+- [x] **Single-`GameState`-Per-Phase `Reducer`, Cached Harvester Dropoffs & Core Cleanup (`core`, `ai`, PRs #62–#64)**
+  - Refactored `Reducer.applyDeltas` with a local-only `StateAccumulator` and `(deltas.length: @switch)` empty/single-delta fast paths so each phase allocates **at most one `GameState`** (<= 8 per tick regardless of unit/worker count), eliminated per-delta tuple/event-vector allocations, hoisted rectangle bounds checks in `canPlaceFootprint` / unified `setFootprint`, and added `ReducerSuite` with a `GameState.productArity` guard (PR #63).
+  - Removed redundant raw literal aliases in `Fixed.scala` and `Ids.scala` (PR #64).
+  - Combined `dropoffVersion` caching on `GameState` + `HarvesterState` (`O(1)` steady-state harvest cycles) with a derived per-player `EntityId`-only `dropoffs: IntMap[Vector[EntityId]]` index (`O(player_dropoffs)` on cache misses, filtered in `FogView`, no default args on `GameState`/`HarvesterState`), cutting `Economy` by **-22.1%** (`0.0208 -> 0.0162 ms/tick`, **34 passing test suites**, bit-identical `StateHash = 469744669577161888`, PR #62).
 
 ---
 
@@ -454,7 +459,6 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **Persistent ground/area effects (`ActiveZone`):** First-class timed AoE zone component (`zones: IntMap[ActiveZone]`) for spells like Psionic Storm, Force Fields, and EMP pulses (distinct from units/projectiles).
 - **Armor, damage types & upgrades (`UpgradeSpec`):** Unit tags (`Light`, `Armored`, `Biological`, `Mechanical`), flat armor, bonus-damage weapon modifiers, and researchable Attack/Armor upgrades for SC2-style unit counters.
 - **Rally points & production polish:** Per-building rally points (including worker auto-gather when rallied to mineral patches and attack-move/patrol rallies), cancel-in-progress with partial resource refund, and repair/healing.
-- **Cached harvester dropoff lookup (`dropoffVersion` + dropoff index):** Avoid calling `EconomyPhase.findNearestDropoff` (full `state.entities` scan) at the end of every harvest cycle by caching `dropoffId` across cycles guarded by a `dropoffVersion: Int` on `GameState` (matching `obstacleVersion`) and `HarvesterState`. Bump `dropoffVersion` in `Reducer` whenever a `spec.isDropoff` building is spawned, completed, or destroyed (avoiding same-tick `stepConstruction` / `stepHarvesters` delta overwrite races, and extending to movable dropoffs or ownership transfer if added later). Also persist fallback `dropoffId` updates during `ReturningToDropoff`, and optionally maintain a small `dropoffs` index on `GameState` so cache-miss lookups are `O(dropoffs)` instead of `O(entities)`.
 - **Optional uphill combat modifiers:** Configurable miss chance or damage reduction for low-ground units firing up at spotted high-ground targets (building on Phase 10 high-ground FoW occlusion).
 - **External data-driven map & scenario format:** Load maps/scenarios from external files rather than hardcoding Scala objects like `Skirmish80x56`, enabling easy map authoring and multi-map pools.
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
