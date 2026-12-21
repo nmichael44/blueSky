@@ -297,66 +297,53 @@ end CommandPhase
 
 object ResolutionPhase:
   private inline val MinPlayersForVictory = 2
-  private inline val NoOwner = -1
-  private inline val NoEntity = -1
   private val EmptyResult: (Vector[WorldDelta], Vector[GameEvent]) = (Vector.empty, Vector.empty)
 
   def run(
     state: GameState,
     rules: GameRules,
   ): (Vector[WorldDelta], Vector[GameEvent]) =
-    var deathsBuilder: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]] | Null = null
-    var firstDeadId: Int = NoEntity
-    var extraDeadIds: scala.collection.mutable.HashSet[Int] | Null = null
-
-    // `IntMap` iterates in strict ascending key order, so DestroyEntity deltas are already sorted.
-    state.vitals.foreach: (id, vitals) =>
-      if !vitals.isAlive then
-        if deathsBuilder eq null then
-          deathsBuilder = Vector.newBuilder[WorldDelta]
-          firstDeadId = id
-        else
-          if extraDeadIds eq null then extraDeadIds = scala.collection.mutable.HashSet.empty[Int]
-          extraDeadIds.nn += id
-        deathsBuilder.nn += WorldDelta.DestroyEntity(EntityId(id))
-
-    if deathsBuilder eq null then EmptyResult
+    if !state.vitals.exists((_, vitals) => !vitals.isAlive) then EmptyResult
     else
-      if state.winner.isEmpty && state.players.size >= MinPlayersForVictory then
-        val winnerRaw: Int = findSoleSurvivor(state, firstDeadId, extraDeadIds)
-        if winnerRaw != NoOwner then deathsBuilder.nn += WorldDelta.SetWinner(PlayerId(winnerRaw))
-      (deathsBuilder.nn.result(), Vector.empty)
+      // `IntMap` iterates in strict ascending key order, so DestroyEntity deltas are already sorted.
+      val deadIds: Vector[Int] =
+        state.vitals.iterator
+          .collect:
+            case (id, vitals) if !vitals.isAlive => id
+          .toVector
+      val deaths: Vector[WorldDelta] = deadIds.map(id => WorldDelta.DestroyEntity(EntityId(id)))
+
+      val winnerOpt: Option[PlayerId] =
+        if state.winner.isEmpty && state.players.size >= MinPlayersForVictory then
+          findWinner(state.entities, deadIds.toSet)
+        else None
+
+      val deltas: Vector[WorldDelta] =
+        winnerOpt.fold(deaths)(winner => deaths :+ WorldDelta.SetWinner(winner))
+      (deltas, Vector.empty)
   end run
 
-  private def findSoleSurvivor(
-    state: GameState,
-    firstDeadId: Int,
-    extraDeadIds: scala.collection.mutable.HashSet[Int] | Null,
-  ): Int =
-    var hadAnyBuilding: Boolean = false
-    var soleBuildingOwner: Int = NoOwner
-    var multipleBuildingOwners: Boolean = false
-    var soleUnitOwner: Int = NoOwner
-    var multipleUnitOwners: Boolean = false
+  /** Returns the sole surviving player if elimination occurred.
+    *
+    * In matches with buildings, a player is eliminated once all of their buildings are destroyed.
+    * In unit-only scenarios (no buildings on the map), elimination checks surviving units instead.
+    */
+  private def findWinner(entities: IntMap[EntityBase], deadIds: Set[Int]): Option[PlayerId] =
+    val hasBuildings: Boolean =
+      entities.exists((_, base) => !base.owner.isNeutral && base.spec.isBuilding)
 
-    state.entities.foreach: (id, base) =>
-      if !base.owner.isNeutral then
-        val isBuilding: Boolean = base.spec.isBuilding
-        if isBuilding then hadAnyBuilding = true
-        val isDead: Boolean =
-          id == firstDeadId || ((extraDeadIds ne null) && extraDeadIds.contains(id))
-        if !isDead then
-          val ownerRaw: Int = base.owner.value
-          if isBuilding then
-            if soleBuildingOwner == NoOwner then soleBuildingOwner = ownerRaw
-            else if soleBuildingOwner != ownerRaw then multipleBuildingOwners = true
-          else if soleUnitOwner == NoOwner then soleUnitOwner = ownerRaw
-          else if soleUnitOwner != ownerRaw then multipleUnitOwners = true
+    val survivors: Set[PlayerId] =
+      entities.iterator
+        .collect:
+          case (id, base)
+              if !deadIds.contains(id) &&
+                !base.owner.isNeutral &&
+                (!hasBuildings || base.spec.isBuilding) =>
+            base.owner
+        .toSet
 
-    if hadAnyBuilding then if !multipleBuildingOwners then soleBuildingOwner else NoOwner
-    else if !multipleUnitOwners then soleUnitOwner
-    else NoOwner
-  end findSoleSurvivor
+    if survivors.size == 1 then survivors.headOption else None
+  end findWinner
 
 end ResolutionPhase
 
