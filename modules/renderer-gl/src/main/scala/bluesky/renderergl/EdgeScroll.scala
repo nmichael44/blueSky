@@ -37,11 +37,11 @@ object EdgeScroll:
         if cursorX <= marginPx then 0
         else if cursorX >= viewportWidth - marginPx then 2
         else 1
-      val iy: Int =
+      val rowOffset: Int =
         if cursorY <= marginPx then 0
-        else if cursorY >= viewportHeight - marginPx then 2
-        else 1
-      Directions(iy * 3 + ix)
+        else if cursorY >= viewportHeight - marginPx then 6
+        else 3
+      Directions(rowOffset + ix)
   end direction
 
   /** Computes tile displacement `(dxTiles, dyTiles)` for the current frame delta `dtSec`. */
