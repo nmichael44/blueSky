@@ -64,6 +64,7 @@ final class ReducerSuite extends FunSuite:
         footprintTiles = 2,
         buildTicks = 0,
         supplyProvided = 8,
+        isDropoff = true,
         layer = MovementLayer.Ground,
       ),
     ),
@@ -216,5 +217,40 @@ final class ReducerSuite extends FunSuite:
     val blockedCenter = emptyBlocked + map.indexOf(5, 5)
     assert(!Reducer.canPlaceFootprint(blockedCenter, map, TileCoord(3, 3), 3))
     assert(Reducer.canPlaceFootprint(blockedCenter, map, TileCoord(6, 3), 3))
+
+  test("out-of-order dropoff completion keeps per-player dropoffs sorted in ascending EntityId order"):
+    val slowBaseKind: UnitKindId = UnitKindId(5)
+    val customRules: GameRules = GameRules.fromSpecs(
+      rules.unitSpecs.values.toSeq :+ UnitSpec(
+        kind = slowBaseKind,
+        name = "SlowBase",
+        maxHp = Fixed.fromInt(500),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.One,
+        supplyCost = 0,
+        footprintTiles = 2,
+        buildTicks = 10,
+        isDropoff = true,
+        layer = MovementLayer.Ground,
+      ),
+    )
+    val slowBaseId: EntityId = EntityId(1)
+    val fastBaseId: EntityId = EntityId(2)
+    val (afterStarts, _) = Reducer.applyDeltas(
+      initialState,
+      Vector(
+        WorldDelta.StartBuilding(slowBaseKind, player1, TileCoord(2, 2), None),
+        WorldDelta.StartBuilding(instantDepotKind, player1, TileCoord(8, 2), None),
+      ),
+      customRules,
+    )
+    assertEquals(afterStarts.dropoffs.get(player1.value), Some(Vector(fastBaseId)))
+
+    val (afterSlowCompletes, _) = Reducer.applyDeltas(
+      afterStarts,
+      Vector(WorldDelta.SetConstructionState(slowBaseId, None)),
+      customRules,
+    )
+    assertEquals(afterSlowCompletes.dropoffs.get(player1.value), Some(Vector(slowBaseId, fastBaseId)))
 
 end ReducerSuite
