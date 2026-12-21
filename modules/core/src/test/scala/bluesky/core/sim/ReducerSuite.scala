@@ -203,4 +203,18 @@ final class ReducerSuite extends FunSuite:
     assertEquals(StateHash.compute(batchedState), StateHash.compute(stepByStepState))
     assertEquals(batchedEvents, stepByStepEvents.result())
 
+  test("canPlaceFootprint rejects out-of-bounds and dynamically blocked footprints"):
+    val map = rules.map
+    val emptyBlocked = scala.collection.immutable.BitSet.empty
+    assert(Reducer.canPlaceFootprint(emptyBlocked, map, TileCoord(0, 0), 3))
+    assert(Reducer.canPlaceFootprint(emptyBlocked, map, TileCoord(map.width - 3, map.height - 3), 3))
+    assert(!Reducer.canPlaceFootprint(emptyBlocked, map, TileCoord(-1, 0), 3))
+    assert(!Reducer.canPlaceFootprint(emptyBlocked, map, TileCoord(0, -1), 3))
+    assert(!Reducer.canPlaceFootprint(emptyBlocked, map, TileCoord(map.width - 2, 0), 3))
+    assert(!Reducer.canPlaceFootprint(emptyBlocked, map, TileCoord(0, map.height - 2), 3))
+
+    val blockedCenter = emptyBlocked + map.indexOf(5, 5)
+    assert(!Reducer.canPlaceFootprint(blockedCenter, map, TileCoord(3, 3), 3))
+    assert(Reducer.canPlaceFootprint(blockedCenter, map, TileCoord(6, 3), 3))
+
 end ReducerSuite

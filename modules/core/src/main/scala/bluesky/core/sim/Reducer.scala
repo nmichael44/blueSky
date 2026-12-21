@@ -471,8 +471,7 @@ object Reducer:
           val spec: UnitSpec = base.spec
           val supplyRefund: Int = -spec.supplyCost
           val supplyCapLoss: Int =
-            if !underConstruction.contains(key) then -spec.supplyProvided
-            else 0
+            if !underConstruction.contains(key) then -spec.supplyProvided else 0
           updatePlayer(base.owner, p => p.addSupplyUsed(supplyRefund).addSupplyCap(supplyCapLoss))
           if spec.isBuilding then
             val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
@@ -529,46 +528,55 @@ object Reducer:
     anchor: TileCoord,
     footprint: Int,
   ): Boolean =
-    var dy: Int = 0
-    var valid: Boolean = true
-    while dy < footprint && valid do
-      val ty: Int = anchor.y + dy
-      var dx: Int = 0
-      while dx < footprint && valid do
-        val tx: Int = anchor.x + dx
-        valid = map.isBuildable(tx, ty) && !dynamicBlocked.contains(map.indexOf(tx, ty))
-        dx += 1
-      dy += 1
-    valid
+    if anchor.x < 0 || anchor.y < 0 ||
+      anchor.x + footprint > map.width || anchor.y + footprint > map.height
+    then return false
+
+    val endY: Int = anchor.y + footprint
+    var ty: Int = anchor.y
+    while ty < endY do
+      var idx: Int = map.indexOf(anchor.x, ty)
+      val rowEnd: Int = idx + footprint
+      while idx < rowEnd do
+        if !map.tiles(idx).isBuildable || dynamicBlocked.contains(idx) then return false
+        idx += 1
+      ty += 1
+    true
   end canPlaceFootprint
 
   private def markFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
-    var acc: BitSet = blocked
-    var dy: Int = 0
-    while dy < footprint do
-      val ty: Int = anchor.y + dy
-      var dx: Int = 0
-      while dx < footprint do
-        val tx: Int = anchor.x + dx
-        if map.inBounds(tx, ty) then acc = acc + map.indexOf(tx, ty)
-        dx += 1
-      dy += 1
-    acc
+    setFootprint(blocked, map, anchor, footprint, block = true)
   end markFootprint
 
   private def clearFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
-    var acc: BitSet = blocked
-    var dy: Int = 0
-    while dy < footprint do
-      val ty: Int = anchor.y + dy
-      var dx: Int = 0
-      while dx < footprint do
-        val tx: Int = anchor.x + dx
-        if map.inBounds(tx, ty) then acc = acc - map.indexOf(tx, ty)
-        dx += 1
-      dy += 1
-    acc
+    setFootprint(blocked, map, anchor, footprint, block = false)
   end clearFootprint
+
+  private def setFootprint(
+    blocked: BitSet,
+    map: StaticMap,
+    anchor: TileCoord,
+    footprint: Int,
+    block: Boolean,
+  ): BitSet =
+    val minX: Int = math.max(0, anchor.x)
+    val maxX: Int = math.min(map.width, anchor.x + footprint)
+    val minY: Int = math.max(0, anchor.y)
+    val maxY: Int = math.min(map.height, anchor.y + footprint)
+    if minX >= maxX || minY >= maxY then blocked
+    else
+      val rowSpan: Int = maxX - minX
+      var acc: BitSet = blocked
+      var ty: Int = minY
+      while ty < maxY do
+        var idx: Int = map.indexOf(minX, ty)
+        val rowEnd: Int = idx + rowSpan
+        while idx < rowEnd do
+          acc = if block then acc + idx else acc - idx
+          idx += 1
+        ty += 1
+      acc
+  end setFootprint
 
   private def footprintCenter(anchor: TileCoord, footprint: Int): Vec2 =
     val halfSpan: Fixed = Fixed.fromRatio(footprint.toLong, 2L)
