@@ -29,6 +29,8 @@ object MovementPhase:
   private inline val IdleSeparationScaleDen = 2L
   private inline val SeparationMarginNum = 1L
   private inline val SeparationMarginDen = 8L
+  private inline val ClearanceMarginNum = 1L
+  private inline val ClearanceMarginDen = 16L
   private inline val ParityBitX = 1
   private inline val ParityBitY = 2
 
@@ -37,6 +39,7 @@ object MovementPhase:
   private val SeparationWeight: Fixed = Fixed.fromRatio(SeparationWeightNum, SeparationWeightDen)
   private val IdleSeparationScale: Fixed = Fixed.fromRatio(IdleSeparationScaleNum, IdleSeparationScaleDen)
   private val SeparationMargin: Fixed = Fixed.fromRatio(SeparationMarginNum, SeparationMarginDen)
+  private val ClearanceMargin: Fixed = Fixed.fromRatio(ClearanceMarginNum, ClearanceMarginDen)
   private val OverlapNudgeUnit: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
 
   /** Collects distinct destination tiles required by moving ground units in deterministic `(y, x)` order. */
@@ -252,7 +255,15 @@ object MovementPhase:
       val spec: UnitSpec = base.spec
       val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
       val desiredDir: Vec2 =
-        computeMoveDirection(base.transform.position, target, spec.layer, rules.map, flowFields)
+        computeMoveDirection(
+          base.transform.position,
+          target,
+          base.transform.radius,
+          spec.layer,
+          rules.map,
+          state.dynamicBlocked,
+          flowFields,
+        )
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
         else (desiredDir + (sepForce * SeparationWeight)).normalized
@@ -346,8 +357,10 @@ object MovementPhase:
   private def computeMoveDirection(
     pos: Vec2,
     target: Vec2,
+    radius: Fixed,
     layer: MovementLayer,
     map: StaticMap,
+    dynamicBlocked: BitSet,
     flowFields: Map[TileCoord, FlowField],
   ): Vec2 =
     (layer.tag: @switch) match
@@ -361,13 +374,42 @@ object MovementPhase:
           flowFields.get(goalTile) match
             case Some(field) =>
               field.nextTileFrom(currentTile) match
-                case Some(nextTile) => (map.tileCenter(nextTile) - pos).normalized
-                case None           => (target - pos).normalized
+                case Some(nextTile) =>
+                  val waypoint: Vec2 = adjustedTileCenter(nextTile, radius, map, dynamicBlocked)
+                  (waypoint - pos).normalized
+                case None => (target - pos).normalized
             case None =>
               (target - pos).normalized
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end computeMoveDirection
+
+  /** Shifts a flow-field tile center away from adjacent walls/buildings for wide units (`radius > 0.5`). */
+  private def adjustedTileCenter(
+    tile: TileCoord,
+    radius: Fixed,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Vec2 =
+    val base: Vec2 = map.tileCenter(tile)
+    if radius <= Fixed.Half then base
+    else
+      val extra: Fixed = radius - Fixed.Half + ClearanceMargin
+      val blockedW: Boolean = isTileBlocked(tile.x - 1, tile.y, map, dynamicBlocked)
+      val blockedE: Boolean = isTileBlocked(tile.x + 1, tile.y, map, dynamicBlocked)
+      val blockedN: Boolean = isTileBlocked(tile.x, tile.y - 1, map, dynamicBlocked)
+      val blockedS: Boolean = isTileBlocked(tile.x, tile.y + 1, map, dynamicBlocked)
+      val shiftX: Fixed =
+        if blockedW && !blockedE then extra
+        else if blockedE && !blockedW then -extra
+        else Fixed.Zero
+      val shiftY: Fixed =
+        if blockedN && !blockedS then extra
+        else if blockedS && !blockedN then -extra
+        else Fixed.Zero
+      if shiftX.isZero && shiftY.isZero then base
+      else Vec2(base.x + shiftX, base.y + shiftY)
+  end adjustedTileCenter
 
   private def computeSeparation(
     selfId: Int,
@@ -433,16 +475,69 @@ object MovementPhase:
             if !delta.y.isZero && canOccupy(slideY, radius, map, dynamicBlocked) then slideY
             else if !canOccupy(origin, radius, map, dynamicBlocked) then
               val targetTile: TileCoord = map.worldToTile(fullTarget)
-              val isTargetPassable: Boolean =
-                map.isWalkable(targetTile.x, targetTile.y) &&
-                  !dynamicBlocked.contains(map.indexOf(targetTile.x, targetTile.y))
-              if isTargetPassable then
-                fullTarget
+              if !isTileBlocked(targetTile.x, targetTile.y, map, dynamicBlocked) then fullTarget
               else origin
-            else origin
+            else
+              cornerSlide(origin, fullTarget, delta, radius, map, dynamicBlocked)
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end resolveMove
+
+  /** Nudges a blocked unit perpendicularly away from an overlapping wall/building corner into open space. */
+  private def cornerSlide(
+    origin: Vec2,
+    blockedTarget: Vec2,
+    delta: Vec2,
+    radius: Fixed,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Vec2 =
+    val minTx: Int = (blockedTarget.x - radius).floorInt
+    val maxTx: Int = (blockedTarget.x + radius).floorInt
+    val minTy: Int = (blockedTarget.y - radius).floorInt
+    val maxTy: Int = (blockedTarget.y + radius).floorInt
+    val radiusSq: Fixed = radius.squared
+
+    var pushX: Fixed = Fixed.Zero
+    var pushY: Fixed = Fixed.Zero
+    var ty: Int = minTy
+    while ty <= maxTy do
+      var tx: Int = minTx
+      while tx <= maxTx do
+        if isTileBlocked(tx, ty, map, dynamicBlocked) then
+          val closestX: Fixed = blockedTarget.x.clamp(Fixed.fromInt(tx), Fixed.fromInt(tx + 1))
+          val closestY: Fixed = blockedTarget.y.clamp(Fixed.fromInt(ty), Fixed.fromInt(ty + 1))
+          val dx: Fixed = blockedTarget.x - closestX
+          val dy: Fixed = blockedTarget.y - closestY
+          if (dx.squared + dy.squared) < radiusSq then
+            pushX = pushX + dx
+            pushY = pushY + dy
+        tx += 1
+      ty += 1
+
+    val absDx: Fixed = delta.x.abs
+    val absDy: Fixed = delta.y.abs
+    if absDx >= absDy then
+      if !pushY.isZero then
+        val nudgeY: Fixed = if pushY.isPositive then absDx else -absDx
+        val candidate: Vec2 = map.clampToBounds(Vec2(origin.x, origin.y + nudgeY), radius)
+        if canOccupy(candidate, radius, map, dynamicBlocked) then candidate else origin
+      else origin
+    else if !pushX.isZero then
+      val nudgeX: Fixed = if pushX.isPositive then absDy else -absDy
+      val candidate: Vec2 = map.clampToBounds(Vec2(origin.x + nudgeX, origin.y), radius)
+      if canOccupy(candidate, radius, map, dynamicBlocked) then candidate else origin
+    else origin
+  end cornerSlide
+
+  private def isTileBlocked(
+    tx: Int,
+    ty: Int,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Boolean =
+    !map.isWalkable(tx, ty) || dynamicBlocked.contains(map.indexOf(tx, ty))
+  end isTileBlocked
 
   private[sim] def canOccupy(
     pos: Vec2,
@@ -454,13 +549,19 @@ object MovementPhase:
     val maxTx: Int = (pos.x + radius).floorInt
     val minTy: Int = (pos.y - radius).floorInt
     val maxTy: Int = (pos.y + radius).floorInt
+    val radiusSq: Fixed = radius.squared
 
     var ty: Int = minTy
     var passable: Boolean = true
     while ty <= maxTy && passable do
       var tx: Int = minTx
       while tx <= maxTx && passable do
-        passable = map.isWalkable(tx, ty) && !dynamicBlocked.contains(map.indexOf(tx, ty))
+        if isTileBlocked(tx, ty, map, dynamicBlocked) then
+          val closestX: Fixed = pos.x.clamp(Fixed.fromInt(tx), Fixed.fromInt(tx + 1))
+          val closestY: Fixed = pos.y.clamp(Fixed.fromInt(ty), Fixed.fromInt(ty + 1))
+          val dx: Fixed = pos.x - closestX
+          val dy: Fixed = pos.y - closestY
+          if (dx.squared + dy.squared) < radiusSq then passable = false
         tx += 1
       ty += 1
     passable

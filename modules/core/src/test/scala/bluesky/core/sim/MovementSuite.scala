@@ -269,4 +269,78 @@ final class MovementSuite extends FunSuite:
     assertEquals(afterSelfPatrol.entityOf(unitId).get.transform.position, start)
     assertEquals(afterSelfPatrol.velocities.get(unitId.value), Some(Vec2.Zero))
 
+  test("wide Tank (radius 0.75) smoothly clears top and bottom ramp corners without getting wedged"):
+    val tankKind: UnitKindId = UnitKindId(4)
+    val rampMap: StaticMap = StaticMap.fromBuilder(24, 20): (x, y) =>
+      if x == 10 && (y < 7 || y > 12) then Tile.Wall
+      else if x == 10 then Tile.rampAt(1)
+      else if x > 10 then Tile.openAt(1)
+      else Tile.Open
+
+    val tankRules: GameRules = GameRules.fromSpecs(
+      Seq(
+        UnitSpec(
+          kind = tankKind,
+          name = "Tank",
+          maxHp = Fixed.fromInt(160),
+          moveSpeed = Fixed.fromInt(3),
+          radius = Fixed.fromRatio(3L, 4L),
+          supplyCost = 3,
+          layer = MovementLayer.Ground,
+        ),
+      ),
+      rampMap,
+    )
+
+    // Worst-case horizontal goals: flow field points strictly due east along the wall-adjacent edge rows (y=12 & y=7)
+    val bottomStart: Vec2 = Vec2(Fixed.fromRatio(18L, 2L), Fixed.fromRatio(25L, 2L)) // (9.0, 12.5)
+    val topStart: Vec2 = Vec2(Fixed.fromRatio(18L, 2L), Fixed.fromRatio(15L, 2L))    // (9.0, 7.5)
+    val bottomGoal: Vec2 = Vec2(Fixed.fromRatio(37L, 2L), Fixed.fromRatio(25L, 2L))  // (18.5, 12.5)
+    val topGoal: Vec2 = Vec2(Fixed.fromRatio(37L, 2L), Fixed.fromRatio(15L, 2L))     // (18.5, 7.5)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, bottomStart)),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, topStart)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId(1)), UnitOrder.MoveTo(bottomGoal), queued = false),
+        ),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId(2)), UnitOrder.MoveTo(topGoal), queued = false),
+        ),
+      ),
+    )
+
+    val (finalState, _) = Simulation.runScript(freshState, tankRules, script, 120L)
+    val p1: Vec2 = finalState.entityOf(EntityId(1)).get.transform.position
+    val p2: Vec2 = finalState.entityOf(EntityId(2)).get.transform.position
+    assert(p1.x > Fixed.fromInt(16), s"Bottom-edge tank got stuck near ramp corner at $p1")
+    assert(p2.x > Fixed.fromInt(16), s"Top-edge tank got stuck near ramp corner at $p2")
+
+    // Also test vertical corner slide through a horizontal wall gap (south-bound tank at left/right edges)
+    val horizRampMap: StaticMap = StaticMap.fromBuilder(20, 24): (x, y) =>
+      if y == 10 && (x < 7 || x > 12) then Tile.Wall
+      else Tile.Open
+    val horizRules: GameRules = GameRules(tankRules.unitSpecs, horizRampMap)
+    val leftStart: Vec2 = Vec2(Fixed.fromRatio(15L, 2L), Fixed.fromRatio(18L, 2L))  // (7.5, 9.0)
+    val leftGoal: Vec2 = Vec2(Fixed.fromRatio(15L, 2L), Fixed.fromRatio(37L, 2L))   // (7.5, 18.5)
+    val horizScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, leftStart))),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId(1)), UnitOrder.MoveTo(leftGoal), queued = false),
+        ),
+      ),
+    )
+    val (horizFinal, _) = Simulation.runScript(freshState, horizRules, horizScript, 120L)
+    val p3: Vec2 = horizFinal.entityOf(EntityId(1)).get.transform.position
+    assert(p3.y > Fixed.fromInt(16), s"Vertical-moving tank got stuck near horizontal wall corner at $p3")
+
 end MovementSuite
