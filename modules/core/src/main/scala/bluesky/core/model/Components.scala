@@ -247,6 +247,6 @@ final case class PlayerState(
   end canAfford
 
   def hasSupplyFor(supplyCost: Int): Boolean =
-    supplyCost <= 0 || (supplyUsed + supplyCost <= supplyCap)
+    supplyUsed + supplyCost <= supplyCap
   end hasSupplyFor
 end PlayerState
