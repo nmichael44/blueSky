@@ -84,6 +84,8 @@ end Simulation
 
 object CommandPhase:
 
+  private final class PendingBalance(var minerals: Int, var gas: Int)
+
   def run(
     state: GameState,
     commands: Vector[PlayerCommand],
@@ -97,6 +99,7 @@ object CommandPhase:
     val deltas = Vector.newBuilder[WorldDelta]
     val events = Vector.newBuilder[GameEvent]
     val pendingOrders = scala.collection.mutable.HashMap.empty[Int, OrderQueue]
+    val pendingBalances = scala.collection.mutable.HashMap.empty[Int, PendingBalance]
 
     ordered.foreach: cmd =>
       (cmd.payload.tag: @switch) match
@@ -171,11 +174,21 @@ object CommandPhase:
 
         case CommandPayload.TrainUnitTag =>
           val p: CommandPayload.TrainUnit = cmd.payload.asInstanceOf[CommandPayload.TrainUnit]
-          handleTrainUnit(state, cmd.playerId, p.buildingId, p.unitKind, rules, deltas, events)
+          handleTrainUnit(state, cmd.playerId, p.buildingId, p.unitKind, rules, pendingBalances, deltas, events)
 
         case CommandPayload.PlaceBuildingTag =>
           val p: CommandPayload.PlaceBuilding = cmd.payload.asInstanceOf[CommandPayload.PlaceBuilding]
-          handlePlaceBuilding(state, cmd.playerId, p.workerId, p.buildingKind, p.anchor, rules, deltas, events)
+          handlePlaceBuilding(
+            state,
+            cmd.playerId,
+            p.workerId,
+            p.buildingKind,
+            p.anchor,
+            rules,
+            pendingBalances,
+            deltas,
+            events,
+          )
 
         case CommandPayload.DebugDealDamageTag =>
           val p: CommandPayload.DebugDealDamage = cmd.payload.asInstanceOf[CommandPayload.DebugDealDamage]
@@ -217,12 +230,20 @@ object CommandPhase:
       case _ => None
   end rallyTargetPosition
 
+  private def balanceFor(
+    player: PlayerState,
+    pendingBalances: scala.collection.mutable.HashMap[Int, PendingBalance],
+  ): PendingBalance =
+    pendingBalances.getOrElseUpdate(player.id.value, PendingBalance(player.minerals, player.gas))
+  end balanceFor
+
   private def handleTrainUnit(
     state: GameState,
     playerId: PlayerId,
     buildingId: EntityId,
     unitKind: UnitKindId,
     rules: GameRules,
+    pendingBalances: scala.collection.mutable.HashMap[Int, PendingBalance],
     deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
     events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
   ): Unit =
@@ -237,15 +258,18 @@ object CommandPhase:
         val buildingAllows: Boolean = building.spec.trainableKinds.contains(unitKind)
         val missingPrereq: Option[UnitKindId] =
           unitSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
+        val balance: PendingBalance = balanceFor(player, pendingBalances)
         if !buildingAllows then
           events += GameEvent.CommandRejected(playerId, s"Building ${buildingId.value} cannot train ${unitSpec.name}")
         else if missingPrereq.isDefined then
           events += GameEvent.TechPrerequisiteMissing(playerId, missingPrereq.get)
-        else if player.minerals < unitSpec.mineralCost then
+        else if balance.minerals < unitSpec.mineralCost then
           events += GameEvent.InsufficientResources(playerId, ResourceKind.Minerals)
-        else if player.gas < unitSpec.gasCost then
+        else if balance.gas < unitSpec.gasCost then
           events += GameEvent.InsufficientResources(playerId, ResourceKind.Gas)
         else
+          balance.minerals -= unitSpec.mineralCost
+          balance.gas -= unitSpec.gasCost
           val item: ProductionItem = ProductionItem(
             unitKind = unitKind,
             ticksRemaining = math.max(1, unitSpec.buildTicks),
@@ -267,6 +291,7 @@ object CommandPhase:
     buildingKind: UnitKindId,
     anchor: TileCoord,
     rules: GameRules,
+    pendingBalances: scala.collection.mutable.HashMap[Int, PendingBalance],
     deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
     events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
   ): Unit =
@@ -275,15 +300,18 @@ object CommandPhase:
           if worker.owner == playerId && worker.spec.isWorker && buildingSpec.isBuilding =>
         val missingPrereq: Option[UnitKindId] =
           buildingSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
+        val balance: PendingBalance = balanceFor(player, pendingBalances)
         if missingPrereq.isDefined then
           events += GameEvent.TechPrerequisiteMissing(playerId, missingPrereq.get)
-        else if player.minerals < buildingSpec.mineralCost then
+        else if balance.minerals < buildingSpec.mineralCost then
           events += GameEvent.InsufficientResources(playerId, ResourceKind.Minerals)
-        else if player.gas < buildingSpec.gasCost then
+        else if balance.gas < buildingSpec.gasCost then
           events += GameEvent.InsufficientResources(playerId, ResourceKind.Gas)
         else if !Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, buildingSpec.footprintTiles) then
           events += GameEvent.PlacementBlocked(playerId, anchor)
         else
+          balance.minerals -= buildingSpec.mineralCost
+          balance.gas -= buildingSpec.gasCost
           deltas += WorldDelta.SpendResources(playerId, buildingSpec.mineralCost, buildingSpec.gasCost)
           deltas += WorldDelta.StartBuilding(buildingKind, playerId, anchor, Some(workerId))
       case _ =>

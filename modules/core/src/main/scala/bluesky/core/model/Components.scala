@@ -227,10 +227,15 @@ final case class PlayerState(
   end addBuildingCount
 
   def addResources(mineralsDelta: Int, gasDelta: Int): PlayerState =
-    copy(
-      minerals = math.max(0, minerals + mineralsDelta),
-      gas = math.max(0, gas + gasDelta),
-    )
+    if mineralsDelta == 0 && gasDelta == 0 then this
+    else
+      val nextMinerals: Int = minerals + mineralsDelta
+      val nextGas: Int = gas + gasDelta
+      if nextMinerals < 0 || nextGas < 0 then
+        throw IllegalArgumentException(
+          s"Player ${id.value} resources went negative: minerals=$nextMinerals, gas=$nextGas",
+        )
+      copy(minerals = nextMinerals, gas = nextGas)
   end addResources
 
   def canAfford(mineralCost: Int, gasCost: Int): Boolean =

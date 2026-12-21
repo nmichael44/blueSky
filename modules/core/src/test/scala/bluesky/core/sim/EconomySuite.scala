@@ -475,4 +475,23 @@ final class EconomySuite extends FunSuite:
     assertEquals(switchedState.harvesters(workerId.value).dropoffId, Some(closerBaseId))
     assertEquals(switchedState.harvesters(workerId.value).dropoffVersion, switchedState.dropoffVersion)
 
+  test("same-tick TrainUnit commands cannot overspend player minerals"):
+    val (withBarracks, _) = Simulation.step(
+      initialMatch(minerals = MarineCost, supplyCap = 10),
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10)))),
+      rules,
+    )
+    val barracksId: EntityId = EntityId.First
+    val (afterTrain, events) = Simulation.step(
+      withBarracks,
+      Vector(
+        PlayerCommand(withBarracks.tick, player1, CommandPayload.TrainUnit(barracksId, marineKind)),
+        PlayerCommand(withBarracks.tick, player1, CommandPayload.TrainUnit(barracksId, marineKind)),
+      ),
+      rules,
+    )
+    assertEquals(afterTrain.playerOf(player1).map(_.minerals), Some(0))
+    assertEquals(afterTrain.producers(barracksId.value).items.size, 1)
+    assert(events.contains(GameEvent.InsufficientResources(player1, ResourceKind.Minerals)))
+
 end EconomySuite
