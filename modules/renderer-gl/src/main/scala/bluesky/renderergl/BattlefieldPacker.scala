@@ -27,10 +27,6 @@ object BattlefieldPacker:
   private inline val MinResourceScale = 0.65f
   private inline val MaxResourceAmount = 1500.0f
   private inline val GroundShadowScale = 1.05f
-  private inline val GroundShadowOffsetX = 0.10f
-  private inline val GroundShadowOffsetY = 0.12f
-  private inline val AirShadowOffsetX = 0.32f
-  private inline val AirShadowOffsetY = 0.38f
   private inline val ConstructionAlpha = 0.62f
   private inline val GhostAlpha = 0.55f
   private inline val RingStrokeUnit = 0.18f
@@ -38,6 +34,10 @@ object BattlefieldPacker:
   private inline val BorderStrokeBuilding = 0.06f
 
   private final case class Rgb(r: Float, g: Float, b: Float)
+  private final case class ShadowStyle(offsetX: Float, offsetY: Float, alpha: Float)
+
+  private val GroundShadow: ShadowStyle = ShadowStyle(0.10f, 0.12f, 0.44f)
+  private val AirShadow: ShadowStyle = ShadowStyle(0.32f, 0.38f, 0.32f)
 
   private val Player1Color: Rgb = Rgb(0.25f, 0.77f, 1.0f)
   private val Player2Color: Rgb = Rgb(1.0f, 0.36f, 0.36f)
@@ -96,8 +96,8 @@ object BattlefieldPacker:
         val scale: Float = MinResourceScale + (1.0f - MinResourceScale) * ratio
         val r: Float = base.transform.radius.toFloat * scale
         batch.push(
-          wx + GroundShadowOffsetX,
-          wy + GroundShadowOffsetY,
+          wx + GroundShadow.offsetX,
+          wy + GroundShadow.offsetY,
           r * 1.1f,
           r * 0.9f,
           0.02f,
@@ -368,6 +368,7 @@ object BattlefieldPacker:
     airLayer: Boolean,
   ): Unit =
     val state: GameState = frame.current
+    val shadow: ShadowStyle = if airLayer then AirShadow else GroundShadow
     state.entities.foreach: (rawId, base) =>
       val spec: UnitSpec = base.spec
       val isAir: Boolean = spec.layer == MovementLayer.Air
@@ -389,18 +390,15 @@ object BattlefieldPacker:
           batch.push(wx, wy, ringR, ringR, 0.31f, 1.0f, 0.47f, 0.95f, 0.0f, InstanceBatch.RingShape, RingStrokeUnit, 0f)
 
         // Drop shadow
-        val shadowOx: Float = if isAir then AirShadowOffsetX else GroundShadowOffsetX
-        val shadowOy: Float = if isAir then AirShadowOffsetY else GroundShadowOffsetY
-        val shadowAlpha: Float = if isAir then 0.32f else 0.44f
         batch.push(
-          wx + shadowOx,
-          wy + shadowOy,
+          wx + shadow.offsetX,
+          wy + shadow.offsetY,
           radius * GroundShadowScale,
           radius * 0.92f,
           0.02f,
           0.03f,
           0.05f,
-          shadowAlpha,
+          shadow.alpha,
           0.0f,
           InstanceBatch.SoftShadowShape,
           0.0f,
