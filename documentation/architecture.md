@@ -462,6 +462,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **Optional uphill combat modifiers:** Configurable miss chance or damage reduction for low-ground units firing up at spotted high-ground targets (building on Phase 10 high-ground FoW occlusion).
 - **External data-driven map & scenario format:** Load maps/scenarios from external files rather than hardcoding Scala objects like `Skirmish80x56`, enabling easy map authoring and multi-map pools.
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
+- **Explicit `MatchOutcome` (`Ongoing` / `Won` / `Draw`):** Replace `GameState.winner: Option[PlayerId]` with a `MatchOutcome` enum so simultaneous last-building destruction (`survivors.size == 0`) ends cleanly in an explicit `Draw` state rather than leaving `winner = None`.
 
 ### Track 5 — LWJGL 3 Presentation Layer & Audio (`modules/renderer-gl` -> `modules/renderer`)
 - Build a modern, GPU-instanced **LWJGL 3** client side-by-side with JavaFX until it reaches full parity:
