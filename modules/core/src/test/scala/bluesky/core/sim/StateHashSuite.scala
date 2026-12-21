@@ -44,8 +44,8 @@ final class StateHashSuite extends FunSuite:
     GameState.initial(
       seed = seed,
       players = Vector(
-        PlayerState(player1, InitialMinerals, InitialGas, ZeroSupply, SupplyCap),
-        PlayerState(player2, InitialMinerals, InitialGas, ZeroSupply, SupplyCap),
+        PlayerState(player1, InitialMinerals, InitialGas, ZeroSupply, SupplyCap, 0),
+        PlayerState(player2, InitialMinerals, InitialGas, ZeroSupply, SupplyCap, 0),
       ),
     )
   end initialPair
@@ -84,6 +84,14 @@ final class StateHashSuite extends FunSuite:
       ),
     )
     assertNotEquals(StateHash.compute(diffMinerals), baseHash)
+
+    val diffBuildings: GameState = base.copy(
+      players = base.players.updated(
+        player1.value,
+        base.players(player1.value).addBuildingCount(1),
+      ),
+    )
+    assertNotEquals(StateHash.compute(diffBuildings), baseHash)
 
     val withWinner: GameState = base.copy(winner = Some(player1))
     assertNotEquals(StateHash.compute(withWinner), baseHash)
@@ -128,8 +136,8 @@ final class StateHashSuite extends FunSuite:
     assertNotEquals(StateHash.compute(patrolWithOrigin), StateHash.compute(patrolNoOrigin))
 
   test("StateHash is independent of IntMap construction order"):
-    val p1: PlayerState = PlayerState(player1, InitialMinerals, InitialGas, ZeroSupply, SupplyCap)
-    val p2: PlayerState = PlayerState(player2, InitialMinerals, InitialGas, ZeroSupply, SupplyCap)
+    val p1: PlayerState = PlayerState(player1, InitialMinerals, InitialGas, ZeroSupply, SupplyCap, 0)
+    val p2: PlayerState = PlayerState(player2, InitialMinerals, InitialGas, ZeroSupply, SupplyCap, 0)
     val forward: GameState = GameState.initial(Seed, Vector(p1, p2))
     val reversed: GameState = GameState.initial(Seed, Vector(p2, p1))
     assertEquals(StateHash.compute(forward), StateHash.compute(reversed))

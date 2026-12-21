@@ -48,8 +48,8 @@ final class ParallelStepperSuite extends CatsEffectSuite:
     GameState.initial(
       seed = Seed,
       players = Vector(
-        PlayerState(player1, 50, 0, 0, 200),
-        PlayerState(player2, 50, 0, 0, 200),
+        PlayerState(player1, 50, 0, 0, 200, 0),
+        PlayerState(player2, 50, 0, 0, 200, 0),
       ),
     )
   end initialMatch

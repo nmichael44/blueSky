@@ -63,8 +63,8 @@ final class NetworkCommandSourceSuite extends CatsEffectSuite:
     GameState.initial(
       seed = seed,
       players = Vector(
-        PlayerState(player1, p1Minerals, InitialGas, ZeroSupply, SupplyCap),
-        PlayerState(player2, InitialMinerals, InitialGas, ZeroSupply, SupplyCap),
+        PlayerState(player1, p1Minerals, InitialGas, ZeroSupply, SupplyCap, 0),
+        PlayerState(player2, InitialMinerals, InitialGas, ZeroSupply, SupplyCap, 0),
       ),
     )
   end initialState

@@ -68,7 +68,7 @@ final class MovementSuite extends FunSuite:
   )
 
   private def freshState: GameState =
-    GameState.initial(Seed, Vector(PlayerState(player1, 50, 0, 0, 100)))
+    GameState.initial(Seed, Vector(PlayerState(player1, 50, 0, 0, 100, 0)))
   end freshState
 
   test("unit follows shift-queued MoveTo waypoints and pops completed orders"):

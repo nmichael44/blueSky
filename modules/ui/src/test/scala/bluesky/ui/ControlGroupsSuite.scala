@@ -17,7 +17,7 @@ final class ControlGroupsSuite extends FunSuite:
   )
 
   test("assign, add, recall, and prune dead entities across slots 1..9"):
-    val empty: GameState = GameState.initial(1L, Vector(PlayerState(player1, 100, 0, 0, 20)))
+    val empty: GameState = GameState.initial(1L, Vector(PlayerState(player1, 100, 0, 0, 20, 0)))
     val (state, _) = Simulation.step(
       empty,
       Vector(

@@ -37,8 +37,8 @@ final class SimulationSuite extends ScalaCheckSuite:
     GameState.initial(
       seed = seed,
       players = Vector(
-        PlayerState(player1, InitialMinerals, InitialGas, 0, InitialSupplyCap),
-        PlayerState(player2, InitialMinerals, InitialGas, 0, InitialSupplyCap),
+        PlayerState(player1, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
+        PlayerState(player2, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
       ),
     )
   end newMatch

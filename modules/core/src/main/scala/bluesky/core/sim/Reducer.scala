@@ -8,6 +8,7 @@ import scala.collection.immutable.{ BitSet, IntMap }
 import scala.collection.mutable.Builder
 
 object Reducer:
+  private inline val MinPlayersForVictory = 2
 
   def applyDeltas(
     initialState: GameState,
@@ -100,9 +101,12 @@ object Reducer:
     private var winner: Option[PlayerId] = initial.winner
     private var flowFieldCache: FlowFieldCache = initial.flowFieldCache
     private var mutated: Boolean = false
+    private var buildingDestroyed: Boolean = false
     private var events: Builder[GameEvent, Vector[GameEvent]] | Null = null
 
     def result: (GameState, Vector[GameEvent]) =
+      if buildingDestroyed && winner.isEmpty && players.size >= MinPlayersForVictory then
+        checkBuildingElimination()
       val nextState: GameState =
         if !mutated then initial
         else
@@ -134,6 +138,21 @@ object Reducer:
       val emitted: Vector[GameEvent] = if b eq null then Vector.empty else b.result()
       (nextState, emitted)
     end result
+
+    private def checkBuildingElimination(): Unit =
+      var survivingCount: Int = 0
+      var soleWinnerId: Int = 0
+      val it: Iterator[PlayerState] = players.valuesIterator
+      while it.hasNext && survivingCount <= 1 do
+        val player: PlayerState = it.next()
+        if player.buildingCount > 0 then
+          survivingCount += 1
+          soleWinnerId = player.id.value
+      if survivingCount == 1 then
+        val soleWinner: PlayerId = PlayerId(soleWinnerId)
+        winner = Some(soleWinner)
+        emit(GameEvent.MatchWon(soleWinner))
+    end checkBuildingElimination
 
     private def emit(event: GameEvent): Unit =
       val existing: Builder[GameEvent, Vector[GameEvent]] | Null = events
@@ -354,7 +373,9 @@ object Reducer:
             owner = owner,
             transform = Transform(position = spawnPosition, facing = Fixed.Zero, radius = spec.radius),
           )
-          updatePlayer(owner, p => p.addSupplyUsed(spec.supplyCost).addSupplyCap(spec.supplyProvided))
+          val buildingDelta: Int = if spec.isBuilding then 1 else 0
+          if spec.supplyCost != 0 || spec.supplyProvided != 0 || buildingDelta != 0 then
+            updatePlayer(owner, _.adjustCounts(spec.supplyCost, spec.supplyProvided, buildingDelta))
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
           if spec.isDropoff then
@@ -431,6 +452,7 @@ object Reducer:
             )
             nextEntityId = entityId.next
             obstacleVersion += 1
+            updatePlayer(owner, _.addBuildingCount(1))
             entities = entities.updated(key, base)
             vitals = vitals.updated(key, Vitals(hp = spec.maxHp, maxHp = spec.maxHp))
             velocities = velocities.updated(key, Vec2.Zero)
@@ -458,7 +480,8 @@ object Reducer:
       entities.get(key) match
         case Some(base) =>
           val spec: UnitSpec = base.spec
-          updatePlayer(base.owner, _.addSupplyCap(spec.supplyProvided))
+          if spec.supplyProvided != 0 then
+            updatePlayer(base.owner, _.addSupplyCap(spec.supplyProvided))
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
           if spec.isDropoff then
@@ -483,12 +506,15 @@ object Reducer:
           val supplyRefund: Int = -spec.supplyCost
           val supplyCapLoss: Int =
             if !underConstruction.contains(key) then -spec.supplyProvided else 0
-          updatePlayer(base.owner, p => p.addSupplyUsed(supplyRefund).addSupplyCap(supplyCapLoss))
+          val buildingDelta: Int = if spec.isBuilding then -1 else 0
+          if supplyRefund != 0 || supplyCapLoss != 0 || buildingDelta != 0 then
+            updatePlayer(base.owner, _.adjustCounts(supplyRefund, supplyCapLoss, buildingDelta))
           if spec.isBuilding then
             val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
             dynamicBlocked = clearFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
             obstacleVersion += 1
             flowFieldCache = FlowFieldCache.Empty
+            buildingDestroyed = true
           if spec.isDropoff && !underConstruction.contains(key) then
             dropoffs = removeDropoff(dropoffs, base.owner, entityId)
             dropoffVersion += 1

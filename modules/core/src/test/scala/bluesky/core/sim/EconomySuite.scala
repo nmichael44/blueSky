@@ -129,7 +129,7 @@ final class EconomySuite extends FunSuite:
   )
 
   private def initialMatch(minerals: Int, gas: Int = 0, supplyCap: Int = 0): GameState =
-    GameState.initial(Seed, Vector(PlayerState(player1, minerals, gas, 0, supplyCap)))
+    GameState.initial(Seed, Vector(PlayerState(player1, minerals, gas, 0, supplyCap, 0)))
   end initialMatch
 
   test("worker harvests minerals, delivers to Command Base, and loops automatically"):
@@ -417,8 +417,8 @@ final class EconomySuite extends FunSuite:
     val initial: GameState = GameState.initial(
       Seed,
       Vector(
-        PlayerState(player1, 0, 0, 0, 10),
-        PlayerState(player2, 0, 0, 0, 10),
+        PlayerState(player1, 0, 0, 0, 10, 0),
+        PlayerState(player2, 0, 0, 0, 10, 0),
       ),
     )
 
@@ -474,5 +474,24 @@ final class EconomySuite extends FunSuite:
     val (switchedState, _) = Simulation.runScript(withCloserBase, rules, Map.empty, HarvestLoopTicks)
     assertEquals(switchedState.harvesters(workerId.value).dropoffId, Some(closerBaseId))
     assertEquals(switchedState.harvesters(workerId.value).dropoffVersion, switchedState.dropoffVersion)
+
+  test("same-tick TrainUnit commands cannot overspend player minerals"):
+    val (withBarracks, _) = Simulation.step(
+      initialMatch(minerals = MarineCost, supplyCap = 10),
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10)))),
+      rules,
+    )
+    val barracksId: EntityId = EntityId.First
+    val (afterTrain, events) = Simulation.step(
+      withBarracks,
+      Vector(
+        PlayerCommand(withBarracks.tick, player1, CommandPayload.TrainUnit(barracksId, marineKind)),
+        PlayerCommand(withBarracks.tick, player1, CommandPayload.TrainUnit(barracksId, marineKind)),
+      ),
+      rules,
+    )
+    assertEquals(afterTrain.playerOf(player1).map(_.minerals), Some(0))
+    assertEquals(afterTrain.producers(barracksId.value).items.size, 1)
+    assert(events.contains(GameEvent.InsufficientResources(player1, ResourceKind.Minerals)))
 
 end EconomySuite

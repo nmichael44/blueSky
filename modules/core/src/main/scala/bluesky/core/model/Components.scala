@@ -191,22 +191,55 @@ final case class PlayerState(
   gas: Int,
   supplyUsed: Int,
   supplyCap: Int,
+  buildingCount: Int,
 ):
-  private inline val MinZero = 0
-
   def addSupplyUsed(delta: Int): PlayerState =
-    copy(supplyUsed = math.max(MinZero, supplyUsed + delta))
+    val next: Int = supplyUsed + delta
+    if next < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} supplyUsed went negative: $supplyUsed + $delta = $next",
+      )
+    copy(supplyUsed = next)
   end addSupplyUsed
 
   def addSupplyCap(delta: Int): PlayerState =
-    copy(supplyCap = math.max(MinZero, supplyCap + delta))
+    val next: Int = supplyCap + delta
+    if next < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} supplyCap went negative: $supplyCap + $delta = $next",
+      )
+    copy(supplyCap = next)
   end addSupplyCap
 
+  def addBuildingCount(delta: Int): PlayerState =
+    val next: Int = buildingCount + delta
+    if next < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} buildingCount went negative: $buildingCount + $delta = $next",
+      )
+    copy(buildingCount = next)
+  end addBuildingCount
+
+  def adjustCounts(supplyUsedDelta: Int, supplyCapDelta: Int, buildingDelta: Int): PlayerState =
+    val nextSupplyUsed: Int = supplyUsed + supplyUsedDelta
+    val nextSupplyCap: Int = supplyCap + supplyCapDelta
+    val nextBuildingCount: Int = buildingCount + buildingDelta
+    if nextSupplyUsed < 0 || nextSupplyCap < 0 || nextBuildingCount < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} counts went negative: " +
+          s"supplyUsed=$nextSupplyUsed, supplyCap=$nextSupplyCap, buildingCount=$nextBuildingCount",
+      )
+    copy(supplyUsed = nextSupplyUsed, supplyCap = nextSupplyCap, buildingCount = nextBuildingCount)
+  end adjustCounts
+
   def addResources(mineralsDelta: Int, gasDelta: Int): PlayerState =
-    copy(
-      minerals = math.max(MinZero, minerals + mineralsDelta),
-      gas = math.max(MinZero, gas + gasDelta),
-    )
+    val nextMinerals: Int = minerals + mineralsDelta
+    val nextGas: Int = gas + gasDelta
+    if nextMinerals < 0 || nextGas < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} resources went negative: minerals=$nextMinerals, gas=$nextGas",
+      )
+    copy(minerals = nextMinerals, gas = nextGas)
   end addResources
 
   def canAfford(mineralCost: Int, gasCost: Int): Boolean =
@@ -214,6 +247,6 @@ final case class PlayerState(
   end canAfford
 
   def hasSupplyFor(supplyCost: Int): Boolean =
-    supplyCost <= MinZero || (supplyUsed + supplyCost <= supplyCap)
+    supplyUsed + supplyCost <= supplyCap
   end hasSupplyFor
 end PlayerState

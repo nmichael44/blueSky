@@ -74,8 +74,8 @@ final class ReducerSuite extends FunSuite:
     GameState.initial(
       seed = DefaultSeed,
       players = Vector(
-        PlayerState(player1, InitialMinerals, InitialGas, 0, InitialSupplyCap),
-        PlayerState(player2, InitialMinerals, InitialGas, 0, InitialSupplyCap),
+        PlayerState(player1, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
+        PlayerState(player2, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
       ),
     )
   end initialState
@@ -252,5 +252,41 @@ final class ReducerSuite extends FunSuite:
       customRules,
     )
     assertEquals(afterSlowCompletes.dropoffs.get(player1.value), Some(Vector(slowBaseId, fastBaseId)))
+
+  test("PlayerState.buildingCount stays in sync across spawn, start, complete, and destroy"):
+    val (afterSpawn, _) = Reducer.applyDeltas(
+      initialState,
+      Vector(
+        WorldDelta.SpawnEntity(marineKind, player1, Vec2.fromInts(2, 2)),
+        WorldDelta.SpawnEntity(instantDepotKind, player1, Vec2.fromInts(6, 6)),
+        WorldDelta.StartBuilding(barracksKind, player1, TileCoord(12, 6), None),
+        WorldDelta.StartBuilding(instantDepotKind, player2, TileCoord(20, 6), None),
+      ),
+      rules,
+    )
+    assertEquals(afterSpawn.playerOf(player1).map(_.buildingCount), Some(2))
+    assertEquals(afterSpawn.playerOf(player2).map(_.buildingCount), Some(1))
+
+    val barracksId: EntityId = EntityId(3)
+    val (afterComplete, _) = Reducer.applyDeltas(
+      afterSpawn,
+      Vector(WorldDelta.SetConstructionState(barracksId, None)),
+      rules,
+    )
+    assertEquals(afterComplete.playerOf(player1).map(_.buildingCount), Some(2))
+
+    val (afterDestroy, destroyEvents) = Reducer.applyDeltas(
+      afterComplete,
+      Vector(
+        WorldDelta.DestroyEntity(EntityId(1)), // marine: should not decrement buildingCount
+        WorldDelta.DestroyEntity(barracksId),
+        WorldDelta.DestroyEntity(EntityId(4)), // player2's instant depot
+      ),
+      rules,
+    )
+    assertEquals(afterDestroy.playerOf(player1).map(_.buildingCount), Some(1))
+    assertEquals(afterDestroy.playerOf(player2).map(_.buildingCount), Some(0))
+    assertEquals(afterDestroy.winner, Some(player1))
+    assert(destroyEvents.contains(GameEvent.MatchWon(player1)))
 
 end ReducerSuite
