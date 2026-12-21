@@ -14,63 +14,68 @@ object Reducer:
     deltas: Vector[WorldDelta],
     rules: GameRules,
   ): (GameState, Vector[GameEvent]) =
-    if deltas.isEmpty then (initialState, Vector.empty)
-    else if deltas.length == 1 then
-      val single: WorldDelta = deltas(0)
-      (single.tag: @switch) match
-        case WorldDelta.TagBatchUpdateMovement =>
-          val d: WorldDelta.BatchUpdateMovement = single.asInstanceOf[WorldDelta.BatchUpdateMovement]
-          if d.transforms.isEmpty && d.velocities.isEmpty && d.orders.isEmpty then (initialState, Vector.empty)
-          else
-            val updatedEntities: IntMap[EntityBase] = applyTransformBatch(initialState.entities, d.transforms)
-            val updatedVelocities: IntMap[Vec2] =
-              applyVelocityBatch(initialState.velocities, updatedEntities, d.velocities)
-            val updatedOrders: IntMap[OrderQueue] = applyOrderBatch(initialState.orders, updatedEntities, d.orders)
-            (
-              initialState.copy(
-                entities = updatedEntities,
-                velocities = updatedVelocities,
-                orders = updatedOrders,
-              ),
-              Vector.empty,
-            )
-        case WorldDelta.TagSetSpatialGrid =>
-          (initialState.copy(spatialGrid = single.asInstanceOf[WorldDelta.SetSpatialGrid].grid), Vector.empty)
-        case WorldDelta.TagSetFogOfWar =>
-          (initialState.copy(fogOfWar = single.asInstanceOf[WorldDelta.SetFogOfWar].grids), Vector.empty)
-        case WorldDelta.TagAdvanceTick =>
-          (initialState.copy(tick = initialState.tick.next), Vector.empty)
-        case WorldDelta.TagSetFlowFieldCache =>
-          (
-            initialState.copy(flowFieldCache = single.asInstanceOf[WorldDelta.SetFlowFieldCache].cache),
-            Vector.empty,
-          )
-        case WorldDelta.TagBatchUpdateProjectiles =>
-          (
-            initialState.copy(projectiles = single.asInstanceOf[WorldDelta.BatchUpdateProjectiles].projectiles),
-            Vector.empty,
-          )
-        case _ =>
-          applyBatch(initialState, deltas, rules)
-    else applyBatch(initialState, deltas, rules)
+    (deltas.length: @switch) match
+      case 0 => (initialState, Vector.empty)
+      case 1 => applySingleDelta(initialState, deltas(0), rules)
+      case _ => applyBatch(initialState, deltas, rules)
   end applyDeltas
+
+  private def applySingleDelta(
+    initialState: GameState,
+    single: WorldDelta,
+    rules: GameRules,
+  ): (GameState, Vector[GameEvent]) =
+    (single.tag: @switch) match
+      case WorldDelta.TagBatchUpdateMovement =>
+        val d: WorldDelta.BatchUpdateMovement = single.asInstanceOf[WorldDelta.BatchUpdateMovement]
+        if d.transforms.isEmpty && d.velocities.isEmpty && d.orders.isEmpty then (initialState, Vector.empty)
+        else
+          val updatedEntities: IntMap[EntityBase] = applyTransformBatch(initialState.entities, d.transforms)
+          val updatedVelocities: IntMap[Vec2] =
+            applyVelocityBatch(initialState.velocities, updatedEntities, d.velocities)
+          val updatedOrders: IntMap[OrderQueue] = applyOrderBatch(initialState.orders, updatedEntities, d.orders)
+          (
+            initialState.copy(
+              entities = updatedEntities,
+              velocities = updatedVelocities,
+              orders = updatedOrders,
+            ),
+            Vector.empty,
+          )
+      case WorldDelta.TagSetSpatialGrid =>
+        (initialState.copy(spatialGrid = single.asInstanceOf[WorldDelta.SetSpatialGrid].grid), Vector.empty)
+      case WorldDelta.TagSetFogOfWar =>
+        (initialState.copy(fogOfWar = single.asInstanceOf[WorldDelta.SetFogOfWar].grids), Vector.empty)
+      case WorldDelta.TagAdvanceTick =>
+        (initialState.copy(tick = initialState.tick.next), Vector.empty)
+      case WorldDelta.TagSetFlowFieldCache =>
+        (
+          initialState.copy(flowFieldCache = single.asInstanceOf[WorldDelta.SetFlowFieldCache].cache),
+          Vector.empty,
+        )
+      case WorldDelta.TagBatchUpdateProjectiles =>
+        (
+          initialState.copy(projectiles = single.asInstanceOf[WorldDelta.BatchUpdateProjectiles].projectiles),
+          Vector.empty,
+        )
+      case _ =>
+        val acc: StateAccumulator = StateAccumulator(initialState, rules)
+        acc.applyDelta(single)
+        acc.result
+  end applySingleDelta
 
   private def applyBatch(
     initialState: GameState,
     deltas: Vector[WorldDelta],
     rules: GameRules,
   ): (GameState, Vector[GameEvent]) =
-    val acc: StateAccumulator = StateAccumulator(initialState)
-    var idx: Int = 0
-    val len: Int = deltas.length
-    while idx < len do
-      acc.applyDelta(deltas(idx), rules)
-      idx += 1
-    (acc.toGameState(initialState), acc.resultEvents)
+    val acc: StateAccumulator = StateAccumulator(initialState, rules)
+    deltas.foreach(acc.applyDelta)
+    acc.result
   end applyBatch
 
   /** Local-only accumulator inside `applyDeltas` so each phase allocates at most one `GameState`. */
-  private final class StateAccumulator(initial: GameState):
+  private final class StateAccumulator(initial: GameState, rules: GameRules):
     private var tick: Tick = initial.tick
     private val rng: DeterministicRng = initial.rng
     private var nextEntityId: EntityId = initial.nextEntityId
@@ -94,37 +99,36 @@ object Reducer:
     private var mutated: Boolean = false
     private var events: Builder[GameEvent, Vector[GameEvent]] | Null = null
 
-    def toGameState(original: GameState): GameState =
-      if !mutated then original
-      else
-        GameState(
-          tick = tick,
-          rng = rng,
-          nextEntityId = nextEntityId,
-          obstacleVersion = obstacleVersion,
-          players = players,
-          entities = entities,
-          vitals = vitals,
-          velocities = velocities,
-          orders = orders,
-          combat = combat,
-          projectiles = projectiles,
-          resources = resources,
-          harvesters = harvesters,
-          producers = producers,
-          underConstruction = underConstruction,
-          dynamicBlocked = dynamicBlocked,
-          spatialGrid = spatialGrid,
-          fogOfWar = fogOfWar,
-          winner = winner,
-          flowFieldCache = flowFieldCache,
-        )
-    end toGameState
-
-    def resultEvents: Vector[GameEvent] =
+    def result: (GameState, Vector[GameEvent]) =
+      val nextState: GameState =
+        if !mutated then initial
+        else
+          GameState(
+            tick = tick,
+            rng = rng,
+            nextEntityId = nextEntityId,
+            obstacleVersion = obstacleVersion,
+            players = players,
+            entities = entities,
+            vitals = vitals,
+            velocities = velocities,
+            orders = orders,
+            combat = combat,
+            projectiles = projectiles,
+            resources = resources,
+            harvesters = harvesters,
+            producers = producers,
+            underConstruction = underConstruction,
+            dynamicBlocked = dynamicBlocked,
+            spatialGrid = spatialGrid,
+            fogOfWar = fogOfWar,
+            winner = winner,
+            flowFieldCache = flowFieldCache,
+          )
       val b: Builder[GameEvent, Vector[GameEvent]] | Null = events
-      if b eq null then Vector.empty else b.result()
-    end resultEvents
+      val emitted: Vector[GameEvent] = if b eq null then Vector.empty else b.result()
+      (nextState, emitted)
+    end result
 
     private def emit(event: GameEvent): Unit =
       val existing: Builder[GameEvent, Vector[GameEvent]] | Null = events
@@ -135,11 +139,11 @@ object Reducer:
       else existing += event
     end emit
 
-    def applyDelta(delta: WorldDelta, rules: GameRules): Unit =
+    def applyDelta(delta: WorldDelta): Unit =
       (delta.tag: @switch) match
         case WorldDelta.TagSpawnEntity =>
           val d: WorldDelta.SpawnEntity = delta.asInstanceOf[WorldDelta.SpawnEntity]
-          spawnEntity(d.kind, d.owner, d.position, d.initialOrders, rules)
+          spawnEntity(d.kind, d.owner, d.position, d.initialOrders)
 
         case WorldDelta.TagSpawnResource =>
           val d: WorldDelta.SpawnResource = delta.asInstanceOf[WorldDelta.SpawnResource]
@@ -212,7 +216,7 @@ object Reducer:
 
         case WorldDelta.TagStartBuilding =>
           val d: WorldDelta.StartBuilding = delta.asInstanceOf[WorldDelta.StartBuilding]
-          startBuilding(d.kind, d.owner, d.anchor, d.builderId, rules)
+          startBuilding(d.kind, d.owner, d.anchor, d.builderId)
 
         case WorldDelta.TagSetConstructionState =>
           val d: WorldDelta.SetConstructionState = delta.asInstanceOf[WorldDelta.SetConstructionState]
@@ -287,7 +291,7 @@ object Reducer:
 
         case WorldDelta.TagDestroyEntity =>
           val d: WorldDelta.DestroyEntity = delta.asInstanceOf[WorldDelta.DestroyEntity]
-          destroyEntity(d.entityId, rules)
+          destroyEntity(d.entityId)
 
         case WorldDelta.TagSetSpatialGrid =>
           val d: WorldDelta.SetSpatialGrid = delta.asInstanceOf[WorldDelta.SetSpatialGrid]
@@ -324,7 +328,6 @@ object Reducer:
       owner: PlayerId,
       position: Vec2,
       initialOrders: OrderQueue,
-      rules: GameRules,
     ): Unit =
       rules.specOf(kind) match
         case None =>
@@ -403,7 +406,6 @@ object Reducer:
       owner: PlayerId,
       anchor: TileCoord,
       builderId: Option[EntityId],
-      rules: GameRules,
     ): Unit =
       rules.specOf(kind) match
         case Some(spec) if spec.isBuilding =>
@@ -459,7 +461,7 @@ object Reducer:
             mutated = true
     end completeBuilding
 
-    private def destroyEntity(entityId: EntityId, rules: GameRules): Unit =
+    private def destroyEntity(entityId: EntityId): Unit =
       val key: Int = entityId.value
       entities.get(key) match
         case None => ()
