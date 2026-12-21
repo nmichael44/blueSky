@@ -275,7 +275,7 @@ final class ReducerSuite extends FunSuite:
     )
     assertEquals(afterComplete.playerOf(player1).map(_.buildingCount), Some(2))
 
-    val (afterDestroy, _) = Reducer.applyDeltas(
+    val (afterDestroy, destroyEvents) = Reducer.applyDeltas(
       afterComplete,
       Vector(
         WorldDelta.DestroyEntity(EntityId(1)), // marine: should not decrement buildingCount
@@ -286,5 +286,7 @@ final class ReducerSuite extends FunSuite:
     )
     assertEquals(afterDestroy.playerOf(player1).map(_.buildingCount), Some(1))
     assertEquals(afterDestroy.playerOf(player2).map(_.buildingCount), Some(0))
+    assertEquals(afterDestroy.winner, Some(player1))
+    assert(destroyEvents.contains(GameEvent.MatchWon(player1)))
 
 end ReducerSuite

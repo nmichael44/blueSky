@@ -8,6 +8,7 @@ import scala.collection.immutable.{ BitSet, IntMap }
 import scala.collection.mutable.Builder
 
 object Reducer:
+  private inline val MinPlayersForVictory = 2
 
   def applyDeltas(
     initialState: GameState,
@@ -100,9 +101,12 @@ object Reducer:
     private var winner: Option[PlayerId] = initial.winner
     private var flowFieldCache: FlowFieldCache = initial.flowFieldCache
     private var mutated: Boolean = false
+    private var buildingDestroyed: Boolean = false
     private var events: Builder[GameEvent, Vector[GameEvent]] | Null = null
 
     def result: (GameState, Vector[GameEvent]) =
+      if buildingDestroyed && winner.isEmpty && players.size >= MinPlayersForVictory then
+        checkBuildingElimination()
       val nextState: GameState =
         if !mutated then initial
         else
@@ -134,6 +138,21 @@ object Reducer:
       val emitted: Vector[GameEvent] = if b eq null then Vector.empty else b.result()
       (nextState, emitted)
     end result
+
+    private def checkBuildingElimination(): Unit =
+      var survivingCount: Int = 0
+      var soleWinnerId: Int = 0
+      val it: Iterator[PlayerState] = players.valuesIterator
+      while it.hasNext && survivingCount <= 1 do
+        val player: PlayerState = it.next()
+        if player.buildingCount > 0 then
+          survivingCount += 1
+          soleWinnerId = player.id.value
+      if survivingCount == 1 then
+        val soleWinner: PlayerId = PlayerId(soleWinnerId)
+        winner = Some(soleWinner)
+        emit(GameEvent.MatchWon(soleWinner))
+    end checkBuildingElimination
 
     private def emit(event: GameEvent): Unit =
       val existing: Builder[GameEvent, Vector[GameEvent]] | Null = events
@@ -495,6 +514,7 @@ object Reducer:
             dynamicBlocked = clearFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
             obstacleVersion += 1
             flowFieldCache = FlowFieldCache.Empty
+            buildingDestroyed = true
           if spec.isDropoff && !underConstruction.contains(key) then
             dropoffs = removeDropoff(dropoffs, base.owner, entityId)
             dropoffVersion += 1
