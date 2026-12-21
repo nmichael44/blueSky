@@ -165,7 +165,7 @@ final class ReducerSuite extends FunSuite:
       ),
       WorldDelta.SetHarvesterState(
         workerId,
-        Some(HarvesterState(resourceId, None, None, 0, HarvestStage.MovingToResource)),
+        Some(HarvesterState(resourceId, None, None, 0, HarvestStage.MovingToResource, dropoffVersion = 0)),
       ),
       WorldDelta.DepleteResource(resourceId, 10),
       WorldDelta.SetOrderQueue(marineId, OrderQueue(Vector(UnitOrder.MoveTo(Vec2.fromInts(15, 15))))),

@@ -372,6 +372,7 @@ object Reducer:
                     carryingKind = None,
                     carryingAmount = 0,
                     stage = HarvestStage.MovingToResource,
+                    dropoffVersion = 0,
                   )
                   harvesters = harvesters.updated(key, harvester)
                   entities.get(gather.resourceId.value) match
