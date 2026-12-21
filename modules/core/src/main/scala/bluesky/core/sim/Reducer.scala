@@ -8,9 +8,6 @@ import scala.collection.immutable.{ BitSet, IntMap }
 import scala.collection.mutable.Builder
 
 object Reducer:
-  private inline val ZeroSupply = 0
-  private inline val ZeroAmount = 0
-  private inline val OneStep = 1
 
   def applyDeltas(
     initialState: GameState,
@@ -340,7 +337,7 @@ object Reducer:
             if spec.isBuilding then
               val anchor: TileCoord = buildingAnchorFromCenter(position, spec.footprintTiles)
               dynamicBlocked = markFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
-              obstacleVersion += OneStep
+              obstacleVersion += 1
               flowFieldCache = FlowFieldCache.Empty
               footprintCenter(anchor, spec.footprintTiles)
             else position
@@ -362,7 +359,7 @@ object Reducer:
                     resourceId = gather.resourceId,
                     dropoffId = None,
                     carryingKind = None,
-                    carryingAmount = ZeroAmount,
+                    carryingAmount = 0,
                     stage = HarvestStage.MovingToResource,
                   )
                   harvesters = harvesters.updated(key, harvester)
@@ -422,7 +419,7 @@ object Reducer:
               transform = Transform(position = centerPos, facing = Fixed.Zero, radius = spec.radius),
             )
             nextEntityId = entityId.next
-            obstacleVersion += OneStep
+            obstacleVersion += 1
             entities = entities.updated(key, base)
             vitals = vitals.updated(key, Vitals(hp = spec.maxHp, maxHp = spec.maxHp))
             velocities = velocities.updated(key, Vec2.Zero)
@@ -431,7 +428,7 @@ object Reducer:
             flowFieldCache = FlowFieldCache.Empty
             mutated = true
             emit(GameEvent.BuildingStarted(entityId, kind, owner, anchor))
-            if spec.buildTicks <= ZeroAmount then
+            if spec.buildTicks <= 0 then
               completeBuilding(entityId)
             else
               val construction: ConstructionState = ConstructionState(
@@ -472,12 +469,12 @@ object Reducer:
           val supplyRefund: Int = -spec.supplyCost
           val supplyCapLoss: Int =
             if !underConstruction.contains(key) then -spec.supplyProvided
-            else ZeroSupply
+            else 0
           updatePlayer(base.owner, p => p.addSupplyUsed(supplyRefund).addSupplyCap(supplyCapLoss))
           if spec.isBuilding then
             val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
             dynamicBlocked = clearFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
-            obstacleVersion += OneStep
+            obstacleVersion += 1
             flowFieldCache = FlowFieldCache.Empty
           entities = entities - key
           vitals = vitals - key
@@ -545,44 +542,44 @@ object Reducer:
     anchor: TileCoord,
     footprint: Int,
   ): Boolean =
-    var dy: Int = ZeroAmount
+    var dy: Int = 0
     var valid: Boolean = true
     while dy < footprint && valid do
-      var dx: Int = ZeroAmount
+      var dx: Int = 0
       while dx < footprint && valid do
         val tx: Int = anchor.x + dx
         val ty: Int = anchor.y + dy
         valid = map.isBuildable(tx, ty) && !dynamicBlocked.contains(map.indexOf(tx, ty))
-        dx += OneStep
-      dy += OneStep
+        dx += 1
+      dy += 1
     valid
   end canPlaceFootprint
 
   private def markFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
     var acc: BitSet = blocked
-    var dy: Int = ZeroAmount
+    var dy: Int = 0
     while dy < footprint do
-      var dx: Int = ZeroAmount
+      var dx: Int = 0
       while dx < footprint do
         val tx: Int = anchor.x + dx
         val ty: Int = anchor.y + dy
         if map.inBounds(tx, ty) then acc = acc + map.indexOf(tx, ty)
-        dx += OneStep
-      dy += OneStep
+        dx += 1
+      dy += 1
     acc
   end markFootprint
 
   private def clearFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
     var acc: BitSet = blocked
-    var dy: Int = ZeroAmount
+    var dy: Int = 0
     while dy < footprint do
-      var dx: Int = ZeroAmount
+      var dx: Int = 0
       while dx < footprint do
         val tx: Int = anchor.x + dx
         val ty: Int = anchor.y + dy
         if map.inBounds(tx, ty) then acc = acc - map.indexOf(tx, ty)
-        dx += OneStep
-      dy += OneStep
+        dx += 1
+      dy += 1
     acc
   end clearFootprint
 
