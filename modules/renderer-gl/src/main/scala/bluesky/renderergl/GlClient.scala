@@ -1,0 +1,667 @@
+package bluesky.renderergl
+
+import bluesky.core.math.Vec2
+import bluesky.core.model.*
+import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand, Reducer }
+import bluesky.core.world.VisionGrid
+import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
+import bluesky.ui.*
+import cats.effect.Async
+import cats.effect.std.Dispatcher
+import cats.effect.syntax.monadCancel.*
+import cats.syntax.flatMap.*
+import cats.syntax.functor.*
+import fs2.concurrent.SignallingRef
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicReference
+import org.lwjgl.glfw.{ Callbacks, GLFWErrorCallback, GLFWVidMode }
+import org.lwjgl.glfw.GLFW.*
+import org.lwjgl.opengl.GL
+import org.lwjgl.opengl.GL33C.{ GL_MULTISAMPLE, glEnable }
+import org.lwjgl.system.MemoryStack
+import org.lwjgl.system.MemoryUtil.NULL
+import scala.annotation.switch
+import scala.collection.immutable.IntMap
+
+/** LWJGL 3 (GLFW + OpenGL 3.3 Core) GPU-instanced RTS client consuming lock-free `RenderFrame` snapshots from CE3. */
+object GlClient:
+  inline val InitialWidth = 1280
+  inline val InitialHeight = 820
+  private inline val DefaultWindowTitle = "BlueSky RTS [GL]"
+  private inline val DragThresholdPx = 5.0
+  private inline val ZoomInFactor = 1.12
+  private inline val ZoomOutFactor = 0.89
+  private inline val KeyboardPanTilesPerSec = 28.0
+  private inline val MaxFrameDtSec = 0.05
+  private inline val NanosPerSecond = 1_000_000_000.0
+  private inline val FpsSmoothing = 0.08
+  private inline val InitialFps = 60.0
+  private inline val TitleRefreshNanos = 250_000_000L
+  private inline val EventTopicBuffer = 256
+  private inline val TracerLifetimeNanos = 140_000_000L
+  private inline val SplashLifetimeNanos = 320_000_000L
+  private inline val OpenGlMajorVersion = 3
+  private inline val OpenGlMinorVersion = 3
+  private inline val MsaaSamples = 4
+  private inline val DragBoxOutlinePx = 2.0f
+
+  private enum ArmedTargetOrder(val tag: Int):
+    case AttackMove extends ArmedTargetOrder(ArmedTargetOrder.AttackMoveTag)
+    case Patrol extends ArmedTargetOrder(ArmedTargetOrder.PatrolTag)
+  end ArmedTargetOrder
+
+  private object ArmedTargetOrder:
+    inline val AttackMoveTag = 0
+    inline val PatrolTag = 1
+  end ArmedTargetOrder
+
+  /** Launches the GLFW/OpenGL window and completes when the user closes it. */
+  def run[F[_]: { Async as async }](
+    engine: SimulationEngine[F],
+    submitCommand: PlayerCommand => F[Unit],
+    rules: GameRules,
+    controlledPlayer: PlayerId,
+    tickDurationNanos: Long = SimulationEngine.DefaultTickDuration.toNanos,
+    networkStatus: Option[SignallingRef[F, NetworkStatus]] = None,
+    initialCamera: Camera = Camera.Initial,
+    windowTitle: String = DefaultWindowTitle,
+  ): F[Unit] =
+    Dispatcher.parallel[F].use: dispatcher =>
+      for
+        spriteKinds <- async.delay(SpriteKind.resolveAll(rules, SpriteKind.DefaultCatalog))
+        initialFrame <- engine.snapshots.get
+        initialNet <- networkStatus.fold(async.pure(Option.empty[NetworkStatus]))(_.get.map(Some(_)))
+        latestFrameRef = AtomicReference[RenderFrame](initialFrame)
+        latestNetRef = AtomicReference[Option[NetworkStatus]](initialNet)
+        vfxEvents = new ConcurrentLinkedQueue[GameEvent]()
+        mirrorFiber <- async.start(
+          engine.snapshots.discrete
+            .evalMap(frame => async.delay(latestFrameRef.set(frame)))
+            .compile
+            .drain,
+        )
+        netMirrorFiber <- networkStatus match
+          case None => async.start(async.unit)
+          case Some(netSignal) =>
+            async.start(
+              netSignal.discrete
+                .evalMap(st => async.delay(latestNetRef.set(Some(st))))
+                .compile
+                .drain,
+            )
+        vfxFiber <- async.start(
+          engine.events
+            .subscribe(EventTopicBuffer)
+            .evalMap: evt =>
+              val relevant: Boolean =
+                evt.tag == GameEvent.WeaponFiredTag || evt.tag == GameEvent.ProjectileImpactedTag
+              if relevant then async.delay(vfxEvents.add(evt)).void
+              else async.unit
+            .compile
+            .drain,
+        )
+        _ <- async
+          .blocking(
+            runGlLoop(
+              latestFrameRef = latestFrameRef,
+              latestNetRef = latestNetRef,
+              vfxEvents = vfxEvents,
+              rules = rules,
+              spriteKinds = spriteKinds,
+              controlledPlayer = controlledPlayer,
+              tickDurationNanos = tickDurationNanos,
+              initialCamera = initialCamera,
+              baseTitle = windowTitle,
+              submitCommand = cmd => dispatcher.unsafeRunAndForget(submitCommand(cmd)),
+            ),
+          )
+          .guarantee(vfxFiber.cancel >> netMirrorFiber.cancel >> mirrorFiber.cancel)
+      yield ()
+  end run
+
+  private def runGlLoop(
+    latestFrameRef: AtomicReference[RenderFrame],
+    latestNetRef: AtomicReference[Option[NetworkStatus]],
+    vfxEvents: ConcurrentLinkedQueue[GameEvent],
+    rules: GameRules,
+    spriteKinds: IntMap[SpriteKind],
+    controlledPlayer: PlayerId,
+    tickDurationNanos: Long,
+    initialCamera: Camera,
+    baseTitle: String,
+    submitCommand: PlayerCommand => Unit,
+  ): Unit =
+    val errCallback: GLFWErrorCallback = GLFWErrorCallback.createPrint(System.err)
+    errCallback.set()
+    if !glfwInit() then
+      errCallback.free()
+      throw IllegalStateException("Failed to initialize GLFW")
+
+    var window: Long = NULL
+    var rendererOpt: Option[GlBattlefieldRenderer] = None
+    try
+      glfwDefaultWindowHints()
+      glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
+      glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE)
+      glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, OpenGlMajorVersion)
+      glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, OpenGlMinorVersion)
+      glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE)
+      glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE)
+      glfwWindowHint(GLFW_SAMPLES, MsaaSamples)
+
+      window = glfwCreateWindow(InitialWidth, InitialHeight, baseTitle, NULL, NULL)
+      if window == NULL then throw IllegalStateException("Failed to create GLFW OpenGL 3.3 window")
+
+      centerWindow(window, InitialWidth, InitialHeight)
+      glfwMakeContextCurrent(window)
+      GL.createCapabilities()
+      glEnable(GL_MULTISAMPLE)
+
+      var vsyncEnabled: Boolean = true
+      var cursorConfined: Boolean = false
+      var borderlessFullscreen: Boolean = false
+      var savedWindowBounds: (Int, Int, Int, Int) = (100, 100, InitialWidth, InitialHeight)
+      glfwSwapInterval(1)
+      glfwShowWindow(window)
+
+      val renderer: GlBattlefieldRenderer = GlBattlefieldRenderer.create(rules.map)
+      rendererOpt = Some(renderer)
+
+      val worldBatch: InstanceBatch = new InstanceBatch()
+      val overlayBatch: InstanceBatch = new InstanceBatch(16)
+      val pressedKeys = scala.collection.mutable.HashSet.empty[Int]
+      val lastHeadings = scala.collection.mutable.HashMap.empty[Int, Double]
+
+      var camera: Camera = initialCamera
+      var selected: Set[EntityId] = Set.empty
+      var controlGroups: ControlGroups = ControlGroups.Empty
+      var lastGroupTap: Option[(Int, Long)] = None
+      var armedTargetOrder: Option[ArmedTargetOrder] = None
+      var pendingBuildKind: Option[UnitKindId] = None
+      var fogEnabled: Boolean = true
+      var cursorInsideWindow: Boolean = false
+      var cursorScreen: (Double, Double) = (InitialWidth * 0.5, InitialHeight * 0.5)
+      var dragStartScreen: Option[(Double, Double)] = None
+      var dragCurrentScreen: Option[(Double, Double)] = None
+      var panLastScreen: Option[(Double, Double)] = None
+      var tracers: Vector[GlTracer] = Vector.empty
+      var splashes: Vector[GlSplash] = Vector.empty
+
+      def viewportSize(): (Double, Double) =
+        val stack: MemoryStack = MemoryStack.stackPush()
+        try
+          val wBuf = stack.mallocInt(1)
+          val hBuf = stack.mallocInt(1)
+          glfwGetWindowSize(window, wBuf, hBuf)
+          (math.max(1, wBuf.get(0)).toDouble, math.max(1, hBuf.get(0)).toDouble)
+        finally stack.pop()
+      end viewportSize
+
+      def framebufferSize(): (Int, Int) =
+        val stack: MemoryStack = MemoryStack.stackPush()
+        try
+          val wBuf = stack.mallocInt(1)
+          val hBuf = stack.mallocInt(1)
+          glfwGetFramebufferSize(window, wBuf, hBuf)
+          (math.max(1, wBuf.get(0)), math.max(1, hBuf.get(0)))
+        finally stack.pop()
+      end framebufferSize
+
+      def toggleBorderlessFullscreen(): Unit =
+        val monitor: Long = glfwGetPrimaryMonitor()
+        if monitor != NULL then
+          Option(glfwGetVideoMode(monitor)).foreach: mode =>
+            if !borderlessFullscreen then
+              val stack: MemoryStack = MemoryStack.stackPush()
+              try
+                val xBuf = stack.mallocInt(1)
+                val yBuf = stack.mallocInt(1)
+                val wBuf = stack.mallocInt(1)
+                val hBuf = stack.mallocInt(1)
+                glfwGetWindowPos(window, xBuf, yBuf)
+                glfwGetWindowSize(window, wBuf, hBuf)
+                savedWindowBounds = (xBuf.get(0), yBuf.get(0), wBuf.get(0), hBuf.get(0))
+              finally stack.pop()
+              glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE)
+              glfwSetWindowPos(window, 0, 0)
+              glfwSetWindowSize(window, mode.width(), mode.height())
+              borderlessFullscreen = true
+            else
+              val (sx, sy, sw, sh) = savedWindowBounds
+              glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE)
+              glfwSetWindowPos(window, sx, sy)
+              glfwSetWindowSize(window, sw, sh)
+              borderlessFullscreen = false
+      end toggleBorderlessFullscreen
+
+      def recallControlGroup(slot: Int, state: GameState): Unit =
+        controlGroups.recall(slot).foreach: ids =>
+          selected = ids
+          pendingBuildKind = None
+          val nowNs: Long = System.nanoTime()
+          val isDoubleTap: Boolean = lastGroupTap.exists: (prevSlot, prevNs) =>
+            prevSlot == slot && (nowNs - prevNs) <= ControlGroups.DoubleTapWindowNanos
+          if isDoubleTap then
+            val (vw, vh) = viewportSize()
+            controlGroups.centroidOf(slot, state).foreach: (cx, cy) =>
+              camera = Camera.centeredOn(
+                focusX = cx,
+                focusY = cy,
+                mapWidth = rules.map.width,
+                mapHeight = rules.map.height,
+                viewportWidth = vw,
+                viewportHeight = vh,
+                pixelsPerTile = camera.pixelsPerTile,
+              )
+          lastGroupTap = Some((slot, nowNs))
+      end recallControlGroup
+
+      def issueArmedTargetOrder(mode: ArmedTargetOrder, state: GameState, target: Vec2, queued: Boolean): Unit =
+        val order: UnitOrder = (mode.tag: @switch) match
+          case ArmedTargetOrder.AttackMoveTag => UnitOrder.AttackMove(target)
+          case ArmedTargetOrder.PatrolTag     => UnitOrder.Patrol(target, None)
+          case other                          => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
+        submitCommand(
+          PlayerCommand(
+            tick = state.tick,
+            playerId = controlledPlayer,
+            payload = CommandPayload.IssueOrder(selected.toVector, order, queued = queued),
+          ),
+        )
+        armedTargetOrder = None
+      end issueArmedTargetOrder
+
+      def executeCardAction(action: CardAction, state: GameState, queued: Boolean): Unit =
+        (action.tag: @switch) match
+          case CardAction.EnterBuildModeTag =>
+            pendingBuildKind = Some(action.asInstanceOf[CardAction.EnterBuildMode].buildingKind)
+            armedTargetOrder = None
+          case CardAction.TrainUnitTag =>
+            val act: CardAction.TrainUnit = action.asInstanceOf[CardAction.TrainUnit]
+            selected
+              .find: id =>
+                state
+                  .entityOf(id)
+                  .exists: b =>
+                    b.owner == controlledPlayer && b.kind == act.buildingKind && !state.underConstruction
+                      .contains(id.value)
+              .foreach: producerId =>
+                submitCommand(
+                  PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(producerId, act.unitKind)),
+                )
+          case CardAction.ArmAttackMoveTag =>
+            if selected.nonEmpty then
+              armedTargetOrder = Some(ArmedTargetOrder.AttackMove)
+              pendingBuildKind = None
+          case CardAction.ArmPatrolTag =>
+            if selected.nonEmpty then
+              armedTargetOrder = Some(ArmedTargetOrder.Patrol)
+              pendingBuildKind = None
+          case CardAction.HoldPositionSelectedTag =>
+            if selected.nonEmpty then
+              armedTargetOrder = None
+              pendingBuildKind = None
+              submitCommand(
+                PlayerCommand(
+                  tick = state.tick,
+                  playerId = controlledPlayer,
+                  payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.HoldPosition, queued = queued),
+                ),
+              )
+          case CardAction.StopSelectedTag =>
+            if selected.nonEmpty then
+              armedTargetOrder = None
+              submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
+          case CardAction.CancelBuildModeTag =>
+            pendingBuildKind = None
+          case other =>
+            throw IllegalStateException(s"Unhandled CardAction tag: $other")
+      end executeCardAction
+
+      glfwSetCursorEnterCallback(
+        window,
+        (_, entered) => cursorInsideWindow = entered,
+      )
+
+      glfwSetCursorPosCallback(
+        window,
+        (_, xpos, ypos) =>
+          if panLastScreen.isDefined then
+            panLastScreen.foreach: (lastX, lastY) =>
+              camera = camera.panByPixels(xpos - lastX, ypos - lastY)
+            panLastScreen = Some((xpos, ypos))
+          if dragStartScreen.isDefined then dragCurrentScreen = Some((xpos, ypos))
+          cursorScreen = (xpos, ypos),
+      )
+
+      glfwSetScrollCallback(
+        window,
+        (_, _, yoffset) =>
+          val factor: Double = if yoffset > 0.0 then ZoomInFactor else ZoomOutFactor
+          camera = camera.zoomAt(factor, cursorScreen._1, cursorScreen._2),
+      )
+
+      glfwSetKeyCallback(
+        window,
+        (_, key, _, action, mods) =>
+          if action == GLFW_PRESS then
+            pressedKeys += key
+            val shiftDown: Boolean = (mods & GLFW_MOD_SHIFT) != 0
+            val ctrlDown: Boolean = (mods & GLFW_MOD_CONTROL) != 0
+            val state: GameState = latestFrameRef.get().nn.current
+            if key == GLFW_KEY_F11 then
+              toggleBorderlessFullscreen()
+            else if key == GLFW_KEY_V then
+              vsyncEnabled = !vsyncEnabled
+              glfwSwapInterval(if vsyncEnabled then 1 else 0)
+            else if key == GLFW_KEY_C then
+              cursorConfined = !cursorConfined
+              glfwSetInputMode(window, GLFW_CURSOR, if cursorConfined then GLFW_CURSOR_CAPTURED else GLFW_CURSOR_NORMAL)
+            else
+              GlKeys.fromGlfwKey(key).foreach: uiKey =>
+                if uiKey == UiKey.F then fogEnabled = !fogEnabled
+                else if uiKey == UiKey.Escape then
+                  armedTargetOrder = None
+                  pendingBuildKind = None
+                else
+                  ControlGroups.slotForKey(uiKey) match
+                    case Some(slot) =>
+                      if ctrlDown then controlGroups = controlGroups.assign(slot, selected)
+                      else if shiftDown then controlGroups = controlGroups.add(slot, selected)
+                      else recallControlGroup(slot, state)
+                    case None =>
+                      val (_, cardButtons) =
+                        CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+                      cardButtons.find(_.hotkey == uiKey) match
+                        case Some(btn) if btn.enabled =>
+                          executeCardAction(btn.action, state, queued = shiftDown)
+                        case Some(_) => ()
+                        case None if uiKey == UiKey.T && selected.nonEmpty =>
+                          selected.foreach: id =>
+                            for
+                              base <- state.entityOf(id)
+                              unitKind <- base.spec.trainableKinds.headOption
+                              if base.owner == controlledPlayer
+                            do
+                              submitCommand(
+                                PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
+                              )
+                        case None => ()
+          else if action == GLFW_RELEASE then
+            pressedKeys -= key,
+      )
+
+      glfwSetMouseButtonCallback(
+        window,
+        (_, button, action, mods) =>
+          val shiftDown: Boolean = (mods & GLFW_MOD_SHIFT) != 0
+          val frame: RenderFrame = latestFrameRef.get().nn
+          val state: GameState = frame.current
+          if action == GLFW_PRESS then
+            if button == GLFW_MOUSE_BUTTON_LEFT then
+              pendingBuildKind match
+                case Some(bKind) =>
+                  val workerOpt: Option[EntityId] = selected.find: id =>
+                    state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
+                  (workerOpt, rules.specOf(bKind)) match
+                    case (Some(workerId), Some(bSpec)) =>
+                      val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
+                      val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
+                      if Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, bSpec.footprintTiles) then
+                        submitCommand(
+                          PlayerCommand(
+                            tick = state.tick,
+                            playerId = controlledPlayer,
+                            payload = CommandPayload.PlaceBuilding(workerId, bKind, anchor),
+                          ),
+                        )
+                        if !shiftDown then pendingBuildKind = None
+                    case _ =>
+                      pendingBuildKind = None
+                case None if armedTargetOrder.isDefined && selected.nonEmpty =>
+                  val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
+                  val target: Vec2 = Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))
+                  issueArmedTargetOrder(armedTargetOrder.get, state, target, shiftDown)
+                case None =>
+                  dragStartScreen = Some(cursorScreen)
+                  dragCurrentScreen = Some(cursorScreen)
+            else if button == GLFW_MOUSE_BUTTON_MIDDLE then
+              panLastScreen = Some(cursorScreen)
+            else if button == GLFW_MOUSE_BUTTON_RIGHT then
+              if pendingBuildKind.isDefined then pendingBuildKind = None
+              else
+                armedTargetOrder = None
+                if selected.nonEmpty then
+                  val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
+                  val clickedEnemy: Option[EntityId] = WorldPicking.findEnemyAt(wx, wy, state, controlledPlayer)
+                  val clickedResource: Option[EntityId] = WorldPicking.findResourceAt(wx, wy, state)
+                  val order: UnitOrder =
+                    clickedEnemy.map(UnitOrder.Attack(_))
+                      .orElse(clickedResource.map(UnitOrder.Gather(_)))
+                      .getOrElse(UnitOrder.MoveTo(Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))))
+                  submitCommand(
+                    PlayerCommand(
+                      tick = state.tick,
+                      playerId = controlledPlayer,
+                      payload = CommandPayload.IssueOrder(selected.toVector, order, queued = shiftDown),
+                    ),
+                  )
+          else if action == GLFW_RELEASE then
+            if button == GLFW_MOUSE_BUTTON_LEFT then
+              (dragStartScreen, dragCurrentScreen) match
+                case (Some((x0, y0)), Some((x1, y1))) =>
+                  val dx: Double = math.abs(x1 - x0)
+                  val dy: Double = math.abs(y1 - y0)
+                  val picked: Set[EntityId] =
+                    if dx < DragThresholdPx && dy < DragThresholdPx then
+                      WorldPicking.selectSingleAt(x1, y1, camera, state, controlledPlayer)
+                    else
+                      WorldPicking.selectInBox(x0, y0, x1, y1, camera, state, controlledPlayer)
+                  selected = if shiftDown then selected ++ picked else picked
+                  pendingBuildKind = None
+                case _ => ()
+              dragStartScreen = None
+              dragCurrentScreen = None
+            else if button == GLFW_MOUSE_BUTTON_MIDDLE then
+              panLastScreen = None,
+      )
+
+      val startNanos: Long = System.nanoTime()
+      var lastFrameNanos: Long = startNanos
+      var lastTitleNanos: Long = startNanos
+      var smoothedFps: Double = InitialFps
+
+      while !glfwWindowShouldClose(window) do
+        glfwPollEvents()
+
+        val nowNanos: Long = System.nanoTime()
+        val dtNanos: Long = nowNanos - lastFrameNanos
+        lastFrameNanos = nowNanos
+        if dtNanos > 0L then
+          val instantFps: Double = NanosPerSecond / dtNanos.toDouble
+          smoothedFps = smoothedFps * (1.0 - FpsSmoothing) + instantFps * FpsSmoothing
+
+        val frame: RenderFrame = latestFrameRef.get().nn
+        val state: GameState = frame.current
+        selected = selected.filter(id => state.entities.contains(id.value))
+        if !controlGroups.isEmpty then controlGroups = controlGroups.prune(state.entities)
+        if pendingBuildKind.isDefined then
+          val hasWorker: Boolean = selected.exists: id =>
+            state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
+          if !hasWorker then pendingBuildKind = None
+
+        val (vw, vh) = viewportSize()
+        val (fbW, fbH) = framebufferSize()
+        val dtSec: Double = Math.clamp(dtNanos.toDouble / NanosPerSecond, 0.0, MaxFrameDtSec)
+
+        // Keyboard + RTS edge-scroll camera panning
+        val (_, cardButtons) = CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+        val keyStep: Double = KeyboardPanTilesPerSec * dtSec
+        if (pressedKeys.contains(GLFW_KEY_W) && !cardButtons.exists(_.hotkey == UiKey.W)) ||
+          pressedKeys.contains(GLFW_KEY_UP)
+        then camera = camera.panByTiles(0.0, -keyStep)
+        if (pressedKeys.contains(GLFW_KEY_S) && selected.isEmpty) || pressedKeys.contains(GLFW_KEY_DOWN) then
+          camera = camera.panByTiles(0.0, keyStep)
+        if (pressedKeys.contains(GLFW_KEY_A) && selected.isEmpty) || pressedKeys.contains(GLFW_KEY_LEFT) then
+          camera = camera.panByTiles(-keyStep, 0.0)
+        if pressedKeys.contains(GLFW_KEY_D) || pressedKeys.contains(GLFW_KEY_RIGHT) then
+          camera = camera.panByTiles(keyStep, 0.0)
+
+        if dragStartScreen.isEmpty && panLastScreen.isEmpty then
+          val (edgeDx, edgeDy) =
+            EdgeScroll.deltaTiles(cursorScreen._1, cursorScreen._2, vw, vh, cursorInsideWindow, dtSec)
+          if edgeDx != 0.0 || edgeDy != 0.0 then camera = camera.panByTiles(edgeDx, edgeDy)
+
+        camera = camera.clampedToMap(rules.map.width, rules.map.height, vw, vh)
+
+        // Drain combat VFX events
+        val (nextTracers, nextSplashes) = drainVfxEvents(vfxEvents, tracers, splashes, nowNanos)
+        tracers = nextTracers
+        splashes = nextSplashes
+
+        // Update GPU Fog of War texture only when tick advances
+        val visionOpt: Option[VisionGrid] =
+          if fogEnabled then state.fogOfWar.get(controlledPlayer.value) else None
+        visionOpt.foreach(renderer.updateFogIfNeeded(state.tick.value, _))
+
+        val timeSeconds: Float = ((nowNanos - startNanos).toDouble / NanosPerSecond).toFloat
+        val alpha: Double = Interpolation.computeAlpha(nowNanos, frame.tickTimeNanos, tickDurationNanos)
+        val cursorWorld: (Double, Double) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
+
+        BattlefieldPacker.pack(
+          batch = worldBatch,
+          frame = frame,
+          rules = rules,
+          spriteKinds = spriteKinds,
+          controlledPlayer = controlledPlayer,
+          visionOpt = visionOpt,
+          selected = selected,
+          pendingBuildKind = pendingBuildKind,
+          cursorWorld = cursorWorld,
+          alpha = alpha,
+          timeSeconds = timeSeconds,
+          nowNanos = nowNanos,
+          tracers = tracers,
+          splashes = splashes,
+          lastHeadings = lastHeadings,
+        )
+
+        overlayBatch.clear()
+        (dragStartScreen, dragCurrentScreen) match
+          case (Some((x0, y0)), Some((x1, y1)))
+              if math.abs(x1 - x0) >= DragThresholdPx || math.abs(y1 - y0) >= DragThresholdPx =>
+            val cx: Float = ((x0 + x1) * 0.5).toFloat
+            val cy: Float = ((y0 + y1) * 0.5).toFloat
+            val hw: Float = (math.abs(x1 - x0) * 0.5).toFloat
+            val hh: Float = (math.abs(y1 - y0) * 0.5).toFloat
+            overlayBatch.push(cx, cy, hw, hh, 0.31f, 1.0f, 0.47f, 0.16f, 0f, InstanceBatch.SolidRectShape, 0f, 0f)
+            val strokeNorm: Float = DragBoxOutlinePx / math.max(1.0f, math.min(hw, hh))
+            overlayBatch.push(
+              cx,
+              cy,
+              hw,
+              hh,
+              0.31f,
+              1.0f,
+              0.47f,
+              0.92f,
+              0f,
+              InstanceBatch.HollowRectShape,
+              strokeNorm,
+              0f,
+            )
+          case _ => ()
+
+        renderer.renderFrame(fbW, fbH, vw, vh, camera, worldBatch, overlayBatch, visionOpt.isDefined)
+        glfwSwapBuffers(window)
+
+        if nowNanos - lastTitleNanos >= TitleRefreshNanos then
+          val title: String = formatWindowTitle(
+            baseTitle = baseTitle,
+            state = state,
+            controlledPlayer = controlledPlayer,
+            selectedCount = selected.size,
+            fogEnabled = fogEnabled,
+            vsyncEnabled = vsyncEnabled,
+            cursorConfined = cursorConfined,
+            fps = smoothedFps.toInt,
+            netStatus = latestNetRef.get(),
+          )
+          glfwSetWindowTitle(window, title)
+          lastTitleNanos = nowNanos
+    finally
+      rendererOpt.foreach(_.dispose())
+      if window != NULL then
+        Callbacks.glfwFreeCallbacks(window)
+        glfwDestroyWindow(window)
+      glfwTerminate()
+      Option(glfwSetErrorCallback(null)).foreach(_.free())
+  end runGlLoop
+
+  private def centerWindow(window: Long, width: Int, height: Int): Unit =
+    val monitor: Long = glfwGetPrimaryMonitor()
+    if monitor != NULL then
+      Option(glfwGetVideoMode(monitor)).foreach: (mode: GLFWVidMode) =>
+        glfwSetWindowPos(window, (mode.width() - width) / 2, (mode.height() - height) / 2)
+  end centerWindow
+
+  private def drainVfxEvents(
+    vfxEvents: ConcurrentLinkedQueue[GameEvent],
+    currentTracers: Vector[GlTracer],
+    currentSplashes: Vector[GlSplash],
+    nowNanos: Long,
+  ): (Vector[GlTracer], Vector[GlSplash]) =
+    var tracers: Vector[GlTracer] = currentTracers.filter(_.expiresAtNanos > nowNanos)
+    var splashes: Vector[GlSplash] = currentSplashes.filter(_.expiresAtNanos > nowNanos)
+    var polled: GameEvent | Null = vfxEvents.poll()
+    while polled ne null do
+      val evt: GameEvent = polled
+      (evt.tag: @switch) match
+        case GameEvent.WeaponFiredTag =>
+          val wf: GameEvent.WeaponFired = evt.asInstanceOf[GameEvent.WeaponFired]
+          tracers = tracers :+ GlTracer(
+            wf.from.x.toDouble.toFloat,
+            wf.from.y.toDouble.toFloat,
+            wf.to.x.toDouble.toFloat,
+            wf.to.y.toDouble.toFloat,
+            nowNanos + TracerLifetimeNanos,
+          )
+        case GameEvent.ProjectileImpactedTag =>
+          val pi: GameEvent.ProjectileImpacted = evt.asInstanceOf[GameEvent.ProjectileImpacted]
+          if pi.splashRadius.isPositive then
+            splashes = splashes :+ GlSplash(
+              pi.position.x.toDouble.toFloat,
+              pi.position.y.toDouble.toFloat,
+              pi.splashRadius.toDouble.toFloat,
+              nowNanos,
+              nowNanos + SplashLifetimeNanos,
+            )
+        case _ => ()
+      polled = vfxEvents.poll()
+    (tracers, splashes)
+  end drainVfxEvents
+
+  private def formatWindowTitle(
+    baseTitle: String,
+    state: GameState,
+    controlledPlayer: PlayerId,
+    selectedCount: Int,
+    fogEnabled: Boolean,
+    vsyncEnabled: Boolean,
+    cursorConfined: Boolean,
+    fps: Int,
+    netStatus: Option[NetworkStatus],
+  ): String =
+    val econ: String = state.playerOf(controlledPlayer) match
+      case Some(p) => s"MIN:${p.minerals} GAS:${p.gas} SUP:${p.supplyUsed}/${p.supplyCap}"
+      case None    => ""
+    val fogStr: String = if fogEnabled then "ON" else "OFF"
+    val vsyncStr: String = if vsyncEnabled then "ON" else "OFF"
+    val lockStr: String = if cursorConfined then " [LOCK]" else ""
+    val netStr: String = netStatus.fold("")(st => s" ${WorldPicking.formatNetBadge(st)}")
+    val endStr: String = state.winner.fold(""): w =>
+      if w == controlledPlayer then " | VICTORY!" else s" | DEFEAT (P${w.value})"
+    s"$baseTitle | $econ | Sel:$selectedCount | Fog:$fogStr | FPS:$fps | VSync:$vsyncStr$lockStr$netStr$endStr"
+  end formatWindowTitle
+
+end GlClient
