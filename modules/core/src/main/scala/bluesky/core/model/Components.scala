@@ -3,13 +3,13 @@ package bluesky.core.model
 import bluesky.core.math.{ Fixed, Vec2 }
 
 enum MovementLayer(val tag: Int) derives CanEqual:
-  case Ground extends MovementLayer(MovementLayer.TagGround)
-  case Air extends MovementLayer(MovementLayer.TagAir)
+  case Ground extends MovementLayer(MovementLayer.GroundTag)
+  case Air extends MovementLayer(MovementLayer.AirTag)
 end MovementLayer
 
 object MovementLayer:
-  inline val TagGround = 0
-  inline val TagAir = 1
+  inline val GroundTag = 0
+  inline val AirTag = 1
 end MovementLayer
 
 final case class Transform(
@@ -40,25 +40,25 @@ final case class Vitals(
 end Vitals
 
 enum UnitOrder(val tag: Int):
-  case Stop extends UnitOrder(UnitOrder.TagStop)
-  case MoveTo(target: Vec2) extends UnitOrder(UnitOrder.TagMoveTo)
-  case Attack(targetId: EntityId) extends UnitOrder(UnitOrder.TagAttack)
-  case AttackMove(target: Vec2) extends UnitOrder(UnitOrder.TagAttackMove)
-  case Gather(resourceId: EntityId) extends UnitOrder(UnitOrder.TagGather)
-  case Build(buildingKind: UnitKindId, anchor: TileCoord) extends UnitOrder(UnitOrder.TagBuild)
-  case HoldPosition extends UnitOrder(UnitOrder.TagHoldPosition)
-  case Patrol(target: Vec2, returnPoint: Option[Vec2] = None) extends UnitOrder(UnitOrder.TagPatrol)
+  case Stop extends UnitOrder(UnitOrder.StopTag)
+  case MoveTo(target: Vec2) extends UnitOrder(UnitOrder.MoveToTag)
+  case Attack(targetId: EntityId) extends UnitOrder(UnitOrder.AttackTag)
+  case AttackMove(target: Vec2) extends UnitOrder(UnitOrder.AttackMoveTag)
+  case Gather(resourceId: EntityId) extends UnitOrder(UnitOrder.GatherTag)
+  case Build(buildingKind: UnitKindId, anchor: TileCoord) extends UnitOrder(UnitOrder.BuildTag)
+  case HoldPosition extends UnitOrder(UnitOrder.HoldPositionTag)
+  case Patrol(target: Vec2, returnPoint: Option[Vec2] = None) extends UnitOrder(UnitOrder.PatrolTag)
 end UnitOrder
 
 object UnitOrder:
-  inline val TagStop = 0
-  inline val TagMoveTo = 1
-  inline val TagAttack = 2
-  inline val TagAttackMove = 3
-  inline val TagGather = 4
-  inline val TagBuild = 5
-  inline val TagHoldPosition = 6
-  inline val TagPatrol = 7
+  inline val StopTag = 0
+  inline val MoveToTag = 1
+  inline val AttackTag = 2
+  inline val AttackMoveTag = 3
+  inline val GatherTag = 4
+  inline val BuildTag = 5
+  inline val HoldPositionTag = 6
+  inline val PatrolTag = 7
 end UnitOrder
 
 final case class WeaponSpec(
@@ -113,13 +113,13 @@ object OrderQueue:
 end OrderQueue
 
 enum ResourceKind(val tag: Int) derives CanEqual:
-  case Minerals extends ResourceKind(ResourceKind.TagMinerals)
-  case Gas extends ResourceKind(ResourceKind.TagGas)
+  case Minerals extends ResourceKind(ResourceKind.MineralsTag)
+  case Gas extends ResourceKind(ResourceKind.GasTag)
 end ResourceKind
 
 object ResourceKind:
-  inline val TagMinerals = 0
-  inline val TagGas = 1
+  inline val MineralsTag = 0
+  inline val GasTag = 1
 end ResourceKind
 
 final case class ResourceNode(
@@ -137,15 +137,15 @@ final case class ResourceNode(
 end ResourceNode
 
 enum HarvestStage(val tag: Int):
-  case MovingToResource extends HarvestStage(HarvestStage.TagMovingToResource)
-  case Gathering(ticksRemaining: Int) extends HarvestStage(HarvestStage.TagGathering)
-  case ReturningToDropoff extends HarvestStage(HarvestStage.TagReturningToDropoff)
+  case MovingToResource extends HarvestStage(HarvestStage.MovingToResourceTag)
+  case Gathering(ticksRemaining: Int) extends HarvestStage(HarvestStage.GatheringTag)
+  case ReturningToDropoff extends HarvestStage(HarvestStage.ReturningToDropoffTag)
 end HarvestStage
 
 object HarvestStage:
-  inline val TagMovingToResource = 0
-  inline val TagGathering = 1
-  inline val TagReturningToDropoff = 2
+  inline val MovingToResourceTag = 0
+  inline val GatheringTag = 1
+  inline val ReturningToDropoffTag = 2
 end HarvestStage
 
 final case class HarvesterState(

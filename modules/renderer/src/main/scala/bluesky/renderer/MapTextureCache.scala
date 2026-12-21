@@ -57,9 +57,9 @@ object MapTextureCache:
     while i < len do
       val tile = map.tiles(i)
       val argb: Int = (tile.terrain.tag: @switch) match
-        case TerrainKind.TagWalkable    => if tile.elevation > 0 then ArgbHighGround else ArgbWalkable
-        case TerrainKind.TagUnbuildable => ArgbRamp
-        case TerrainKind.TagBlocked     => ArgbBlocked
+        case TerrainKind.WalkableTag    => if tile.elevation > 0 then ArgbHighGround else ArgbWalkable
+        case TerrainKind.UnbuildableTag => ArgbRamp
+        case TerrainKind.BlockedTag     => ArgbBlocked
         case other                      => throw IllegalStateException(s"Unhandled TerrainKind tag: $other")
       pixels(i) = argb
       i += Step

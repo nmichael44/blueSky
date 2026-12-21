@@ -6,26 +6,26 @@ import bluesky.core.world.{ FlowFieldCache, SpatialGrid, VisionGrid }
 import scala.collection.immutable.IntMap
 
 enum CommandPayload(val tag: Int):
-  case SpawnUnit(kind: UnitKindId, position: Vec2) extends CommandPayload(CommandPayload.TagSpawnUnit)
+  case SpawnUnit(kind: UnitKindId, position: Vec2) extends CommandPayload(CommandPayload.SpawnUnitTag)
   case SpawnResourceNode(kind: ResourceKind, position: Vec2, amount: Int)
-      extends CommandPayload(CommandPayload.TagSpawnResourceNode)
+      extends CommandPayload(CommandPayload.SpawnResourceNodeTag)
   case IssueOrder(entityIds: Vector[EntityId], order: UnitOrder, queued: Boolean)
-      extends CommandPayload(CommandPayload.TagIssueOrder)
-  case StopUnits(entityIds: Vector[EntityId]) extends CommandPayload(CommandPayload.TagStopUnits)
-  case TrainUnit(buildingId: EntityId, unitKind: UnitKindId) extends CommandPayload(CommandPayload.TagTrainUnit)
+      extends CommandPayload(CommandPayload.IssueOrderTag)
+  case StopUnits(entityIds: Vector[EntityId]) extends CommandPayload(CommandPayload.StopUnitsTag)
+  case TrainUnit(buildingId: EntityId, unitKind: UnitKindId) extends CommandPayload(CommandPayload.TrainUnitTag)
   case PlaceBuilding(workerId: EntityId, buildingKind: UnitKindId, anchor: TileCoord)
-      extends CommandPayload(CommandPayload.TagPlaceBuilding)
-  case DebugDealDamage(target: EntityId, amount: Fixed) extends CommandPayload(CommandPayload.TagDebugDealDamage)
+      extends CommandPayload(CommandPayload.PlaceBuildingTag)
+  case DebugDealDamage(target: EntityId, amount: Fixed) extends CommandPayload(CommandPayload.DebugDealDamageTag)
 end CommandPayload
 
 object CommandPayload:
-  inline val TagSpawnUnit = 0
-  inline val TagSpawnResourceNode = 1
-  inline val TagIssueOrder = 2
-  inline val TagStopUnits = 3
-  inline val TagTrainUnit = 4
-  inline val TagPlaceBuilding = 5
-  inline val TagDebugDealDamage = 6
+  inline val SpawnUnitTag = 0
+  inline val SpawnResourceNodeTag = 1
+  inline val IssueOrderTag = 2
+  inline val StopUnitsTag = 3
+  inline val TrainUnitTag = 4
+  inline val PlaceBuildingTag = 5
+  inline val DebugDealDamageTag = 6
 end CommandPayload
 
 final case class PlayerCommand(
@@ -41,18 +41,18 @@ enum WorldDelta(val tag: Int):
     owner: PlayerId,
     position: Vec2,
     initialOrders: OrderQueue = OrderQueue.Empty,
-  ) extends WorldDelta(WorldDelta.TagSpawnEntity)
+  ) extends WorldDelta(WorldDelta.SpawnEntityTag)
   case SpawnResource(kind: ResourceKind, position: Vec2, amount: Int)
-      extends WorldDelta(WorldDelta.TagSpawnResource)
+      extends WorldDelta(WorldDelta.SpawnResourceTag)
   case SetOrderQueue(entityId: EntityId, queue: OrderQueue)
-      extends WorldDelta(WorldDelta.TagSetOrderQueue)
+      extends WorldDelta(WorldDelta.SetOrderQueueTag)
   case BatchUpdateMovement(
     transforms: Vector[(Int, Transform)],
     velocities: Vector[(Int, Vec2)],
     orders: Vector[(Int, OrderQueue)],
-  ) extends WorldDelta(WorldDelta.TagBatchUpdateMovement)
+  ) extends WorldDelta(WorldDelta.BatchUpdateMovementTag)
   case SetCombatState(entityId: EntityId, state: CombatState)
-      extends WorldDelta(WorldDelta.TagSetCombatState)
+      extends WorldDelta(WorldDelta.SetCombatStateTag)
   case SpawnProjectile(
     owner: PlayerId,
     startPos: Vec2,
@@ -61,118 +61,118 @@ enum WorldDelta(val tag: Int):
     speed: Fixed,
     damage: Fixed,
     splashRadius: Fixed,
-  ) extends WorldDelta(WorldDelta.TagSpawnProjectile)
+  ) extends WorldDelta(WorldDelta.SpawnProjectileTag)
   case BatchUpdateProjectiles(projectiles: IntMap[Projectile])
-      extends WorldDelta(WorldDelta.TagBatchUpdateProjectiles)
+      extends WorldDelta(WorldDelta.BatchUpdateProjectilesTag)
   case SpendResources(playerId: PlayerId, minerals: Int, gas: Int)
-      extends WorldDelta(WorldDelta.TagSpendResources)
+      extends WorldDelta(WorldDelta.SpendResourcesTag)
   case AddResources(playerId: PlayerId, minerals: Int, gas: Int)
-      extends WorldDelta(WorldDelta.TagAddResources)
+      extends WorldDelta(WorldDelta.AddResourcesTag)
   case StartBuilding(kind: UnitKindId, owner: PlayerId, anchor: TileCoord, builderId: Option[EntityId])
-      extends WorldDelta(WorldDelta.TagStartBuilding)
+      extends WorldDelta(WorldDelta.StartBuildingTag)
   case SetConstructionState(buildingId: EntityId, state: Option[ConstructionState])
-      extends WorldDelta(WorldDelta.TagSetConstructionState)
+      extends WorldDelta(WorldDelta.SetConstructionStateTag)
   case SetProductionQueue(buildingId: EntityId, queue: ProductionQueue)
-      extends WorldDelta(WorldDelta.TagSetProductionQueue)
+      extends WorldDelta(WorldDelta.SetProductionQueueTag)
   case EnqueueProduction(buildingId: EntityId, item: ProductionItem)
-      extends WorldDelta(WorldDelta.TagEnqueueProduction)
+      extends WorldDelta(WorldDelta.EnqueueProductionTag)
   case SetRallyPoint(
     buildingId: EntityId,
     rallyPoint: Option[Vec2],
     orders: Vector[UnitOrder],
     queued: Boolean,
-  ) extends WorldDelta(WorldDelta.TagSetRallyPoint)
+  ) extends WorldDelta(WorldDelta.SetRallyPointTag)
   case SetHarvesterState(workerId: EntityId, state: Option[HarvesterState])
-      extends WorldDelta(WorldDelta.TagSetHarvesterState)
+      extends WorldDelta(WorldDelta.SetHarvesterStateTag)
   case DepleteResource(resourceId: EntityId, amount: Int)
-      extends WorldDelta(WorldDelta.TagDepleteResource)
+      extends WorldDelta(WorldDelta.DepleteResourceTag)
   case DealDamage(target: EntityId, amount: Fixed)
-      extends WorldDelta(WorldDelta.TagDealDamage)
+      extends WorldDelta(WorldDelta.DealDamageTag)
   case DestroyEntity(entityId: EntityId)
-      extends WorldDelta(WorldDelta.TagDestroyEntity)
+      extends WorldDelta(WorldDelta.DestroyEntityTag)
   case SetSpatialGrid(grid: SpatialGrid)
-      extends WorldDelta(WorldDelta.TagSetSpatialGrid)
+      extends WorldDelta(WorldDelta.SetSpatialGridTag)
   case SetFogOfWar(grids: IntMap[VisionGrid])
-      extends WorldDelta(WorldDelta.TagSetFogOfWar)
+      extends WorldDelta(WorldDelta.SetFogOfWarTag)
   case SetFlowFieldCache(cache: FlowFieldCache)
-      extends WorldDelta(WorldDelta.TagSetFlowFieldCache)
+      extends WorldDelta(WorldDelta.SetFlowFieldCacheTag)
   case SetWinner(winner: PlayerId)
-      extends WorldDelta(WorldDelta.TagSetWinner)
+      extends WorldDelta(WorldDelta.SetWinnerTag)
   case AdvanceTick
-      extends WorldDelta(WorldDelta.TagAdvanceTick)
+      extends WorldDelta(WorldDelta.AdvanceTickTag)
 end WorldDelta
 
 object WorldDelta:
-  inline val TagSpawnEntity = 0
-  inline val TagSpawnResource = 1
-  inline val TagSetOrderQueue = 2
-  inline val TagBatchUpdateMovement = 3
-  inline val TagSetCombatState = 4
-  inline val TagSpawnProjectile = 5
-  inline val TagBatchUpdateProjectiles = 6
-  inline val TagSpendResources = 7
-  inline val TagAddResources = 8
-  inline val TagStartBuilding = 9
-  inline val TagSetConstructionState = 10
-  inline val TagSetProductionQueue = 11
-  inline val TagEnqueueProduction = 12
-  inline val TagSetRallyPoint = 13
-  inline val TagSetHarvesterState = 14
-  inline val TagDepleteResource = 15
-  inline val TagDealDamage = 16
-  inline val TagDestroyEntity = 17
-  inline val TagSetSpatialGrid = 18
-  inline val TagSetFogOfWar = 19
-  inline val TagSetWinner = 20
-  inline val TagAdvanceTick = 21
-  inline val TagSetFlowFieldCache = 22
+  inline val SpawnEntityTag = 0
+  inline val SpawnResourceTag = 1
+  inline val SetOrderQueueTag = 2
+  inline val BatchUpdateMovementTag = 3
+  inline val SetCombatStateTag = 4
+  inline val SpawnProjectileTag = 5
+  inline val BatchUpdateProjectilesTag = 6
+  inline val SpendResourcesTag = 7
+  inline val AddResourcesTag = 8
+  inline val StartBuildingTag = 9
+  inline val SetConstructionStateTag = 10
+  inline val SetProductionQueueTag = 11
+  inline val EnqueueProductionTag = 12
+  inline val SetRallyPointTag = 13
+  inline val SetHarvesterStateTag = 14
+  inline val DepleteResourceTag = 15
+  inline val DealDamageTag = 16
+  inline val DestroyEntityTag = 17
+  inline val SetSpatialGridTag = 18
+  inline val SetFogOfWarTag = 19
+  inline val SetWinnerTag = 20
+  inline val AdvanceTickTag = 21
+  inline val SetFlowFieldCacheTag = 22
 end WorldDelta
 
 /** External domain notifications emitted during a tick for UI, audio, VFX, and telemetry. */
 enum GameEvent(val tag: Int):
   case EntitySpawned(entityId: EntityId, kind: UnitKindId, owner: PlayerId, position: Vec2)
-      extends GameEvent(GameEvent.TagEntitySpawned)
+      extends GameEvent(GameEvent.EntitySpawnedTag)
   case OrderIssued(entityId: EntityId, order: UnitOrder, queued: Boolean)
-      extends GameEvent(GameEvent.TagOrderIssued)
+      extends GameEvent(GameEvent.OrderIssuedTag)
   case EntityDestroyed(entityId: EntityId, owner: PlayerId, position: Vec2)
-      extends GameEvent(GameEvent.TagEntityDestroyed)
+      extends GameEvent(GameEvent.EntityDestroyedTag)
   case WeaponFired(attackerId: EntityId, targetId: EntityId, from: Vec2, to: Vec2)
-      extends GameEvent(GameEvent.TagWeaponFired)
+      extends GameEvent(GameEvent.WeaponFiredTag)
   case ProjectileImpacted(position: Vec2, splashRadius: Fixed)
-      extends GameEvent(GameEvent.TagProjectileImpacted)
+      extends GameEvent(GameEvent.ProjectileImpactedTag)
   case BuildingStarted(entityId: EntityId, kind: UnitKindId, owner: PlayerId, anchor: TileCoord)
-      extends GameEvent(GameEvent.TagBuildingStarted)
+      extends GameEvent(GameEvent.BuildingStartedTag)
   case BuildingCompleted(entityId: EntityId, kind: UnitKindId, owner: PlayerId)
-      extends GameEvent(GameEvent.TagBuildingCompleted)
+      extends GameEvent(GameEvent.BuildingCompletedTag)
   case ResourcesDeposited(playerId: PlayerId, kind: ResourceKind, amount: Int)
-      extends GameEvent(GameEvent.TagResourcesDeposited)
+      extends GameEvent(GameEvent.ResourcesDepositedTag)
   case InsufficientResources(playerId: PlayerId, kind: ResourceKind)
-      extends GameEvent(GameEvent.TagInsufficientResources)
+      extends GameEvent(GameEvent.InsufficientResourcesTag)
   case SupplyBlocked(playerId: PlayerId)
-      extends GameEvent(GameEvent.TagSupplyBlocked)
+      extends GameEvent(GameEvent.SupplyBlockedTag)
   case TechPrerequisiteMissing(playerId: PlayerId, requiredKind: UnitKindId)
-      extends GameEvent(GameEvent.TagTechPrerequisiteMissing)
+      extends GameEvent(GameEvent.TechPrerequisiteMissingTag)
   case PlacementBlocked(playerId: PlayerId, anchor: TileCoord)
-      extends GameEvent(GameEvent.TagPlacementBlocked)
+      extends GameEvent(GameEvent.PlacementBlockedTag)
   case MatchWon(winner: PlayerId)
-      extends GameEvent(GameEvent.TagMatchWon)
+      extends GameEvent(GameEvent.MatchWonTag)
   case CommandRejected(playerId: PlayerId, reason: String)
-      extends GameEvent(GameEvent.TagCommandRejected)
+      extends GameEvent(GameEvent.CommandRejectedTag)
 end GameEvent
 
 object GameEvent:
-  inline val TagEntitySpawned = 0
-  inline val TagOrderIssued = 1
-  inline val TagEntityDestroyed = 2
-  inline val TagWeaponFired = 3
-  inline val TagProjectileImpacted = 4
-  inline val TagBuildingStarted = 5
-  inline val TagBuildingCompleted = 6
-  inline val TagResourcesDeposited = 7
-  inline val TagInsufficientResources = 8
-  inline val TagSupplyBlocked = 9
-  inline val TagTechPrerequisiteMissing = 10
-  inline val TagPlacementBlocked = 11
-  inline val TagMatchWon = 12
-  inline val TagCommandRejected = 13
+  inline val EntitySpawnedTag = 0
+  inline val OrderIssuedTag = 1
+  inline val EntityDestroyedTag = 2
+  inline val WeaponFiredTag = 3
+  inline val ProjectileImpactedTag = 4
+  inline val BuildingStartedTag = 5
+  inline val BuildingCompletedTag = 6
+  inline val ResourcesDepositedTag = 7
+  inline val InsufficientResourcesTag = 8
+  inline val SupplyBlockedTag = 9
+  inline val TechPrerequisiteMissingTag = 10
+  inline val PlacementBlockedTag = 11
+  inline val MatchWonTag = 12
+  inline val CommandRejectedTag = 13
 end GameEvent

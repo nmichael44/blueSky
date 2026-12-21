@@ -25,10 +25,10 @@ object StateHash:
   private inline val BitsPerByte = 8
   private inline val BytesPerInt = 4
   private inline val BytesPerLong = 8
-  private inline val TagNone = 0
-  private inline val TagSome = 1
-  private inline val TagFalse = 0
-  private inline val TagTrue = 1
+  private inline val NoneTag = 0
+  private inline val SomeTag = 1
+  private inline val FalseTag = 0
+  private inline val TrueTag = 1
   private inline val SectionPlayers = 1
   private inline val SectionEntities = 2
   private inline val SectionVitals = 3
@@ -116,17 +116,17 @@ object StateHash:
       h.int(hs.resourceId.value)
       h.optionInt(hs.dropoffId.map(_.value))
       hs.carryingKind match
-        case None => h.int(TagNone)
+        case None => h.int(NoneTag)
         case Some(k) =>
-          h.int(TagSome)
+          h.int(SomeTag)
           h.resourceKind(k)
       h.int(hs.carryingAmount)
       h.int(hs.stage.tag)
       (hs.stage.tag: @switch) match
-        case HarvestStage.TagMovingToResource => ()
-        case HarvestStage.TagGathering =>
+        case HarvestStage.MovingToResourceTag => ()
+        case HarvestStage.GatheringTag =>
           h.int(hs.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining)
-        case HarvestStage.TagReturningToDropoff => ()
+        case HarvestStage.ReturningToDropoffTag => ()
         case other => throw IllegalStateException(s"Unhandled HarvestStage tag: $other")
 
     h.int(SectionProducers)
@@ -138,9 +138,9 @@ object StateHash:
         h.int(item.ticksRemaining)
         h.int(item.totalTicks)
       pq.rallyPoint match
-        case None => h.int(TagNone)
+        case None => h.int(NoneTag)
         case Some(pos) =>
-          h.int(TagSome)
+          h.int(SomeTag)
           h.vec2(pos)
       h.int(pq.rallyOrders.size)
       pq.rallyOrders.foreach(h.unitOrder)
@@ -184,9 +184,9 @@ object StateHash:
       h.int(spec.trainableKinds.size)
       spec.trainableKinds.foreach(k => h.int(k.value))
       spec.weapon match
-        case None => h.int(TagNone)
+        case None => h.int(NoneTag)
         case Some(w) =>
-          h.int(TagSome)
+          h.int(SomeTag)
           h.fixed(w.damage)
           h.fixed(w.range)
           h.int(w.cooldownTicks)
@@ -223,7 +223,7 @@ object StateHash:
     end long
 
     def bool(value: Boolean): Unit =
-      int(if value then TagTrue else TagFalse)
+      int(if value then TrueTag else FalseTag)
     end bool
 
     def string(value: String): Unit =
@@ -255,9 +255,9 @@ object StateHash:
 
     def optionInt(opt: Option[Int]): Unit =
       opt match
-        case None => int(TagNone)
+        case None => int(NoneTag)
         case Some(v) =>
-          int(TagSome)
+          int(SomeTag)
           int(v)
     end optionInt
 
@@ -266,27 +266,27 @@ object StateHash:
     def unitOrder(order: UnitOrder): Unit =
       int(order.tag)
       (order.tag: @switch) match
-        case UnitOrder.TagStop => ()
-        case UnitOrder.TagMoveTo =>
+        case UnitOrder.StopTag => ()
+        case UnitOrder.MoveToTag =>
           vec2(order.asInstanceOf[UnitOrder.MoveTo].target)
-        case UnitOrder.TagAttack =>
+        case UnitOrder.AttackTag =>
           int(order.asInstanceOf[UnitOrder.Attack].targetId.value)
-        case UnitOrder.TagAttackMove =>
+        case UnitOrder.AttackMoveTag =>
           vec2(order.asInstanceOf[UnitOrder.AttackMove].target)
-        case UnitOrder.TagGather =>
+        case UnitOrder.GatherTag =>
           int(order.asInstanceOf[UnitOrder.Gather].resourceId.value)
-        case UnitOrder.TagBuild =>
+        case UnitOrder.BuildTag =>
           val b: UnitOrder.Build = order.asInstanceOf[UnitOrder.Build]
           int(b.buildingKind.value)
           tileCoord(b.anchor)
-        case UnitOrder.TagHoldPosition => ()
-        case UnitOrder.TagPatrol =>
+        case UnitOrder.HoldPositionTag => ()
+        case UnitOrder.PatrolTag =>
           val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
           vec2(p.target)
           p.returnPoint match
-            case None => int(TagNone)
+            case None => int(NoneTag)
             case Some(origin) =>
-              int(TagSome)
+              int(SomeTag)
               vec2(origin)
         case other =>
           throw IllegalStateException(s"Unhandled UnitOrder tag: $other")

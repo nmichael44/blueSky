@@ -177,14 +177,14 @@ object CombatPhase:
         findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
       case Some(order) =>
         (order.tag: @switch) match
-          case UnitOrder.TagAttack =>
+          case UnitOrder.AttackTag =>
             val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
             state.entityOf(targetId)
               .filter(other => isHostileLivingTarget(attackerBase.owner, targetId, other, state))
               .map(targetId -> _)
-          case UnitOrder.TagMoveTo | UnitOrder.TagGather | UnitOrder.TagBuild =>
+          case UnitOrder.MoveToTag | UnitOrder.GatherTag | UnitOrder.BuildTag =>
             None
-          case UnitOrder.TagAttackMove | UnitOrder.TagPatrol =>
+          case UnitOrder.AttackMoveTag | UnitOrder.PatrolTag =>
             val cached: Int = preAcquiredTargets.lookup(attackerId.value)
             if cached == AcquiredTargets.NotScanned then
               findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
@@ -195,9 +195,9 @@ object CombatPhase:
               state.entityOf(targetId)
                 .filter(other => isHostileLivingTarget(attackerBase.owner, targetId, other, state))
                 .map(targetId -> _)
-          case UnitOrder.TagHoldPosition =>
+          case UnitOrder.HoldPositionTag =>
             findNearestEnemy(attackerBase, attackerBase.spec.attackReach, state)
-          case UnitOrder.TagStop =>
+          case UnitOrder.StopTag =>
             findNearestEnemy(attackerBase, weapon.acquisitionRange, state)
           case other =>
             throw IllegalStateException(s"Unhandled UnitOrder tag: $other")

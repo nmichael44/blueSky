@@ -4,23 +4,23 @@ import bluesky.core.model.*
 
 /** Action triggered by clicking a Command Card button or pressing its hotkey. */
 enum CardAction(val tag: Int) derives CanEqual:
-  case EnterBuildMode(buildingKind: UnitKindId) extends CardAction(CardAction.TagEnterBuildMode)
-  case TrainUnit(buildingKind: UnitKindId, unitKind: UnitKindId) extends CardAction(CardAction.TagTrainUnit)
-  case ArmAttackMove extends CardAction(CardAction.TagArmAttackMove)
-  case StopSelected extends CardAction(CardAction.TagStopSelected)
-  case CancelBuildMode extends CardAction(CardAction.TagCancelBuildMode)
-  case HoldPositionSelected extends CardAction(CardAction.TagHoldPositionSelected)
-  case ArmPatrol extends CardAction(CardAction.TagArmPatrol)
+  case EnterBuildMode(buildingKind: UnitKindId) extends CardAction(CardAction.EnterBuildModeTag)
+  case TrainUnit(buildingKind: UnitKindId, unitKind: UnitKindId) extends CardAction(CardAction.TrainUnitTag)
+  case ArmAttackMove extends CardAction(CardAction.ArmAttackMoveTag)
+  case StopSelected extends CardAction(CardAction.StopSelectedTag)
+  case CancelBuildMode extends CardAction(CardAction.CancelBuildModeTag)
+  case HoldPositionSelected extends CardAction(CardAction.HoldPositionSelectedTag)
+  case ArmPatrol extends CardAction(CardAction.ArmPatrolTag)
 end CardAction
 
 object CardAction:
-  inline val TagEnterBuildMode = 0
-  inline val TagTrainUnit = 1
-  inline val TagArmAttackMove = 2
-  inline val TagStopSelected = 3
-  inline val TagCancelBuildMode = 4
-  inline val TagHoldPositionSelected = 5
-  inline val TagArmPatrol = 6
+  inline val EnterBuildModeTag = 0
+  inline val TrainUnitTag = 1
+  inline val ArmAttackMoveTag = 2
+  inline val StopSelectedTag = 3
+  inline val CancelBuildModeTag = 4
+  inline val HoldPositionSelectedTag = 5
+  inline val ArmPatrolTag = 6
 end CardAction
 
 /** Single button displayed in the bottom-right RTS Command Card HUD. */

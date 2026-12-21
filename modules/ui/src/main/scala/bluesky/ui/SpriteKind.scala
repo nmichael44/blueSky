@@ -5,25 +5,25 @@ import scala.collection.immutable.IntMap
 
 /** Visual sprite archetype mapped explicitly from `UnitKindId` via a typed catalog (zero string matching). */
 enum SpriteKind(val tag: Int) derives CanEqual:
-  case Worker extends SpriteKind(SpriteKind.TagWorker)
-  case Marine extends SpriteKind(SpriteKind.TagMarine)
-  case Scout extends SpriteKind(SpriteKind.TagScout)
-  case ArtilleryTank extends SpriteKind(SpriteKind.TagArtilleryTank)
-  case CommandBase extends SpriteKind(SpriteKind.TagCommandBase)
-  case Barracks extends SpriteKind(SpriteKind.TagBarracks)
-  case SupplyDepot extends SpriteKind(SpriteKind.TagSupplyDepot)
-  case Factory extends SpriteKind(SpriteKind.TagFactory)
+  case Worker extends SpriteKind(SpriteKind.WorkerTag)
+  case Marine extends SpriteKind(SpriteKind.MarineTag)
+  case Scout extends SpriteKind(SpriteKind.ScoutTag)
+  case ArtilleryTank extends SpriteKind(SpriteKind.ArtilleryTankTag)
+  case CommandBase extends SpriteKind(SpriteKind.CommandBaseTag)
+  case Barracks extends SpriteKind(SpriteKind.BarracksTag)
+  case SupplyDepot extends SpriteKind(SpriteKind.SupplyDepotTag)
+  case Factory extends SpriteKind(SpriteKind.FactoryTag)
 end SpriteKind
 
 object SpriteKind:
-  inline val TagWorker = 0
-  inline val TagMarine = 1
-  inline val TagScout = 2
-  inline val TagArtilleryTank = 3
-  inline val TagCommandBase = 4
-  inline val TagBarracks = 5
-  inline val TagSupplyDepot = 6
-  inline val TagFactory = 7
+  inline val WorkerTag = 0
+  inline val MarineTag = 1
+  inline val ScoutTag = 2
+  inline val ArtilleryTankTag = 3
+  inline val CommandBaseTag = 4
+  inline val BarracksTag = 5
+  inline val SupplyDepotTag = 6
+  inline val FactoryTag = 7
 
   /** Explicit `UnitKindId -> SpriteKind` catalog for BlueSky's built-in `UnitKinds`. */
   val DefaultCatalog: IntMap[SpriteKind] = IntMap(

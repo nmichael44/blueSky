@@ -86,7 +86,7 @@ object EconomyPhase:
         val workerPos: Vec2 = worker.transform.position
 
         (harvester.stage.tag: @switch) match
-          case HarvestStage.TagMovingToResource =>
+          case HarvestStage.MovingToResourceTag =>
             (state.entityOf(harvester.resourceId), state.resources.get(harvester.resourceId.value)) match
               case (Some(resBase), Some(resNode)) if !resNode.isDepleted =>
                 val reach: Fixed = worker.transform.radius + resBase.transform.radius + HarvestReachMargin
@@ -102,7 +102,7 @@ object EconomyPhase:
                 deltas += WorldDelta.SetHarvesterState(workerId, None)
                 deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
 
-          case HarvestStage.TagGathering =>
+          case HarvestStage.GatheringTag =>
             val ticksRemaining: Int = harvester.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining
             state.resources.get(harvester.resourceId.value) match
               case Some(resNode) if !resNode.isDepleted =>
@@ -139,7 +139,7 @@ object EconomyPhase:
               case _ =>
                 deltas += WorldDelta.SetHarvesterState(workerId, None)
 
-          case HarvestStage.TagReturningToDropoff =>
+          case HarvestStage.ReturningToDropoffTag =>
             val dropoffOpt: Option[(EntityId, EntityBase)] =
               resolveDropoff(harvester, worker.owner, workerPos, state)
 
@@ -150,8 +150,8 @@ object EconomyPhase:
                   harvester.carryingKind.foreach: kind =>
                     if harvester.carryingAmount > ZeroAmount then
                       val (m, g) = (kind.tag: @switch) match
-                        case ResourceKind.TagMinerals => (harvester.carryingAmount, ZeroAmount)
-                        case ResourceKind.TagGas      => (ZeroAmount, harvester.carryingAmount)
+                        case ResourceKind.MineralsTag => (harvester.carryingAmount, ZeroAmount)
+                        case ResourceKind.GasTag      => (ZeroAmount, harvester.carryingAmount)
                         case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
                       deltas += WorldDelta.AddResources(worker.owner, m, g)
                       events += GameEvent.ResourcesDeposited(worker.owner, kind, harvester.carryingAmount)

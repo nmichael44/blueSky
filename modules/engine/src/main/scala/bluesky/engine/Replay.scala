@@ -82,28 +82,28 @@ end RecordingCommandSource
 /** Structured outcome of replaying and verifying a `.bsrep` `ReplayFile` headlessly. */
 enum ReplayVerificationResult(val tag: Int) derives CanEqual:
   case Verified(scenarioId: String, totalTicks: Long, commandCount: Int, computedHash: Long)
-      extends ReplayVerificationResult(ReplayVerificationResult.TagVerified)
+      extends ReplayVerificationResult(ReplayVerificationResult.VerifiedTag)
   case ReplayedWithoutExpectedHash(scenarioId: String, totalTicks: Long, commandCount: Int, computedHash: Long)
-      extends ReplayVerificationResult(ReplayVerificationResult.TagReplayedWithoutExpectedHash)
+      extends ReplayVerificationResult(ReplayVerificationResult.ReplayedWithoutExpectedHashTag)
   case RulesHashMismatch(scenarioId: String, expectedRulesHash: Long, actualRulesHash: Long)
-      extends ReplayVerificationResult(ReplayVerificationResult.TagRulesHashMismatch)
+      extends ReplayVerificationResult(ReplayVerificationResult.RulesHashMismatchTag)
   case StateHashMismatch(scenarioId: String, totalTicks: Long, expectedHash: Long, computedHash: Long)
-      extends ReplayVerificationResult(ReplayVerificationResult.TagStateHashMismatch)
+      extends ReplayVerificationResult(ReplayVerificationResult.StateHashMismatchTag)
   case UnknownScenario(scenarioId: String)
-      extends ReplayVerificationResult(ReplayVerificationResult.TagUnknownScenario)
+      extends ReplayVerificationResult(ReplayVerificationResult.UnknownScenarioTag)
 
   def isSuccess: Boolean =
-    tag == ReplayVerificationResult.TagVerified ||
-      tag == ReplayVerificationResult.TagReplayedWithoutExpectedHash
+    tag == ReplayVerificationResult.VerifiedTag ||
+      tag == ReplayVerificationResult.ReplayedWithoutExpectedHashTag
   end isSuccess
 end ReplayVerificationResult
 
 object ReplayVerificationResult:
-  inline val TagVerified = 0
-  inline val TagReplayedWithoutExpectedHash = 1
-  inline val TagRulesHashMismatch = 2
-  inline val TagStateHashMismatch = 3
-  inline val TagUnknownScenario = 4
+  inline val VerifiedTag = 0
+  inline val ReplayedWithoutExpectedHashTag = 1
+  inline val RulesHashMismatchTag = 2
+  inline val StateHashMismatchTag = 3
+  inline val UnknownScenarioTag = 4
 end ReplayVerificationResult
 
 /** Pure file I/O helpers for saving and loading `.bsrep` binary replay files on disk. */
@@ -234,28 +234,28 @@ object ReplayFormatter:
 
   private def formatPayload(payload: CommandPayload): String =
     (payload.tag: @switch) match
-      case CommandPayload.TagSpawnUnit =>
+      case CommandPayload.SpawnUnitTag =>
         val p: CommandPayload.SpawnUnit = payload.asInstanceOf[CommandPayload.SpawnUnit]
         s"SpawnUnit(kind=${p.kind.value}, pos=${formatVec2(p.position)})"
-      case CommandPayload.TagSpawnResourceNode =>
+      case CommandPayload.SpawnResourceNodeTag =>
         val p: CommandPayload.SpawnResourceNode = payload.asInstanceOf[CommandPayload.SpawnResourceNode]
         s"SpawnResourceNode(kind=${p.kind}, pos=${formatVec2(p.position)}, amount=${p.amount})"
-      case CommandPayload.TagIssueOrder =>
+      case CommandPayload.IssueOrderTag =>
         val p: CommandPayload.IssueOrder = payload.asInstanceOf[CommandPayload.IssueOrder]
         val ids: String = p.entityIds.map(_.value).mkString("[", ", ", "]")
         val qSuffix: String = if p.queued then ", queued=true" else ""
         s"IssueOrder(entities=$ids, order=${formatOrder(p.order)}$qSuffix)"
-      case CommandPayload.TagStopUnits =>
+      case CommandPayload.StopUnitsTag =>
         val p: CommandPayload.StopUnits = payload.asInstanceOf[CommandPayload.StopUnits]
         s"StopUnits(entities=${p.entityIds.map(_.value).mkString("[", ", ", "]")})"
-      case CommandPayload.TagTrainUnit =>
+      case CommandPayload.TrainUnitTag =>
         val p: CommandPayload.TrainUnit = payload.asInstanceOf[CommandPayload.TrainUnit]
         s"TrainUnit(building=${p.buildingId.value}, unitKind=${p.unitKind.value})"
-      case CommandPayload.TagPlaceBuilding =>
+      case CommandPayload.PlaceBuildingTag =>
         val p: CommandPayload.PlaceBuilding = payload.asInstanceOf[CommandPayload.PlaceBuilding]
         s"PlaceBuilding(worker=${p.workerId.value}, kind=${p.buildingKind.value}, " +
           s"anchor=(${p.anchor.x}, ${p.anchor.y}))"
-      case CommandPayload.TagDebugDealDamage =>
+      case CommandPayload.DebugDealDamageTag =>
         val p: CommandPayload.DebugDealDamage = payload.asInstanceOf[CommandPayload.DebugDealDamage]
         s"DebugDealDamage(target=${p.target.value}, amount=${formatFixed(p.amount.toDouble)})"
       case other =>
@@ -264,22 +264,22 @@ object ReplayFormatter:
 
   private def formatOrder(order: UnitOrder): String =
     (order.tag: @switch) match
-      case UnitOrder.TagStop =>
+      case UnitOrder.StopTag =>
         "Stop"
-      case UnitOrder.TagMoveTo =>
+      case UnitOrder.MoveToTag =>
         s"MoveTo(${formatVec2(order.asInstanceOf[UnitOrder.MoveTo].target)})"
-      case UnitOrder.TagAttack =>
+      case UnitOrder.AttackTag =>
         s"Attack(target=${order.asInstanceOf[UnitOrder.Attack].targetId.value})"
-      case UnitOrder.TagAttackMove =>
+      case UnitOrder.AttackMoveTag =>
         s"AttackMove(${formatVec2(order.asInstanceOf[UnitOrder.AttackMove].target)})"
-      case UnitOrder.TagGather =>
+      case UnitOrder.GatherTag =>
         s"Gather(resource=${order.asInstanceOf[UnitOrder.Gather].resourceId.value})"
-      case UnitOrder.TagBuild =>
+      case UnitOrder.BuildTag =>
         val b: UnitOrder.Build = order.asInstanceOf[UnitOrder.Build]
         s"Build(kind=${b.buildingKind.value}, anchor=(${b.anchor.x}, ${b.anchor.y}))"
-      case UnitOrder.TagHoldPosition =>
+      case UnitOrder.HoldPositionTag =>
         "HoldPosition"
-      case UnitOrder.TagPatrol =>
+      case UnitOrder.PatrolTag =>
         val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
         val ret: String = p.returnPoint.fold("")(r => s", return=${formatVec2(r)}")
         s"Patrol(target=${formatVec2(p.target)}$ret)"

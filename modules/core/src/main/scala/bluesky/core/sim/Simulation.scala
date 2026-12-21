@@ -100,29 +100,29 @@ object CommandPhase:
 
     ordered.foreach: cmd =>
       (cmd.payload.tag: @switch) match
-        case CommandPayload.TagSpawnUnit =>
+        case CommandPayload.SpawnUnitTag =>
           val p: CommandPayload.SpawnUnit = cmd.payload.asInstanceOf[CommandPayload.SpawnUnit]
           deltas += WorldDelta.SpawnEntity(p.kind, cmd.playerId, p.position)
 
-        case CommandPayload.TagSpawnResourceNode =>
+        case CommandPayload.SpawnResourceNodeTag =>
           val p: CommandPayload.SpawnResourceNode = cmd.payload.asInstanceOf[CommandPayload.SpawnResourceNode]
           deltas += WorldDelta.SpawnResource(p.kind, p.position, p.amount)
 
-        case CommandPayload.TagIssueOrder =>
+        case CommandPayload.IssueOrderTag =>
           val p: CommandPayload.IssueOrder = cmd.payload.asInstanceOf[CommandPayload.IssueOrder]
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId =>
                 if base.spec.isBuilding then
                   if state.producers.contains(entityId.value) then
-                    if p.order.tag == UnitOrder.TagStop then
+                    if p.order.tag == UnitOrder.StopTag then
                       deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
                       events += GameEvent.OrderIssued(entityId, UnitOrder.Stop, queued = false)
-                    else if p.order.tag != UnitOrder.TagBuild then
+                    else if p.order.tag != UnitOrder.BuildTag then
                       val targetPosOpt: Option[Vec2] = rallyTargetPosition(p.order, state)
                       deltas += WorldDelta.SetRallyPoint(entityId, targetPosOpt, Vector(p.order), p.queued)
                       events += GameEvent.OrderIssued(entityId, p.order, p.queued)
-                else if p.order.tag == UnitOrder.TagGather then
+                else if p.order.tag == UnitOrder.GatherTag then
                   val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
                   val canGather: Boolean =
                     base.spec.isWorker && state.resources.contains(gather.resourceId.value)
@@ -154,7 +154,7 @@ object CommandPhase:
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot order entity ${entityId.value}")
 
-        case CommandPayload.TagStopUnits =>
+        case CommandPayload.StopUnitsTag =>
           val p: CommandPayload.StopUnits = cmd.payload.asInstanceOf[CommandPayload.StopUnits]
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
@@ -169,15 +169,15 @@ object CommandPhase:
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot stop entity ${entityId.value}")
 
-        case CommandPayload.TagTrainUnit =>
+        case CommandPayload.TrainUnitTag =>
           val p: CommandPayload.TrainUnit = cmd.payload.asInstanceOf[CommandPayload.TrainUnit]
           handleTrainUnit(state, cmd.playerId, p.buildingId, p.unitKind, rules, deltas, events)
 
-        case CommandPayload.TagPlaceBuilding =>
+        case CommandPayload.PlaceBuildingTag =>
           val p: CommandPayload.PlaceBuilding = cmd.payload.asInstanceOf[CommandPayload.PlaceBuilding]
           handlePlaceBuilding(state, cmd.playerId, p.workerId, p.buildingKind, p.anchor, rules, deltas, events)
 
-        case CommandPayload.TagDebugDealDamage =>
+        case CommandPayload.DebugDealDamageTag =>
           val p: CommandPayload.DebugDealDamage = cmd.payload.asInstanceOf[CommandPayload.DebugDealDamage]
           deltas += WorldDelta.DealDamage(p.target, p.amount)
 
@@ -194,7 +194,7 @@ object CommandPhase:
     queued: Boolean,
     state: GameState,
   ): UnitOrder =
-    if order.tag == UnitOrder.TagPatrol then
+    if order.tag == UnitOrder.PatrolTag then
       val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
       if patrol.returnPoint.isDefined then patrol
       else
@@ -207,12 +207,12 @@ object CommandPhase:
 
   private def rallyTargetPosition(order: UnitOrder, state: GameState): Option[Vec2] =
     (order.tag: @switch) match
-      case UnitOrder.TagMoveTo     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
-      case UnitOrder.TagAttackMove => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
-      case UnitOrder.TagPatrol     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
-      case UnitOrder.TagAttack =>
+      case UnitOrder.MoveToTag     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
+      case UnitOrder.AttackMoveTag => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
+      case UnitOrder.PatrolTag     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
+      case UnitOrder.AttackTag =>
         state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
-      case UnitOrder.TagGather =>
+      case UnitOrder.GatherTag =>
         state.entityOf(order.asInstanceOf[UnitOrder.Gather].resourceId).map(_.transform.position)
       case _ => None
   end rallyTargetPosition

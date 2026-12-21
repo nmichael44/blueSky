@@ -10,30 +10,30 @@ enum LaunchMode(val tag: Int):
   case LocalSkirmish(
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
-  ) extends LaunchMode(LaunchMode.TagLocalSkirmish)
+  ) extends LaunchMode(LaunchMode.LocalSkirmishTag)
   case HostRoom(
     serverAddress: SocketAddress[Host],
     playerName: String,
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
-  ) extends LaunchMode(LaunchMode.TagHostRoom)
+  ) extends LaunchMode(LaunchMode.HostRoomTag)
   case JoinRoom(
     serverAddress: SocketAddress[Host],
     roomCode: RoomCode,
     playerName: String,
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
-  ) extends LaunchMode(LaunchMode.TagJoinRoom)
-  case VerifyReplay(replayPath: Path) extends LaunchMode(LaunchMode.TagVerifyReplay)
-  case InspectReplay(replayPath: Path) extends LaunchMode(LaunchMode.TagInspectReplay)
+  ) extends LaunchMode(LaunchMode.JoinRoomTag)
+  case VerifyReplay(replayPath: Path) extends LaunchMode(LaunchMode.VerifyReplayTag)
+  case InspectReplay(replayPath: Path) extends LaunchMode(LaunchMode.InspectReplayTag)
 end LaunchMode
 
 object LaunchMode:
-  inline val TagLocalSkirmish = 0
-  inline val TagHostRoom = 1
-  inline val TagJoinRoom = 2
-  inline val TagVerifyReplay = 3
-  inline val TagInspectReplay = 4
+  inline val LocalSkirmishTag = 0
+  inline val HostRoomTag = 1
+  inline val JoinRoomTag = 2
+  inline val VerifyReplayTag = 3
+  inline val InspectReplayTag = 4
 end LaunchMode
 
 /** Pure command-line argument parser for `bluesky.app.Main`. */
