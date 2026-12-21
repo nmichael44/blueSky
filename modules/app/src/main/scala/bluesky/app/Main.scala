@@ -8,7 +8,7 @@ import bluesky.core.sim.StateHash
 import bluesky.engine.*
 import bluesky.protocol.ReplayFile
 import bluesky.renderer.JavaFxClient
-import bluesky.renderergl.GlClient
+import bluesky.renderergl.{ GlClient, GlHudRenderer }
 import bluesky.ui.Camera
 import cats.effect.{ ExitCode, IO, IOApp }
 import cats.syntax.applicativeError.*
@@ -41,8 +41,9 @@ object Main extends IOApp:
     val focus: Vec2 = scenario.homeBaseFor(playerId)
     val (vpW, vpH, topInset) = (renderer.tag: @switch) match
       case RendererKind.JavaFxTag => (JavaFxClient.InitialWidth, JavaFxClient.InitialHeight, JavaFxClient.HudBarHeight)
-      case RendererKind.OpenGlTag => (GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, 0.0)
-      case other                  => throw IllegalStateException(s"Unhandled RendererKind tag: $other")
+      case RendererKind.OpenGlTag =>
+        (GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
+      case other => throw IllegalStateException(s"Unhandled RendererKind tag: $other")
     Camera.centeredOn(
       focusX = focus.x.toDouble,
       focusY = focus.y.toDouble,

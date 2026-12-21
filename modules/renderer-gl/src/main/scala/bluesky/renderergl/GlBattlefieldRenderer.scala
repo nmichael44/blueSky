@@ -1,7 +1,7 @@
 package bluesky.renderergl
 
 import bluesky.core.world.{ StaticMap, VisionGrid }
-import bluesky.ui.Camera
+import bluesky.ui.{ Camera, MinimapRect }
 import java.nio.{ ByteBuffer, FloatBuffer }
 import org.lwjgl.opengl.GL33C.*
 import org.lwjgl.system.MemoryUtil
@@ -52,7 +52,7 @@ final class GlBattlefieldRenderer private (
       lastFogTick = tick
   end updateFogIfNeeded
 
-  /** Renders terrain, world-space instanced battlefield sprites, optional smooth Fog of War, and screen overlay. */
+  /** Renders terrain, world-space instanced battlefield sprites, smooth Fog of War, overlays, and GPU minimap. */
   def renderFrame(
     fbWidth: Int,
     fbHeight: Int,
@@ -61,11 +61,18 @@ final class GlBattlefieldRenderer private (
     camera: Camera,
     worldBatch: InstanceBatch,
     overlayBatch: InstanceBatch,
+    minimapRect: MinimapRect,
+    minimapBatch: InstanceBatch,
     fogEnabled: Boolean,
   ): Unit =
+    // Reset GL state modified by NanoVG on the previous frame
+    glDisable(GL_STENCIL_TEST)
+    glDisable(GL_CULL_FACE)
+    glDisable(GL_DEPTH_TEST)
+
     glViewport(0, 0, fbWidth, fbHeight)
     glClearColor(0.04f, 0.05f, 0.07f, 1.0f)
-    glClear(GL_COLOR_BUFFER_BIT)
+    glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
 
     val vw: Float = viewportWidth.toFloat
     val vh: Float = viewportHeight.toFloat
@@ -102,9 +109,39 @@ final class GlBattlefieldRenderer private (
       glUniform1i(fogTexLoc, 0)
       glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
 
-    // Pass 4: Screen-space overlays (drag selection box, etc.)
+    // Pass 4: Screen-space overlays (drag selection box & minimap dark backing)
     if overlayBatch.count > 0 then
       drawInstancedBatch(overlayBatch, camX, camY, camScale, vw, vh, screenSpace = 1)
+
+    // Pass 5: GPU Minimap (reuses terrainTex + fogTex with minimap projection + instanced blips)
+    val mmScale: Float = minimapRect.pxPerTile.toFloat
+    val mmOriginX: Float = (-minimapRect.mapX / minimapRect.pxPerTile).toFloat
+    val mmOriginY: Float = (-minimapRect.mapY / minimapRect.pxPerTile).toFloat
+
+    glDisable(GL_BLEND)
+    glUseProgram(terrainProgram)
+    glUniform2f(terrainMapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
+    glUniform4f(terrainCameraLoc, mmOriginX, mmOriginY, mmScale, 0.0f)
+    glUniform2f(terrainViewportLoc, vw, vh)
+    glActiveTexture(GL_TEXTURE0)
+    glBindTexture(GL_TEXTURE_2D, terrainTex)
+    glUniform1i(terrainTexLoc, 0)
+    glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
+
+    glEnable(GL_BLEND)
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+    if fogEnabled then
+      glUseProgram(fogProgram)
+      glUniform2f(fogMapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
+      glUniform4f(fogCameraLoc, mmOriginX, mmOriginY, mmScale, 0.0f)
+      glUniform2f(fogViewportLoc, vw, vh)
+      glActiveTexture(GL_TEXTURE0)
+      glBindTexture(GL_TEXTURE_2D, fogTex)
+      glUniform1i(fogTexLoc, 0)
+      glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
+
+    if minimapBatch.count > 0 then
+      drawInstancedBatch(minimapBatch, camX, camY, camScale, vw, vh, screenSpace = 1)
 
     glBindVertexArray(0)
   end renderFrame
