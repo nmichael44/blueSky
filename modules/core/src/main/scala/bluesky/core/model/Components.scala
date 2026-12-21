@@ -194,37 +194,43 @@ final case class PlayerState(
   buildingCount: Int,
 ):
   def addSupplyUsed(delta: Int): PlayerState =
-    if delta == 0 then this
-    else
-      val next: Int = supplyUsed + delta
-      if next < 0 then
-        throw IllegalArgumentException(
-          s"Player ${id.value} supplyUsed went negative: $supplyUsed + $delta = $next",
-        )
-      copy(supplyUsed = next)
+    val next: Int = supplyUsed + delta
+    if next < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} supplyUsed went negative: $supplyUsed + $delta = $next",
+      )
+    copy(supplyUsed = next)
   end addSupplyUsed
 
   def addSupplyCap(delta: Int): PlayerState =
-    if delta == 0 then this
-    else
-      val next: Int = supplyCap + delta
-      if next < 0 then
-        throw IllegalArgumentException(
-          s"Player ${id.value} supplyCap went negative: $supplyCap + $delta = $next",
-        )
-      copy(supplyCap = next)
+    val next: Int = supplyCap + delta
+    if next < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} supplyCap went negative: $supplyCap + $delta = $next",
+      )
+    copy(supplyCap = next)
   end addSupplyCap
 
   def addBuildingCount(delta: Int): PlayerState =
-    if delta == 0 then this
-    else
-      val next: Int = buildingCount + delta
-      if next < 0 then
-        throw IllegalArgumentException(
-          s"Player ${id.value} buildingCount went negative: $buildingCount + $delta = $next",
-        )
-      copy(buildingCount = next)
+    val next: Int = buildingCount + delta
+    if next < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} buildingCount went negative: $buildingCount + $delta = $next",
+      )
+    copy(buildingCount = next)
   end addBuildingCount
+
+  def adjustCounts(supplyUsedDelta: Int, supplyCapDelta: Int, buildingDelta: Int): PlayerState =
+    val nextSupplyUsed: Int = supplyUsed + supplyUsedDelta
+    val nextSupplyCap: Int = supplyCap + supplyCapDelta
+    val nextBuildingCount: Int = buildingCount + buildingDelta
+    if nextSupplyUsed < 0 || nextSupplyCap < 0 || nextBuildingCount < 0 then
+      throw IllegalArgumentException(
+        s"Player ${id.value} counts went negative: " +
+          s"supplyUsed=$nextSupplyUsed, supplyCap=$nextSupplyCap, buildingCount=$nextBuildingCount",
+      )
+    copy(supplyUsed = nextSupplyUsed, supplyCap = nextSupplyCap, buildingCount = nextBuildingCount)
+  end adjustCounts
 
   def addResources(mineralsDelta: Int, gasDelta: Int): PlayerState =
     val nextMinerals: Int = minerals + mineralsDelta

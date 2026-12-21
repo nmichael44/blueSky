@@ -355,10 +355,8 @@ object Reducer:
             transform = Transform(position = spawnPosition, facing = Fixed.Zero, radius = spec.radius),
           )
           val buildingDelta: Int = if spec.isBuilding then 1 else 0
-          updatePlayer(
-            owner,
-            p => p.addSupplyUsed(spec.supplyCost).addSupplyCap(spec.supplyProvided).addBuildingCount(buildingDelta),
-          )
+          if spec.supplyCost != 0 || spec.supplyProvided != 0 || buildingDelta != 0 then
+            updatePlayer(owner, _.adjustCounts(spec.supplyCost, spec.supplyProvided, buildingDelta))
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
           if spec.isDropoff then
@@ -463,7 +461,8 @@ object Reducer:
       entities.get(key) match
         case Some(base) =>
           val spec: UnitSpec = base.spec
-          updatePlayer(base.owner, _.addSupplyCap(spec.supplyProvided))
+          if spec.supplyProvided != 0 then
+            updatePlayer(base.owner, _.addSupplyCap(spec.supplyProvided))
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
           if spec.isDropoff then
@@ -489,10 +488,8 @@ object Reducer:
           val supplyCapLoss: Int =
             if !underConstruction.contains(key) then -spec.supplyProvided else 0
           val buildingDelta: Int = if spec.isBuilding then -1 else 0
-          updatePlayer(
-            base.owner,
-            p => p.addSupplyUsed(supplyRefund).addSupplyCap(supplyCapLoss).addBuildingCount(buildingDelta),
-          )
+          if supplyRefund != 0 || supplyCapLoss != 0 || buildingDelta != 0 then
+            updatePlayer(base.owner, _.adjustCounts(supplyRefund, supplyCapLoss, buildingDelta))
           if spec.isBuilding then
             val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
             dynamicBlocked = clearFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
