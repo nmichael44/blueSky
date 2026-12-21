@@ -1,4 +1,4 @@
-package bluesky.renderer
+package bluesky.ui
 
 /** Immutable 2D orthographic camera mapping continuous world tile coordinates to screen pixels. */
 final case class Camera(
@@ -42,26 +42,26 @@ final case class Camera(
     mapHeight: Int,
     viewportWidth: Double,
     viewportHeight: Double,
-    topInsetPx: Double = Camera.ZeroOrigin,
+    topInsetPx: Double = 0.0,
   ): Camera =
-    val usableHeightPx: Double = math.max(Camera.One, viewportHeight - topInsetPx)
-    val safeViewportW: Double = math.max(Camera.One, viewportWidth)
+    val usableHeightPx: Double = math.max(1.0, viewportHeight - topInsetPx)
+    val safeViewportW: Double = math.max(1.0, viewportWidth)
     val minFillScale: Double = math.max(safeViewportW / mapWidth.toDouble, usableHeightPx / mapHeight.toDouble)
     val effectiveScale: Double =
-      Math.clamp(math.max(pixelsPerTile, minFillScale), Camera.MinPixelsPerTile, Camera.MaxPixelsPerTile)
+      Math.clamp(math.max(pixelsPerTile, minFillScale), MinPixelsPerTile, MaxPixelsPerTile)
 
     val viewTilesW: Double = safeViewportW / effectiveScale
     val viewTilesH: Double = usableHeightPx / effectiveScale
     val topInsetTiles: Double = topInsetPx / effectiveScale
 
     val clampedX: Double =
-      if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / Camera.Half
-      else Math.clamp(originX, Camera.ZeroOrigin, mapWidth.toDouble - viewTilesW)
+      if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / 2.0
+      else Math.clamp(originX, 0.0, mapWidth.toDouble - viewTilesW)
 
     val rawY: Double = originY + (topInsetPx / pixelsPerTile)
     val clampedRawY: Double =
-      if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / Camera.Half
-      else Math.clamp(rawY, Camera.ZeroOrigin, mapHeight.toDouble - viewTilesH)
+      if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / 2.0
+      else Math.clamp(rawY, 0.0, mapHeight.toDouble - viewTilesH)
 
     Camera(originX = clampedX, originY = clampedRawY - topInsetTiles, pixelsPerTile = effectiveScale)
   end clampedToMap
@@ -72,11 +72,8 @@ object Camera:
   inline val DefaultPixelsPerTile = 28.0
   inline val MinPixelsPerTile = 10.0
   inline val MaxPixelsPerTile = 96.0
-  private inline val ZeroOrigin = 0.0
-  private inline val One = 1.0
-  private inline val Half = 2.0
 
-  val Initial: Camera = Camera(ZeroOrigin, ZeroOrigin, DefaultPixelsPerTile)
+  val Initial: Camera = Camera(0.0, 0.0, DefaultPixelsPerTile)
 
   /** Centers the camera on `(focusX, focusY)` within map bounds, or centers the map if it fits the viewport. */
   def centeredOn(
@@ -86,22 +83,23 @@ object Camera:
     mapHeight: Int,
     viewportWidth: Double,
     viewportHeight: Double,
-    topInsetPx: Double = ZeroOrigin,
+    topInsetPx: Double = 0.0,
     pixelsPerTile: Double = DefaultPixelsPerTile,
   ): Camera =
     val viewTilesW: Double = viewportWidth / pixelsPerTile
-    val usableHeightPx: Double = math.max(ZeroOrigin, viewportHeight - topInsetPx)
+    val usableHeightPx: Double = math.max(0.0, viewportHeight - topInsetPx)
     val viewTilesH: Double = usableHeightPx / pixelsPerTile
     val topInsetTiles: Double = topInsetPx / pixelsPerTile
 
     val originX: Double =
-      if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / Half
-      else Math.clamp(focusX - viewTilesW / Half, ZeroOrigin, mapWidth.toDouble - viewTilesW)
+      if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / 2.0
+      else Math.clamp(focusX - viewTilesW / 2.0, 0.0, mapWidth.toDouble - viewTilesW)
 
     val rawOriginY: Double =
-      if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / Half
-      else Math.clamp(focusY - viewTilesH / Half, ZeroOrigin, mapHeight.toDouble - viewTilesH)
+      if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / 2.0
+      else Math.clamp(focusY - viewTilesH / 2.0, 0.0, mapHeight.toDouble - viewTilesH)
 
     Camera(originX = originX, originY = rawOriginY - topInsetTiles, pixelsPerTile = pixelsPerTile)
   end centeredOn
+
 end Camera

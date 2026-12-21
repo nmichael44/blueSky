@@ -1,4 +1,4 @@
-package bluesky.renderer
+package bluesky.ui
 
 import bluesky.core.model.EntityBase
 import bluesky.engine.RenderFrame
@@ -7,10 +7,9 @@ import bluesky.engine.RenderFrame
 object Interpolation:
   private inline val MinAlpha = 0.0
   private inline val MaxAlpha = 1.0
-  private inline val ZeroNanos = 0L
 
   def computeAlpha(nowNanos: Long, tickTimeNanos: Long, tickDurationNanos: Long): Double =
-    if tickDurationNanos <= ZeroNanos then MaxAlpha
+    if tickDurationNanos <= 0L then MaxAlpha
     else
       val elapsed: Long = nowNanos - tickTimeNanos
       val raw: Double = elapsed.toDouble / tickDurationNanos.toDouble

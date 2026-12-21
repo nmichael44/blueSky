@@ -21,6 +21,7 @@ object RunAllLauncher:
 
   def launch(
     serverClasspath: Seq[Path],
+    serverJvmOptions: Seq[String],
     appClasspath: Seq[Path],
     appJvmOptions: Seq[String],
     log: sbt.util.Logger,
@@ -39,7 +40,7 @@ object RunAllLauncher:
       val srv: Process = startJvm(
         javaBin = javaBin,
         classpath = serverCp,
-        jvmOptions = Nil,
+        jvmOptions = serverJvmOptions,
         mainClass = ServerMainClass,
         args = Seq("--host", LoopbackHost, "--port", EphemeralPort),
       )

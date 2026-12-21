@@ -1,10 +1,9 @@
-package bluesky.renderer
+package bluesky.ui
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.{ CommandPayload, PlayerCommand, Simulation }
 import bluesky.core.world.StaticMap
-import javafx.scene.input.KeyCode
 import munit.FunSuite
 
 final class CommandCardSuite extends FunSuite:
@@ -141,7 +140,7 @@ final class CommandCardSuite extends FunSuite:
     val (_, btnsWithTech) = CommandCard.buttonsFor(stateWithBarracks, rules, player1, Set(EntityId(1)), None)
     val unlockedFactory: CardButton = btnsWithTech.find(_.title == "Factory").get
     assert(unlockedFactory.enabled)
-    assertEquals(unlockedFactory.hotkey, KeyCode.E)
+    assertEquals(unlockedFactory.hotkey, UiKey.E)
 
   test("selecting a Factory exposes Tank [Q] and Scout [W] training buttons with resource checks"):
     val empty: GameState =
@@ -157,11 +156,11 @@ final class CommandCardSuite extends FunSuite:
     val tankBtn: CardButton = btns(0)
     val scoutBtn: CardButton = btns(1)
     assertEquals(tankBtn.title, "Tank")
-    assertEquals(tankBtn.hotkey, KeyCode.Q)
+    assertEquals(tankBtn.hotkey, UiKey.Q)
     assert(!tankBtn.enabled)
     assertEquals(tankBtn.statusNote, Some("Need Gas"))
     assertEquals(scoutBtn.title, "Scout")
-    assertEquals(scoutBtn.hotkey, KeyCode.W)
+    assertEquals(scoutBtn.hotkey, UiKey.W)
     assert(scoutBtn.enabled)
 
   test("placementAnchorFor centers footprints under cursor and hitTest locates Command Card buttons"):
@@ -169,8 +168,8 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(CommandCard.placementAnchorFor(10.5, 10.5, 3), TileCoord(9, 9))
 
     val buttons: Vector[CardButton] = Vector(
-      CardButton(KeyCode.Q, "Q", "Depot", "100M", None, enabled = true, CardAction.EnterBuildMode(depotKind)),
-      CardButton(KeyCode.W, "W", "Barracks", "150M", None, enabled = true, CardAction.EnterBuildMode(barracksKind)),
+      CardButton(UiKey.Q, "Q", "Depot", "100M", None, enabled = true, CardAction.EnterBuildMode(depotKind)),
+      CardButton(UiKey.W, "W", "Barracks", "150M", None, enabled = true, CardAction.EnterBuildMode(barracksKind)),
     )
     val w: Double = 1200.0
     val h: Double = 820.0
@@ -197,10 +196,10 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(
       btns.map(b => (b.hotkey, b.action)),
       Vector(
-        (KeyCode.A, CardAction.ArmAttackMove),
-        (KeyCode.P, CardAction.ArmPatrol),
-        (KeyCode.H, CardAction.HoldPositionSelected),
-        (KeyCode.S, CardAction.StopSelected),
+        (UiKey.A, CardAction.ArmAttackMove),
+        (UiKey.P, CardAction.ArmPatrol),
+        (UiKey.H, CardAction.HoldPositionSelected),
+        (UiKey.S, CardAction.StopSelected),
       ),
     )
 

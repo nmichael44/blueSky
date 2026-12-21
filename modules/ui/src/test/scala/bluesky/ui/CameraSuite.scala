@@ -1,4 +1,4 @@
-package bluesky.renderer
+package bluesky.ui
 
 import munit.FunSuite
 

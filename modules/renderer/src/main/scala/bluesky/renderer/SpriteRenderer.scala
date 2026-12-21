@@ -1,63 +1,11 @@
 package bluesky.renderer
 
-import bluesky.core.model.{ MovementLayer, ResourceKind, UnitSpec }
+import bluesky.core.model.ResourceKind
 import bluesky.core.world.TerrainKind
+import bluesky.ui.{ Camera, SpriteKind }
 import javafx.scene.canvas.GraphicsContext
 import javafx.scene.paint.Color
 import scala.annotation.switch
-
-/** Visual sprite archetype mapped from `UnitSpec` without polluting `core` with rendering concerns. */
-enum SpriteKind(val tag: Int):
-  case Worker extends SpriteKind(SpriteKind.TagWorker)
-  case Marine extends SpriteKind(SpriteKind.TagMarine)
-  case Scout extends SpriteKind(SpriteKind.TagScout)
-  case ArtilleryTank extends SpriteKind(SpriteKind.TagArtilleryTank)
-  case CommandBase extends SpriteKind(SpriteKind.TagCommandBase)
-  case Barracks extends SpriteKind(SpriteKind.TagBarracks)
-  case SupplyDepot extends SpriteKind(SpriteKind.TagSupplyDepot)
-  case Factory extends SpriteKind(SpriteKind.TagFactory)
-  case GenericUnit extends SpriteKind(SpriteKind.TagGenericUnit)
-  case GenericBuilding extends SpriteKind(SpriteKind.TagGenericBuilding)
-end SpriteKind
-
-object SpriteKind:
-  inline val TagWorker = 0
-  inline val TagMarine = 1
-  inline val TagScout = 2
-  inline val TagArtilleryTank = 3
-  inline val TagCommandBase = 4
-  inline val TagBarracks = 5
-  inline val TagSupplyDepot = 6
-  inline val TagFactory = 7
-  inline val TagGenericUnit = 8
-  inline val TagGenericBuilding = 9
-
-  private inline val TankKeyword = "tank"
-  private inline val ArtilleryKeyword = "artillery"
-  private inline val MarineKeyword = "marine"
-  private inline val ScoutKeyword = "scout"
-  private inline val BarracksKeyword = "barracks"
-  private inline val DepotKeyword = "depot"
-  private inline val SupplyKeyword = "supply"
-  private inline val FactoryKeyword = "factory"
-
-  /** Resolves a `UnitSpec` to its visual sprite archetype. */
-  def fromSpec(spec: UnitSpec): SpriteKind =
-    val lower: String = spec.name.toLowerCase.nn
-    if spec.isBuilding then
-      if spec.isDropoff then SpriteKind.CommandBase
-      else if lower.contains(FactoryKeyword) then SpriteKind.Factory
-      else if lower.contains(BarracksKeyword) then SpriteKind.Barracks
-      else if lower.contains(DepotKeyword) || lower.contains(SupplyKeyword) then SpriteKind.SupplyDepot
-      else SpriteKind.GenericBuilding
-    else if spec.isWorker then SpriteKind.Worker
-    else if spec.layer == MovementLayer.Air || lower.contains(ScoutKeyword) then SpriteKind.Scout
-    else if lower.contains(TankKeyword) || lower.contains(ArtilleryKeyword) || spec.weapon.exists(_.hasSplash) then
-      SpriteKind.ArtilleryTank
-    else if lower.contains(MarineKeyword) then SpriteKind.Marine
-    else SpriteKind.GenericUnit
-  end fromSpec
-end SpriteKind
 
 /** Crisp, zoom-independent procedural sci-fi RTS vector renderer for terrain, resources, buildings, units, and VFX. */
 object SpriteRenderer:
@@ -275,8 +223,8 @@ object SpriteRenderer:
         drawSupplyDepot(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam)
       case SpriteKind.TagFactory =>
         drawFactory(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam, timeSeconds)
-      case _ =>
-        drawGenericBuilding(gc, sx, sy, sidePx, half, teamColor, darkTeam)
+      case other =>
+        throw IllegalStateException(s"Unhandled building SpriteKind tag: $other")
 
     if underConstruction then
       gc.setGlobalAlpha(One)
@@ -335,8 +283,8 @@ object SpriteRenderer:
         drawScout(gc, radiusPx, teamColor, darkTeam, brightTeam, timeSeconds)
       case SpriteKind.TagArtilleryTank =>
         drawArtilleryTank(gc, radiusPx, teamColor, darkTeam, brightTeam)
-      case _ =>
-        drawGenericUnit(gc, radiusPx, teamColor, darkTeam)
+      case other =>
+        throw IllegalStateException(s"Unhandled unit SpriteKind tag: $other")
 
     gc.restore()
   end drawUnit
@@ -698,24 +646,6 @@ object SpriteRenderer:
     gc.fillRect(sx - bayW * 0.35, sy + half - inset * 1.2, bayW * 0.7, sidePx * 0.04)
   end drawFactory
 
-  private def drawGenericBuilding(
-    gc: GraphicsContext,
-    sx: Double,
-    sy: Double,
-    sidePx: Double,
-    half: Double,
-    teamColor: Color,
-    darkTeam: Color,
-  ): Unit =
-    gc.setFill(SteelDark)
-    gc.fillRect(sx - half, sy - half, sidePx, sidePx)
-    gc.setFill(darkTeam)
-    gc.fillRect(sx - half * 0.72, sy - half * 0.72, sidePx * 0.72, sidePx * 0.72)
-    gc.setStroke(teamColor)
-    gc.setLineWidth(Two)
-    gc.strokeRect(sx - half, sy - half, sidePx, sidePx)
-  end drawGenericBuilding
-
   private def drawWorker(
     gc: GraphicsContext,
     r: Double,
@@ -909,19 +839,5 @@ object SpriteRenderer:
     gc.setFill(brightTeam)
     gc.fillOval(-hatchR * 1.15, -hatchR, hatchR * Two, hatchR * Two)
   end drawArtilleryTank
-
-  private def drawGenericUnit(
-    gc: GraphicsContext,
-    r: Double,
-    teamColor: Color,
-    darkTeam: Color,
-  ): Unit =
-    gc.setFill(darkTeam)
-    gc.fillOval(-r, -r, r * Two, r * Two)
-    gc.setFill(teamColor)
-    gc.fillOval(-r * 0.75, -r * 0.75, r * 1.5, r * 1.5)
-    gc.setFill(SteelLight)
-    gc.fillRect(r * 0.2, -r * 0.15, r * 0.75, r * 0.3)
-  end drawGenericUnit
 
 end SpriteRenderer

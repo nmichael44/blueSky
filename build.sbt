@@ -80,6 +80,7 @@ lazy val server = project
     effectSettings,
     libraryDependencies += "co.fs2" %% "fs2-io" % fs2Version,
     Compile / run / fork := true,
+    Compile / run / javaOptions += "-XX:+UseCompactObjectHeaders",
   )
 
 lazy val engine = project
@@ -101,9 +102,17 @@ lazy val ai = project
     effectSettings,
   )
 
+lazy val ui = project
+  .in(file("modules/ui"))
+  .dependsOn(core, engine)
+  .settings(
+    name := "bluesky-ui",
+    commonSettings,
+  )
+
 lazy val renderer = project
   .in(file("modules/renderer"))
-  .dependsOn(core, engine)
+  .dependsOn(core, engine, ui)
   .settings(
     name := "bluesky-renderer",
     commonSettings,
@@ -113,7 +122,7 @@ lazy val renderer = project
 
 lazy val app = project
   .in(file("modules/app"))
-  .dependsOn(core, protocol, engine, ai, renderer)
+  .dependsOn(core, protocol, engine, ai, ui, renderer)
   .settings(
     name := "bluesky-app",
     commonSettings,
@@ -141,16 +150,17 @@ lazy val runAll = taskKey[Unit]("Starts the Relay Server and launches two networ
 
 lazy val root = project
   .in(file("."))
-  .aggregate(core, protocol, transport, engine, server, ai, renderer, app, bench)
+  .aggregate(core, protocol, transport, engine, server, ai, ui, renderer, app, bench)
   .settings(
     name := "blueSky",
     publish / skip := true,
     runAll := Def.uncached {
       val conv = fileConverter.value
       val srvCp = (server / Compile / fullClasspath).value.map(a => conv.toPath(a.data))
+      val srvJvmOpts = (server / Compile / run / javaOptions).value
       val appCp = (app / Compile / fullClasspath).value.map(a => conv.toPath(a.data))
-      val jvmOpts = (app / Compile / run / javaOptions).value
-      bluesky.build.RunAllLauncher.launch(srvCp, appCp, jvmOpts, streams.value.log)
+      val appJvmOpts = (app / Compile / run / javaOptions).value
+      bluesky.build.RunAllLauncher.launch(srvCp, srvJvmOpts, appCp, appJvmOpts, streams.value.log)
     },
   )
 
