@@ -973,5 +973,44 @@
       "visionGrid": 0.1084,
       "total": 2.27
     }
+  },
+  {
+    "sha": "89f5c0026da73db05ac17c27f0919c19a96afb39",
+    "shortSha": "89f5c00",
+    "date": "2026-12-21T15:11:23+02:00",
+    "message": "refactor(ui,renderer): extract shared presentation-agnostic modules/ui package (#68)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-5785439085019269680",
+    "sequential": {
+      "avgMs": 1.6565,
+      "p50Ms": 1.3523,
+      "p95Ms": 2.241,
+      "p99Ms": 10.1692,
+      "maxMs": 10.7921
+    },
+    "parallel": {
+      "avgMs": 1.3944,
+      "p50Ms": 1.1584,
+      "p95Ms": 2.7591,
+      "p99Ms": 5.2942,
+      "maxMs": 7.0098
+    },
+    "phasesMs": {
+      "command": 0.0075,
+      "economy": 0.02,
+      "flowFields": 0.3774,
+      "movement": 1.1776,
+      "combat": 0.1056,
+      "resolution": 0.0239,
+      "spatialGrid": 0.026,
+      "visionGrid": 0.0888,
+      "total": 1.8267
+    }
   }
 ]
