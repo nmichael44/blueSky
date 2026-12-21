@@ -138,6 +138,7 @@ object GlClient:
       throw IllegalStateException("Failed to initialize GLFW")
 
     var window: Long = NULL
+    var crosshairCursor: Long = NULL
     var rendererOpt: Option[GlBattlefieldRenderer] = None
     try
       glfwDefaultWindowHints()
@@ -163,6 +164,7 @@ object GlClient:
       var savedWindowBounds: (Int, Int, Int, Int) = (100, 100, InitialWidth, InitialHeight)
       glfwSwapInterval(1)
       glfwShowWindow(window)
+      crosshairCursor = glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR)
 
       val renderer: GlBattlefieldRenderer = GlBattlefieldRenderer.create(rules.map)
       rendererOpt = Some(renderer)
@@ -186,6 +188,18 @@ object GlClient:
       var panLastScreen: Option[(Double, Double)] = None
       var tracers: Vector[GlTracer] = Vector.empty
       var splashes: Vector[GlSplash] = Vector.empty
+      var showingCrosshair: Boolean = false
+
+      def syncCursorShape(): Unit =
+        val wantCrosshair: Boolean = armedTargetOrder.isDefined || pendingBuildKind.isDefined
+        if wantCrosshair != showingCrosshair then
+          glfwSetCursor(window, if wantCrosshair then crosshairCursor else NULL)
+          showingCrosshair = wantCrosshair
+      end syncCursorShape
+
+      def activeVision(state: GameState): Option[VisionGrid] =
+        if fogEnabled then state.fogOfWar.get(controlledPlayer.value) else None
+      end activeVision
 
       def viewportSize(): (Double, Double) =
         val stack: MemoryStack = MemoryStack.stackPush()
@@ -256,11 +270,24 @@ object GlClient:
           lastGroupTap = Some((slot, nowNs))
       end recallControlGroup
 
-      def issueArmedTargetOrder(mode: ArmedTargetOrder, state: GameState, target: Vec2, queued: Boolean): Unit =
+      def issueArmedTargetOrder(
+        mode: ArmedTargetOrder,
+        state: GameState,
+        wx: Double,
+        wy: Double,
+        queued: Boolean,
+      ): Unit =
+        val target: Vec2 = Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))
         val order: UnitOrder = (mode.tag: @switch) match
-          case ArmedTargetOrder.AttackMoveTag => UnitOrder.AttackMove(target)
-          case ArmedTargetOrder.PatrolTag     => UnitOrder.Patrol(target, None)
-          case other                          => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
+          case ArmedTargetOrder.AttackMoveTag =>
+            WorldPicking
+              .findEnemyAt(wx, wy, state, controlledPlayer, activeVision(state))
+              .map(UnitOrder.Attack(_))
+              .getOrElse(UnitOrder.AttackMove(target))
+          case ArmedTargetOrder.PatrolTag =>
+            UnitOrder.Patrol(target, None)
+          case other =>
+            throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
         submitCommand(
           PlayerCommand(
             tick = state.tick,
@@ -269,6 +296,7 @@ object GlClient:
           ),
         )
         armedTargetOrder = None
+        syncCursorShape()
       end issueArmedTargetOrder
 
       def executeCardAction(action: CardAction, state: GameState, queued: Boolean): Unit =
@@ -316,6 +344,7 @@ object GlClient:
             pendingBuildKind = None
           case other =>
             throw IllegalStateException(s"Unhandled CardAction tag: $other")
+        syncCursorShape()
       end executeCardAction
 
       glfwSetCursorEnterCallback(
@@ -363,6 +392,7 @@ object GlClient:
                 else if uiKey == UiKey.Escape then
                   armedTargetOrder = None
                   pendingBuildKind = None
+                  syncCursorShape()
                 else
                   ControlGroups.slotForKey(uiKey) match
                     case Some(slot) =>
@@ -376,16 +406,27 @@ object GlClient:
                         case Some(btn) if btn.enabled =>
                           executeCardAction(btn.action, state, queued = shiftDown)
                         case Some(_) => ()
-                        case None if uiKey == UiKey.T && selected.nonEmpty =>
-                          selected.foreach: id =>
-                            for
-                              base <- state.entityOf(id)
-                              unitKind <- base.spec.trainableKinds.headOption
-                              if base.owner == controlledPlayer
-                            do
-                              submitCommand(
-                                PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
-                              )
+                        case None if selected.nonEmpty =>
+                          (uiKey.tag: @switch) match
+                            case UiKey.ATag =>
+                              executeCardAction(CardAction.ArmAttackMove, state, queued = shiftDown)
+                            case UiKey.PTag =>
+                              executeCardAction(CardAction.ArmPatrol, state, queued = shiftDown)
+                            case UiKey.HTag =>
+                              executeCardAction(CardAction.HoldPositionSelected, state, queued = shiftDown)
+                            case UiKey.STag =>
+                              executeCardAction(CardAction.StopSelected, state, queued = shiftDown)
+                            case UiKey.TTag =>
+                              selected.foreach: id =>
+                                for
+                                  base <- state.entityOf(id)
+                                  unitKind <- base.spec.trainableKinds.headOption
+                                  if base.owner == controlledPlayer
+                                do
+                                  submitCommand(
+                                    PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
+                                  )
+                            case _ => ()
                         case None => ()
           else if action == GLFW_RELEASE then
             pressedKeys -= key,
@@ -420,20 +461,23 @@ object GlClient:
                       pendingBuildKind = None
                 case None if armedTargetOrder.isDefined && selected.nonEmpty =>
                   val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
-                  val target: Vec2 = Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))
-                  issueArmedTargetOrder(armedTargetOrder.get, state, target, shiftDown)
+                  issueArmedTargetOrder(armedTargetOrder.get, state, wx, wy, shiftDown)
                 case None =>
                   dragStartScreen = Some(cursorScreen)
                   dragCurrentScreen = Some(cursorScreen)
             else if button == GLFW_MOUSE_BUTTON_MIDDLE then
               panLastScreen = Some(cursorScreen)
             else if button == GLFW_MOUSE_BUTTON_RIGHT then
-              if pendingBuildKind.isDefined then pendingBuildKind = None
+              if pendingBuildKind.isDefined then
+                pendingBuildKind = None
+                syncCursorShape()
               else
                 armedTargetOrder = None
+                syncCursorShape()
                 if selected.nonEmpty then
                   val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
-                  val clickedEnemy: Option[EntityId] = WorldPicking.findEnemyAt(wx, wy, state, controlledPlayer)
+                  val clickedEnemy: Option[EntityId] =
+                    WorldPicking.findEnemyAt(wx, wy, state, controlledPlayer, activeVision(state))
                   val clickedResource: Option[EntityId] = WorldPicking.findResourceAt(wx, wy, state)
                   val order: UnitOrder =
                     clickedEnemy.map(UnitOrder.Attack(_))
@@ -490,6 +534,8 @@ object GlClient:
           val hasWorker: Boolean = selected.exists: id =>
             state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
           if !hasWorker then pendingBuildKind = None
+        if selected.isEmpty then armedTargetOrder = None
+        syncCursorShape()
 
         val (vw, vh) = viewportSize()
         val (fbW, fbH) = framebufferSize()
@@ -582,6 +628,8 @@ object GlClient:
             state = state,
             controlledPlayer = controlledPlayer,
             selectedCount = selected.size,
+            armedTargetOrder = armedTargetOrder,
+            placingBuilding = pendingBuildKind.isDefined,
             fogEnabled = fogEnabled,
             vsyncEnabled = vsyncEnabled,
             cursorConfined = cursorConfined,
@@ -592,6 +640,7 @@ object GlClient:
           lastTitleNanos = nowNanos
     finally
       rendererOpt.foreach(_.dispose())
+      if crosshairCursor != NULL then glfwDestroyCursor(crosshairCursor)
       if window != NULL then
         Callbacks.glfwFreeCallbacks(window)
         glfwDestroyWindow(window)
@@ -647,6 +696,8 @@ object GlClient:
     state: GameState,
     controlledPlayer: PlayerId,
     selectedCount: Int,
+    armedTargetOrder: Option[ArmedTargetOrder],
+    placingBuilding: Boolean,
     fogEnabled: Boolean,
     vsyncEnabled: Boolean,
     cursorConfined: Boolean,
@@ -656,13 +707,23 @@ object GlClient:
     val econ: String = state.playerOf(controlledPlayer) match
       case Some(p) => s"MIN:${p.minerals} GAS:${p.gas} SUP:${p.supplyUsed}/${p.supplyCap}"
       case None    => ""
+    val modeTag: String =
+      if placingBuilding then " [BUILD]"
+      else
+        armedTargetOrder match
+          case Some(mode) =>
+            (mode.tag: @switch) match
+              case ArmedTargetOrder.AttackMoveTag => " [A-MOVE]"
+              case ArmedTargetOrder.PatrolTag     => " [PATROL]"
+              case other => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
+          case None => ""
     val fogStr: String = if fogEnabled then "ON" else "OFF"
     val vsyncStr: String = if vsyncEnabled then "ON" else "OFF"
     val lockStr: String = if cursorConfined then " [LOCK]" else ""
     val netStr: String = netStatus.fold("")(st => s" ${WorldPicking.formatNetBadge(st)}")
     val endStr: String = state.winner.fold(""): w =>
       if w == controlledPlayer then " | VICTORY!" else s" | DEFEAT (P${w.value})"
-    s"$baseTitle | $econ | Sel:$selectedCount | Fog:$fogStr | FPS:$fps | VSync:$vsyncStr$lockStr$netStr$endStr"
+    s"$baseTitle | $econ | Sel:$selectedCount$modeTag | Fog:$fogStr | FPS:$fps | VSync:$vsyncStr$lockStr$netStr$endStr"
   end formatWindowTitle
 
 end GlClient

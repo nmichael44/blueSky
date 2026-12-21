@@ -290,11 +290,25 @@ object JavaFxClient:
             throw IllegalStateException(s"Unhandled CardAction tag: $other")
       end executeCardAction
 
-      def issueArmedTargetOrder(mode: ArmedTargetOrder, state: GameState, target: Vec2, queued: Boolean): Unit =
+      def issueArmedTargetOrder(
+        mode: ArmedTargetOrder,
+        state: GameState,
+        wx: Double,
+        wy: Double,
+        queued: Boolean,
+      ): Unit =
+        val visionOpt: Option[VisionGrid] = if fogEnabled then state.fogOfWar.get(controlledPlayer.value) else None
+        val target: Vec2 = Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))
         val order: UnitOrder = (mode.tag: @switch) match
-          case ArmedTargetOrder.AttackMoveTag => UnitOrder.AttackMove(target)
-          case ArmedTargetOrder.PatrolTag     => UnitOrder.Patrol(target)
-          case other                          => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
+          case ArmedTargetOrder.AttackMoveTag =>
+            WorldPicking
+              .findEnemyAt(wx, wy, state, controlledPlayer, visionOpt)
+              .map(UnitOrder.Attack(_))
+              .getOrElse(UnitOrder.AttackMove(target))
+          case ArmedTargetOrder.PatrolTag =>
+            UnitOrder.Patrol(target)
+          case other =>
+            throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
         submitCommand(
           PlayerCommand(
             tick = state.tick,
@@ -356,16 +370,27 @@ object JavaFxClient:
                     case Some(btn) =>
                       if btn.enabled then executeCardAction(btn.action, state, queued = event.isShiftDown)
                       else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
-                    case None if uiKey == UiKey.T && selected.nonEmpty =>
-                      selected.foreach: id =>
-                        for
-                          base <- state.entityOf(id)
-                          unitKind <- base.spec.trainableKinds.headOption
-                          if base.owner == controlledPlayer
-                        do
-                          submitCommand(
-                            PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
-                          )
+                    case None if selected.nonEmpty =>
+                      (uiKey.tag: @switch) match
+                        case UiKey.ATag =>
+                          executeCardAction(CardAction.ArmAttackMove, state, queued = event.isShiftDown)
+                        case UiKey.PTag =>
+                          executeCardAction(CardAction.ArmPatrol, state, queued = event.isShiftDown)
+                        case UiKey.HTag =>
+                          executeCardAction(CardAction.HoldPositionSelected, state, queued = event.isShiftDown)
+                        case UiKey.STag =>
+                          executeCardAction(CardAction.StopSelected, state, queued = event.isShiftDown)
+                        case UiKey.TTag =>
+                          selected.foreach: id =>
+                            for
+                              base <- state.entityOf(id)
+                              unitKind <- base.spec.trainableKinds.headOption
+                              if base.owner == controlledPlayer
+                            do
+                              submitCommand(
+                                PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(id, unitKind)),
+                              )
+                        case _ => ()
                     case None => ()
 
       scene.setOnKeyReleased: event =>
@@ -391,12 +416,7 @@ object JavaFxClient:
                 case Some(mode) if selected.nonEmpty =>
                   val (wx, wy) =
                     Minimap.screenToWorld(event.getX, event.getY, minimapRect, rules.map.width, rules.map.height)
-                  issueArmedTargetOrder(
-                    mode,
-                    state,
-                    Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy)),
-                    event.isShiftDown,
-                  )
+                  issueArmedTargetOrder(mode, state, wx, wy, event.isShiftDown)
                 case _ =>
                   minimapDragging = true
                   camera = Minimap.jumpCameraTo(
@@ -464,12 +484,7 @@ object JavaFxClient:
                               showToast("Select a Worker to build")
                         case None if armedTargetOrder.isDefined && selected.nonEmpty =>
                           val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
-                          issueArmedTargetOrder(
-                            armedTargetOrder.get,
-                            state,
-                            Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy)),
-                            event.isShiftDown,
-                          )
+                          issueArmedTargetOrder(armedTargetOrder.get, state, wx, wy, event.isShiftDown)
                         case None =>
                           dragStartScreen = Some((event.getX, event.getY))
                           dragCurrentScreen = Some((event.getX, event.getY))
@@ -497,8 +512,10 @@ object JavaFxClient:
                   )
                 else
                   val (wx, wy) = camera.screenToWorld(event.getX, event.getY)
+                  val visionOpt: Option[VisionGrid] =
+                    if fogEnabled then frame.current.fogOfWar.get(controlledPlayer.value) else None
                   val clickedEnemy: Option[EntityId] =
-                    WorldPicking.findEnemyAt(wx, wy, frame.current, controlledPlayer)
+                    WorldPicking.findEnemyAt(wx, wy, frame.current, controlledPlayer, visionOpt)
                   val clickedResource: Option[EntityId] = WorldPicking.findResourceAt(wx, wy, frame.current)
                   val order: UnitOrder =
                     clickedEnemy.map(UnitOrder.Attack(_))
