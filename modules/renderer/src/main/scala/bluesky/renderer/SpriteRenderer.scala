@@ -223,8 +223,8 @@ object SpriteRenderer:
         drawSupplyDepot(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam)
       case SpriteKind.TagFactory =>
         drawFactory(gc, sx, sy, sidePx, half, teamColor, darkTeam, brightTeam, timeSeconds)
-      case _ =>
-        drawGenericBuilding(gc, sx, sy, sidePx, half, teamColor, darkTeam)
+      case other =>
+        throw IllegalStateException(s"Unhandled building SpriteKind tag: $other")
 
     if underConstruction then
       gc.setGlobalAlpha(One)
@@ -283,8 +283,8 @@ object SpriteRenderer:
         drawScout(gc, radiusPx, teamColor, darkTeam, brightTeam, timeSeconds)
       case SpriteKind.TagArtilleryTank =>
         drawArtilleryTank(gc, radiusPx, teamColor, darkTeam, brightTeam)
-      case _ =>
-        drawGenericUnit(gc, radiusPx, teamColor, darkTeam)
+      case other =>
+        throw IllegalStateException(s"Unhandled unit SpriteKind tag: $other")
 
     gc.restore()
   end drawUnit
@@ -646,24 +646,6 @@ object SpriteRenderer:
     gc.fillRect(sx - bayW * 0.35, sy + half - inset * 1.2, bayW * 0.7, sidePx * 0.04)
   end drawFactory
 
-  private def drawGenericBuilding(
-    gc: GraphicsContext,
-    sx: Double,
-    sy: Double,
-    sidePx: Double,
-    half: Double,
-    teamColor: Color,
-    darkTeam: Color,
-  ): Unit =
-    gc.setFill(SteelDark)
-    gc.fillRect(sx - half, sy - half, sidePx, sidePx)
-    gc.setFill(darkTeam)
-    gc.fillRect(sx - half * 0.72, sy - half * 0.72, sidePx * 0.72, sidePx * 0.72)
-    gc.setStroke(teamColor)
-    gc.setLineWidth(Two)
-    gc.strokeRect(sx - half, sy - half, sidePx, sidePx)
-  end drawGenericBuilding
-
   private def drawWorker(
     gc: GraphicsContext,
     r: Double,
@@ -857,19 +839,5 @@ object SpriteRenderer:
     gc.setFill(brightTeam)
     gc.fillOval(-hatchR * 1.15, -hatchR, hatchR * Two, hatchR * Two)
   end drawArtilleryTank
-
-  private def drawGenericUnit(
-    gc: GraphicsContext,
-    r: Double,
-    teamColor: Color,
-    darkTeam: Color,
-  ): Unit =
-    gc.setFill(darkTeam)
-    gc.fillOval(-r, -r, r * Two, r * Two)
-    gc.setFill(teamColor)
-    gc.fillOval(-r * 0.75, -r * 0.75, r * 1.5, r * 1.5)
-    gc.setFill(SteelLight)
-    gc.fillRect(r * 0.2, -r * 0.15, r * 0.75, r * 0.3)
-  end drawGenericUnit
 
 end SpriteRenderer

@@ -1,8 +1,9 @@
 package bluesky.ui
 
-import bluesky.core.model.{ MovementLayer, UnitSpec }
+import bluesky.core.model.{ GameRules, UnitKindId, UnitKinds }
+import scala.collection.immutable.IntMap
 
-/** Visual sprite archetype mapped from `UnitSpec` without polluting `core` with rendering concerns. */
+/** Visual sprite archetype mapped explicitly from `UnitKindId` via a typed catalog (zero string matching). */
 enum SpriteKind(val tag: Int) derives CanEqual:
   case Worker extends SpriteKind(SpriteKind.TagWorker)
   case Marine extends SpriteKind(SpriteKind.TagMarine)
@@ -12,8 +13,6 @@ enum SpriteKind(val tag: Int) derives CanEqual:
   case Barracks extends SpriteKind(SpriteKind.TagBarracks)
   case SupplyDepot extends SpriteKind(SpriteKind.TagSupplyDepot)
   case Factory extends SpriteKind(SpriteKind.TagFactory)
-  case GenericUnit extends SpriteKind(SpriteKind.TagGenericUnit)
-  case GenericBuilding extends SpriteKind(SpriteKind.TagGenericBuilding)
 end SpriteKind
 
 object SpriteKind:
@@ -25,33 +24,45 @@ object SpriteKind:
   inline val TagBarracks = 5
   inline val TagSupplyDepot = 6
   inline val TagFactory = 7
-  inline val TagGenericUnit = 8
-  inline val TagGenericBuilding = 9
 
-  private inline val TankKeyword = "tank"
-  private inline val ArtilleryKeyword = "artillery"
-  private inline val MarineKeyword = "marine"
-  private inline val ScoutKeyword = "scout"
-  private inline val BarracksKeyword = "barracks"
-  private inline val DepotKeyword = "depot"
-  private inline val SupplyKeyword = "supply"
-  private inline val FactoryKeyword = "factory"
+  /** Explicit `UnitKindId -> SpriteKind` catalog for BlueSky's built-in `UnitKinds`. */
+  val DefaultCatalog: IntMap[SpriteKind] = IntMap(
+    UnitKinds.Worker.value -> SpriteKind.Worker,
+    UnitKinds.Marine.value -> SpriteKind.Marine,
+    UnitKinds.Scout.value -> SpriteKind.Scout,
+    UnitKinds.ArtilleryTank.value -> SpriteKind.ArtilleryTank,
+    UnitKinds.CommandBase.value -> SpriteKind.CommandBase,
+    UnitKinds.Barracks.value -> SpriteKind.Barracks,
+    UnitKinds.SupplyDepot.value -> SpriteKind.SupplyDepot,
+    UnitKinds.Factory.value -> SpriteKind.Factory,
+  )
 
-  /** Resolves a `UnitSpec` to its visual sprite archetype. */
-  def fromSpec(spec: UnitSpec): SpriteKind =
-    val lower: String = spec.name.toLowerCase.nn
-    if spec.isBuilding then
-      if spec.isDropoff then SpriteKind.CommandBase
-      else if lower.contains(FactoryKeyword) then SpriteKind.Factory
-      else if lower.contains(BarracksKeyword) then SpriteKind.Barracks
-      else if lower.contains(DepotKeyword) || lower.contains(SupplyKeyword) then SpriteKind.SupplyDepot
-      else SpriteKind.GenericBuilding
-    else if spec.isWorker then SpriteKind.Worker
-    else if spec.layer == MovementLayer.Air || lower.contains(ScoutKeyword) then SpriteKind.Scout
-    else if lower.contains(TankKeyword) || lower.contains(ArtilleryKeyword) || spec.weapon.exists(_.hasSplash) then
-      SpriteKind.ArtilleryTank
-    else if lower.contains(MarineKeyword) then SpriteKind.Marine
-    else SpriteKind.GenericUnit
-  end fromSpec
+  /** Looks up the registered `SpriteKind` for `kind`, throwing immediately if unmapped. */
+  def require(catalog: IntMap[SpriteKind], kind: UnitKindId): SpriteKind =
+    catalog.getOrElse(
+      kind.value,
+      throw IllegalStateException(s"No SpriteKind registered for UnitKindId(${kind.value})"),
+    )
+  end require
+
+  /** Validates that every non-resource `UnitSpec` in `rules` has a registered `SpriteKind` in `catalog`.
+    *
+    * Fails fast with an `IllegalStateException` listing every unmapped `UnitKindId` rather than falling back.
+    */
+  def resolveAll(rules: GameRules, catalog: IntMap[SpriteKind]): IntMap[SpriteKind] =
+    val missing: Vector[String] =
+      rules.unitSpecs.valuesIterator
+        .filterNot(_.isResource)
+        .filterNot(spec => catalog.contains(spec.kind.value))
+        .map(spec => s"UnitKindId(${spec.kind.value}) '${spec.name}'")
+        .toVector
+    if missing.nonEmpty then
+      throw IllegalStateException(s"Missing SpriteKind mapping for: ${missing.mkString(", ")}")
+    IntMap.from(
+      rules.unitSpecs.valuesIterator
+        .filterNot(_.isResource)
+        .map(spec => spec.kind.value -> require(catalog, spec.kind)),
+    )
+  end resolveAll
 
 end SpriteKind

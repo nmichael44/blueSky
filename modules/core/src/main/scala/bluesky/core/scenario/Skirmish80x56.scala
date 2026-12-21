@@ -87,14 +87,14 @@ object Skirmish80x56 extends Scenario:
   val Player1: PlayerId = PlayerId(1)
   val Player2: PlayerId = PlayerId(2)
 
-  private val workerKind: UnitKindId = UnitKindId(1)
-  private val marineKind: UnitKindId = UnitKindId(2)
-  private val scoutKind: UnitKindId = UnitKindId(3)
-  private val tankKind: UnitKindId = UnitKindId(4)
-  private val baseKind: UnitKindId = UnitKindId(10)
-  private val barracksKind: UnitKindId = UnitKindId(11)
-  private val depotKind: UnitKindId = UnitKindId(12)
-  private val factoryKind: UnitKindId = UnitKindId(13)
+  private val workerKind: UnitKindId = UnitKinds.Worker
+  private val marineKind: UnitKindId = UnitKinds.Marine
+  private val scoutKind: UnitKindId = UnitKinds.Scout
+  private val tankKind: UnitKindId = UnitKinds.ArtilleryTank
+  private val baseKind: UnitKindId = UnitKinds.CommandBase
+  private val barracksKind: UnitKindId = UnitKinds.Barracks
+  private val depotKind: UnitKindId = UnitKinds.SupplyDepot
+  private val factoryKind: UnitKindId = UnitKinds.Factory
 
   override val id: String = ScenarioId
   override val name: String = "Symmetric Skirmish (80x56)"

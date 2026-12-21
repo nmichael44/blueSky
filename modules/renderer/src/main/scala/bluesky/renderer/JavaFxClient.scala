@@ -126,6 +126,7 @@ object JavaFxClient:
   ): F[Unit] =
     Dispatcher.parallel[F].use: dispatcher =>
       for
+        spriteKinds <- async.delay(SpriteKind.resolveAll(rules, SpriteKind.DefaultCatalog))
         initialFrame <- engine.snapshots.get
         initialNet <- networkStatus.fold(async.pure(Option.empty[NetworkStatus]))(_.get.map(Some(_)))
         latestFrameRef = AtomicReference[RenderFrame](initialFrame)
@@ -170,6 +171,7 @@ object JavaFxClient:
             latestNetRef = latestNetRef,
             vfxEvents = vfxEvents,
             rules = rules,
+            spriteKinds = spriteKinds,
             controlledPlayer = controlledPlayer,
             tickDurationNanos = tickDurationNanos,
             initialCamera = initialCamera,
@@ -190,6 +192,7 @@ object JavaFxClient:
     latestNetRef: AtomicReference[Option[NetworkStatus]],
     vfxEvents: ConcurrentLinkedQueue[GameEvent],
     rules: GameRules,
+    spriteKinds: IntMap[SpriteKind],
     controlledPlayer: PlayerId,
     tickDurationNanos: Long,
     initialCamera: Camera,
@@ -226,8 +229,6 @@ object JavaFxClient:
       var panLastScreen: Option[(Double, Double)] = None
       val pressedKeys = scala.collection.mutable.HashSet.empty[KeyCode]
       val lastHeadings = scala.collection.mutable.HashMap.empty[Int, Double]
-      val spriteKinds: IntMap[SpriteKind] =
-        IntMap.from(rules.unitSpecs.iterator.map((rawKind, spec) => rawKind -> SpriteKind.fromSpec(spec)))
       val textures: MapTextureCache = MapTextureCache.createOnFxThread(rules.map)
       val startNanos: Long = System.nanoTime()
       var lastFrameNanos: Long = startNanos
@@ -994,7 +995,7 @@ object JavaFxClient:
         val halfSide: Double = sidePx / 2.0
         val isSelected: Boolean = selected.contains(entityId)
         val underBuild: Boolean = frame.current.underConstruction.contains(rawId)
-        val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericBuilding)
+        val spriteKind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
 
         SpriteRenderer.drawBuilding(
           gc,
@@ -1042,7 +1043,7 @@ object JavaFxClient:
     pendingBuildKind.flatMap(rules.specOf).foreach: bSpec =>
       val (wx, wy) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
       val anchor: TileCoord = CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
-      val spriteKind: SpriteKind = spriteKinds.getOrElse(bSpec.kind.value, SpriteKind.GenericBuilding)
+      val spriteKind: SpriteKind = SpriteKind.require(spriteKinds, bSpec.kind)
       SpriteRenderer.drawPlacementPreview(
         gc = gc,
         kind = spriteKind,
@@ -1114,7 +1115,7 @@ object JavaFxClient:
           gc.setLineWidth(SelectionStrokeWidth)
           gc.strokeOval(sx - ringR, sy - ringR, ringR * 2.0, ringR * 2.0)
 
-        val spriteKind: SpriteKind = spriteKinds.getOrElse(base.kind.value, SpriteKind.GenericUnit)
+        val spriteKind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
         val heading: Double = resolveHeading(rawId, base, frame.current, lastHeadings)
         val cargoKind: Option[ResourceKind] =
           frame.current.harvesters.get(rawId).filter(_.carryingAmount > 0).flatMap(_.carryingKind)
