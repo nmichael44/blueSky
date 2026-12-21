@@ -193,24 +193,22 @@ final case class PlayerState(
   supplyCap: Int,
   buildingCount: Int,
 ):
-  private inline val MinZero = 0
-
   def addSupplyUsed(delta: Int): PlayerState =
-    if delta == 0 then this else copy(supplyUsed = math.max(MinZero, supplyUsed + delta))
+    if delta == 0 then this else copy(supplyUsed = math.max(0, supplyUsed + delta))
   end addSupplyUsed
 
   def addSupplyCap(delta: Int): PlayerState =
-    if delta == 0 then this else copy(supplyCap = math.max(MinZero, supplyCap + delta))
+    if delta == 0 then this else copy(supplyCap = math.max(0, supplyCap + delta))
   end addSupplyCap
 
   def addBuildingCount(delta: Int): PlayerState =
-    if delta == 0 then this else copy(buildingCount = math.max(MinZero, buildingCount + delta))
+    if delta == 0 then this else copy(buildingCount = math.max(0, buildingCount + delta))
   end addBuildingCount
 
   def addResources(mineralsDelta: Int, gasDelta: Int): PlayerState =
     copy(
-      minerals = math.max(MinZero, minerals + mineralsDelta),
-      gas = math.max(MinZero, gas + gasDelta),
+      minerals = math.max(0, minerals + mineralsDelta),
+      gas = math.max(0, gas + gasDelta),
     )
   end addResources
 
@@ -219,6 +217,6 @@ final case class PlayerState(
   end canAfford
 
   def hasSupplyFor(supplyCost: Int): Boolean =
-    supplyCost <= MinZero || (supplyUsed + supplyCost <= supplyCap)
+    supplyCost <= 0 || (supplyUsed + supplyCost <= supplyCap)
   end hasSupplyFor
 end PlayerState
