@@ -389,26 +389,27 @@ final class EconomySuite extends FunSuite:
 
     // Mid-construction: only initialBaseId is indexed, expansionId is not yet a completed dropoff
     val (midState, _) = Simulation.runScript(initialMatch(minerals = 200), rules, script, 3L)
-    assertEquals(midState.dropoffs.get(player1.value).map(_.keySet), Some(Set(initialBaseId.value)))
+    assertEquals(midState.dropoffs.get(player1.value), Some(Vector(initialBaseId)))
+    assertEquals(midState.dropoffVersion, 1)
 
-    // Post-completion: both dropoffs are indexed under player1
+    // Post-completion: both dropoffs are indexed in ascending EntityId order and dropoffVersion advances
     val (doneState, _) =
       Simulation.runScript(initialMatch(minerals = 200), rules, script, BuildTicks.toLong + 3L)
-    assertEquals(
-      doneState.dropoffs.get(player1.value).map(_.keySet),
-      Some(Set(initialBaseId.value, expansionId.value)),
-    )
+    assertEquals(doneState.dropoffs.get(player1.value), Some(Vector(initialBaseId, expansionId)))
+    assertEquals(doneState.dropoffVersion, 2)
 
-    // Destroying one dropoff removes only that entry; destroying the last prunes the player entry
+    // Destroying one dropoff removes only that entry and bumps dropoffVersion; destroying the last prunes the key
     val (afterFirstDestroy, _) = Reducer.applyDeltas(doneState, Vector(WorldDelta.DestroyEntity(expansionId)), rules)
-    assertEquals(afterFirstDestroy.dropoffs.get(player1.value).map(_.keySet), Some(Set(initialBaseId.value)))
+    assertEquals(afterFirstDestroy.dropoffs.get(player1.value), Some(Vector(initialBaseId)))
+    assertEquals(afterFirstDestroy.dropoffVersion, 3)
 
     val (afterAllDestroyed, _) =
       Reducer.applyDeltas(afterFirstDestroy, Vector(WorldDelta.DestroyEntity(initialBaseId)), rules)
     assertEquals(afterAllDestroyed.dropoffs.get(player1.value), None)
     assert(afterAllDestroyed.dropoffs.isEmpty)
+    assertEquals(afterAllDestroyed.dropoffVersion, 4)
 
-  test("worker picks nearest friendly completed dropoff and falls back when it is destroyed"):
+  test("worker caches dropoffId with dropoffVersion and invalidates on base destruction or new closer base"):
     val mineralId: EntityId = EntityId(1)
     val farBaseId: EntityId = EntityId(2)
     val nearBaseId: EntityId = EntityId(3)
@@ -443,16 +444,35 @@ final class EconomySuite extends FunSuite:
       ),
     )
 
-    // After first gather finishes (~25 ticks), worker should be returning to nearBaseId (not enemy or farBaseId)
+    // After first gather finishes (~25 ticks), worker caches nearBaseId and current dropoffVersion
     val (returningState, _) = Simulation.runScript(initial, rules, script, 28L)
-    assertEquals(returningState.harvesters.get(workerId.value).flatMap(_.dropoffId), Some(nearBaseId))
+    val returningHarvester: HarvesterState = returningState.harvesters(workerId.value)
+    assertEquals(returningHarvester.dropoffId, Some(nearBaseId))
+    assertEquals(returningHarvester.dropoffVersion, returningState.dropoffVersion)
 
-    // Destroy nearBaseId mid-return and continue: worker should deliver to farBaseId
+    // Destroy nearBaseId mid-return: next tick updates cached dropoffId + dropoffVersion to farBaseId
     val (withoutNearBase, _) =
       Reducer.applyDeltas(returningState, Vector(WorldDelta.DestroyEntity(nearBaseId)), rules)
-    val (finalState, _) = Simulation.runScript(withoutNearBase, rules, Map.empty, HarvestLoopTicks)
+    assert(withoutNearBase.dropoffVersion > returningState.dropoffVersion)
+    val (afterOneFallbackTick, _) = Simulation.step(withoutNearBase, Vector.empty, rules)
+    val reroutedHarvester: HarvesterState = afterOneFallbackTick.harvesters(workerId.value)
+    assertEquals(reroutedHarvester.dropoffId, Some(farBaseId))
+    assertEquals(reroutedHarvester.dropoffVersion, afterOneFallbackTick.dropoffVersion)
+
+    val (finalState, _) = Simulation.runScript(afterOneFallbackTick, rules, Map.empty, HarvestLoopTicks)
     val deposited: Int = finalState.playerOf(player1).map(_.minerals).getOrElse(0)
     assert(deposited >= 5, s"Expected worker to fall back to far base and deposit minerals, got $deposited")
-    assertEquals(finalState.harvesters.get(workerId.value).flatMap(_.dropoffId), Some(farBaseId))
+    assertEquals(finalState.harvesters(workerId.value).dropoffId, Some(farBaseId))
+    assertEquals(finalState.harvesters(workerId.value).dropoffVersion, finalState.dropoffVersion)
+
+    // Spawning a new closer base bumps dropoffVersion and causes worker to switch to it on the next cycle
+    val closerBasePos: Vec2 = Vec2.fromInts(8, 10)
+    val closerBaseId: EntityId = finalState.nextEntityId
+    val (withCloserBase, _) =
+      Reducer.applyDeltas(finalState, Vector(WorldDelta.SpawnEntity(baseKind, player1, closerBasePos)), rules)
+    assert(withCloserBase.dropoffVersion > finalState.dropoffVersion)
+    val (switchedState, _) = Simulation.runScript(withCloserBase, rules, Map.empty, HarvestLoopTicks)
+    assertEquals(switchedState.harvesters(workerId.value).dropoffId, Some(closerBaseId))
+    assertEquals(switchedState.harvesters(workerId.value).dropoffVersion, switchedState.dropoffVersion)
 
 end EconomySuite
