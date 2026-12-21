@@ -170,7 +170,7 @@ object GlClient:
       val worldBatch: InstanceBatch = new InstanceBatch()
       val overlayBatch: InstanceBatch = new InstanceBatch(16)
       val pressedKeys = scala.collection.mutable.HashSet.empty[Int]
-      val lastHeadings = scala.collection.mutable.HashMap.empty[Int, Double]
+      val headings: HeadingCache = new HeadingCache()
 
       var camera: Camera = initialCamera
       var selected: Set[EntityId] = Set.empty
@@ -485,6 +485,7 @@ object GlClient:
         val state: GameState = frame.current
         selected = selected.filter(id => state.entities.contains(id.value))
         if !controlGroups.isEmpty then controlGroups = controlGroups.prune(state.entities)
+        headings.prune(state)
         if pendingBuildKind.isDefined then
           val hasWorker: Boolean = selected.exists: id =>
             state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
@@ -543,7 +544,7 @@ object GlClient:
           nowNanos = nowNanos,
           tracers = tracers,
           splashes = splashes,
-          lastHeadings = lastHeadings,
+          headings = headings,
         )
 
         overlayBatch.clear()

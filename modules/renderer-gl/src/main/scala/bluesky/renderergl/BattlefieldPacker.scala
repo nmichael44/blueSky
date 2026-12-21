@@ -4,7 +4,7 @@ import bluesky.core.math.Vec2
 import bluesky.core.model.*
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.{ CommandCard, Interpolation, SpriteKind }
+import bluesky.ui.{ CommandCard, HeadingCache, Interpolation, SpriteKind }
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
@@ -16,7 +16,6 @@ final case class GlSplash(x: Float, y: Float, radiusTiles: Float, startedAtNanos
 
 /** Packs an entire `RenderFrame` (resources, buildings, units, bars, order lines, VFX) into one `InstanceBatch`. */
 object BattlefieldPacker:
-  private inline val VelocityHeadingEps = 1e-4
   private inline val SelectionExpandTiles = 0.14f
   private inline val HpBarHeightTiles = 0.13f
   private inline val HpBarOffsetTiles = 0.22f
@@ -61,7 +60,7 @@ object BattlefieldPacker:
     nowNanos: Long,
     tracers: Vector[GlTracer],
     splashes: Vector[GlSplash],
-    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
+    headings: HeadingCache,
   ): Unit =
     batch.clear()
     val state: GameState = frame.current
@@ -70,8 +69,8 @@ object BattlefieldPacker:
     packBuildings(batch, state, spriteKinds, controlledPlayer, visionOpt, selected, timeSeconds)
     packPlacementPreview(batch, state, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorWorld, timeSeconds)
     packOrderLines(batch, frame, alpha, selected, timeSeconds)
-    packUnits(batch, frame, spriteKinds, controlledPlayer, visionOpt, selected, alpha, timeSeconds, lastHeadings, false)
-    packUnits(batch, frame, spriteKinds, controlledPlayer, visionOpt, selected, alpha, timeSeconds, lastHeadings, true)
+    packUnits(batch, frame, spriteKinds, controlledPlayer, visionOpt, selected, alpha, timeSeconds, headings, false)
+    packUnits(batch, frame, spriteKinds, controlledPlayer, visionOpt, selected, alpha, timeSeconds, headings, true)
     packCombatVfx(batch, state, tracers, splashes, nowNanos, timeSeconds)
   end pack
 
@@ -365,7 +364,7 @@ object BattlefieldPacker:
     selected: Set[EntityId],
     alpha: Double,
     timeSeconds: Float,
-    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
+    headings: HeadingCache,
     airLayer: Boolean,
   ): Unit =
     val state: GameState = frame.current
@@ -381,7 +380,7 @@ object BattlefieldPacker:
         val radius: Float = base.transform.radius.toFloat
         val isSelected: Boolean = selected.contains(entityId)
         val team: Rgb = teamRgb(base.owner)
-        val heading: Float = resolveHeading(rawId, base, state, lastHeadings).toFloat
+        val heading: Float = headings.resolve(rawId, base, state).toFloat
         val shapeId: Int = InstanceBatch.shapeIdFor(SpriteKind.require(spriteKinds, base.kind))
 
         // Selection ring
@@ -484,31 +483,5 @@ object BattlefieldPacker:
       val fillCx: Float = cx - hw + fillW * 0.5f
       batch.push(fillCx, cy, fillW * 0.5f, hh, r, g, b, 0.96f, 0.0f, InstanceBatch.SolidRectShape, 0.0f, 0.0f)
   end packBar
-
-  private def resolveHeading(
-    rawId: Int,
-    base: EntityBase,
-    state: GameState,
-    lastHeadings: scala.collection.mutable.HashMap[Int, Double],
-  ): Double =
-    val targetHeadingOpt: Option[Double] =
-      state.combat.get(rawId).flatMap(_.targetId).flatMap(state.entityOf).map: targetBase =>
-        math.atan2(
-          targetBase.transform.position.y.toDouble - base.transform.position.y.toDouble,
-          targetBase.transform.position.x.toDouble - base.transform.position.x.toDouble,
-        )
-    val velocityHeadingOpt: Option[Double] =
-      state.velocities.get(rawId).flatMap: vel =>
-        val vx: Double = vel.x.toDouble
-        val vy: Double = vel.y.toDouble
-        if vx * vx + vy * vy > VelocityHeadingEps then Some(math.atan2(vy, vx)) else None
-
-    val heading: Double = targetHeadingOpt
-      .orElse(velocityHeadingOpt)
-      .orElse(lastHeadings.get(rawId))
-      .getOrElse(if base.owner.value == 2 then math.Pi else 0.0)
-    lastHeadings.update(rawId, heading)
-    heading
-  end resolveHeading
 
 end BattlefieldPacker

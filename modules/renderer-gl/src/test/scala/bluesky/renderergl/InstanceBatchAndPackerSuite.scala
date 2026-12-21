@@ -4,7 +4,7 @@ import bluesky.core.model.{ EntityId, GameState, PlayerId }
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.SpriteKind
+import bluesky.ui.{ HeadingCache, SpriteKind }
 import java.nio.FloatBuffer
 import munit.FunSuite
 import scala.collection.immutable.IntMap
@@ -50,7 +50,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     val spriteKinds: IntMap[SpriteKind] = SpriteKind.resolveAll(Skirmish80x56.rules, SpriteKind.DefaultCatalog)
     val p1: PlayerId = Skirmish80x56.Player1
     val visionOpt: Option[VisionGrid] = state.fogOfWar.get(p1.value)
-    val headings = scala.collection.mutable.HashMap.empty[Int, Double]
+    val headings: HeadingCache = new HeadingCache()
     val p1UnitId: EntityId = EntityId(
       state.entities.collectFirst { case (id, b) if b.owner == p1 && !b.spec.isBuilding => id }.get,
     )
@@ -71,7 +71,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       nowNanos = 100L,
       tracers = Vector(GlTracer(10f, 10f, 15f, 10f, 500L)),
       splashes = Vector(GlSplash(15f, 10f, 2.0f, 50L, 500L)),
-      lastHeadings = headings,
+      headings = headings,
     )
 
     val batchNoFog: InstanceBatch = new InstanceBatch()
@@ -90,7 +90,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       nowNanos = 100L,
       tracers = Vector.empty,
       splashes = Vector.empty,
-      lastHeadings = headings,
+      headings = headings,
     )
 
     assert(batchWithFog.count > 0)
