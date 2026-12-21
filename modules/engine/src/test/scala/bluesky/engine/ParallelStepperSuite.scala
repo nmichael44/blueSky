@@ -55,20 +55,18 @@ final class ParallelStepperSuite extends CatsEffectSuite:
   end initialMatch
 
   test("ParallelStepper with multi-core parTraverse matches pure sequential Simulation bit-for-bit"):
-    val p1Spawns: Vector[PlayerCommand] = (0 until UnitsPerGroup).map: i =>
+    val p1Spawns: Vector[PlayerCommand] = Vector.tabulate(UnitsPerGroup): i =>
       val x: Int = 2 + (i % 6)
       val y: Int = 2 + (i / 6)
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
-    .toVector
 
-    val p2Spawns: Vector[PlayerCommand] = (0 until UnitsPerGroup).map: i =>
+    val p2Spawns: Vector[PlayerCommand] = Vector.tabulate(UnitsPerGroup): i =>
       val x: Int = 22 + (i % 6)
       val y: Int = 2 + (i / 6)
       PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
-    .toVector
 
-    val p1Ids: Vector[EntityId] = (1 to UnitsPerGroup).map(EntityId(_)).toVector
-    val p2Ids: Vector[EntityId] = ((UnitsPerGroup + 1) to (UnitsPerGroup * 2)).map(EntityId(_)).toVector
+    val p1Ids: Vector[EntityId] = Vector.tabulate(UnitsPerGroup)(i => EntityId(i + 1))
+    val p2Ids: Vector[EntityId] = Vector.tabulate(UnitsPerGroup)(i => EntityId(UnitsPerGroup + i + 1))
 
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> (p1Spawns ++ p2Spawns),

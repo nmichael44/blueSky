@@ -266,18 +266,16 @@ object Skirmish80x56 extends Scenario:
   end spawnResource
 
   private val initialSpawns: Vector[PlayerCommand] =
-    val p1Minerals: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+    val p1Minerals: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
       spawnResource(ResourceKind.Minerals, 3, 24 + i * 2, MineralPatchAmount)
-    .toVector
 
     val p1Gas: Vector[PlayerCommand] = Vector(
       spawnResource(ResourceKind.Gas, 5, 22, GasGeyserAmount),
       spawnResource(ResourceKind.Gas, 5, 34, GasGeyserAmount),
     )
 
-    val p2Minerals: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+    val p2Minerals: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
       spawnResource(ResourceKind.Minerals, 77, 24 + i * 2, MineralPatchAmount)
-    .toVector
 
     val p2Gas: Vector[PlayerCommand] = Vector(
       spawnResource(ResourceKind.Gas, 75, 22, GasGeyserAmount),
@@ -285,12 +283,10 @@ object Skirmish80x56 extends Scenario:
     )
 
     val p1Expansions: Vector[PlayerCommand] =
-      val northMin: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+      val northMin: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
         spawnResource(ResourceKind.Minerals, 11 + i * 2, 3, MineralPatchAmount)
-      .toVector
-      val southMin: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+      val southMin: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
         spawnResource(ResourceKind.Minerals, 11 + i * 2, 52, MineralPatchAmount)
-      .toVector
       val expGas: Vector[PlayerCommand] = Vector(
         spawnResource(ResourceKind.Gas, 8, 5, GasGeyserAmount),
         spawnResource(ResourceKind.Gas, 8, 50, GasGeyserAmount),
@@ -298,12 +294,10 @@ object Skirmish80x56 extends Scenario:
       northMin ++ southMin ++ expGas
 
     val p2Expansions: Vector[PlayerCommand] =
-      val northMin: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+      val northMin: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
         spawnResource(ResourceKind.Minerals, 61 + i * 2, 3, MineralPatchAmount)
-      .toVector
-      val southMin: Vector[PlayerCommand] = (0 until MineralPatchCount).map: i =>
+      val southMin: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
         spawnResource(ResourceKind.Minerals, 61 + i * 2, 52, MineralPatchAmount)
-      .toVector
       val expGas: Vector[PlayerCommand] = Vector(
         spawnResource(ResourceKind.Gas, 72, 5, GasGeyserAmount),
         spawnResource(ResourceKind.Gas, 72, 50, GasGeyserAmount),
@@ -315,46 +309,38 @@ object Skirmish80x56 extends Scenario:
       PlayerCommand(Tick.Zero, Player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(16, 33))),
     )
 
-    val p1Workers: Vector[PlayerCommand] = (0 until InitialWorkers).map: i =>
+    val p1Workers: Vector[PlayerCommand] = Vector.tabulate(InitialWorkers): i =>
       PlayerCommand(Tick.Zero, Player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(6, 26 + i)))
-    .toVector
 
-    val p1Marines: Vector[PlayerCommand] = (0 until InitialMarines).map: i =>
+    val p1Marines: Vector[PlayerCommand] = Vector.tabulate(InitialMarines): i =>
       val x: Int = 14 + (i % SquadCols)
       val y: Int = 22 + (i / SquadCols)
       PlayerCommand(Tick.Zero, Player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
-    .toVector
 
-    val p1Scouts: Vector[PlayerCommand] = (0 until InitialScouts).map: i =>
+    val p1Scouts: Vector[PlayerCommand] = Vector.tabulate(InitialScouts): i =>
       PlayerCommand(Tick.Zero, Player1, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(8 + i, 37)))
-    .toVector
 
-    val p1Tanks: Vector[PlayerCommand] = (0 until InitialTanks).map: i =>
+    val p1Tanks: Vector[PlayerCommand] = Vector.tabulate(InitialTanks): i =>
       PlayerCommand(Tick.Zero, Player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(18, 26 + i * 3)))
-    .toVector
 
     val p2Buildings: Vector[PlayerCommand] = Vector(
       PlayerCommand(Tick.Zero, Player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(P2BaseTileX, P2BaseTileY))),
       PlayerCommand(Tick.Zero, Player2, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(64, 33))),
     )
 
-    val p2Workers: Vector[PlayerCommand] = (0 until InitialWorkers).map: i =>
+    val p2Workers: Vector[PlayerCommand] = Vector.tabulate(InitialWorkers): i =>
       PlayerCommand(Tick.Zero, Player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(74, 26 + i)))
-    .toVector
 
-    val p2Marines: Vector[PlayerCommand] = (0 until InitialMarines).map: i =>
+    val p2Marines: Vector[PlayerCommand] = Vector.tabulate(InitialMarines): i =>
       val x: Int = 62 + (i % SquadCols)
       val y: Int = 22 + (i / SquadCols)
       PlayerCommand(Tick.Zero, Player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(x, y)))
-    .toVector
 
-    val p2Scouts: Vector[PlayerCommand] = (0 until InitialScouts).map: i =>
+    val p2Scouts: Vector[PlayerCommand] = Vector.tabulate(InitialScouts): i =>
       PlayerCommand(Tick.Zero, Player2, CommandPayload.SpawnUnit(scoutKind, Vec2.fromInts(69 + i, 37)))
-    .toVector
 
-    val p2Tanks: Vector[PlayerCommand] = (0 until InitialTanks).map: i =>
+    val p2Tanks: Vector[PlayerCommand] = Vector.tabulate(InitialTanks): i =>
       PlayerCommand(Tick.Zero, Player2, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(62, 26 + i * 3)))
-    .toVector
 
     p1Minerals ++ p1Gas ++ p2Minerals ++ p2Gas ++ p1Expansions ++ p2Expansions ++
       p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++
