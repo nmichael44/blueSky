@@ -68,42 +68,28 @@ final class ClientCliConfigSuite extends FunSuite:
     assert(ClientCliConfig.parse(List("--inspect", "   ")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "   ")).isLeft)
 
-  test("parses --renderer fx|gl for local and networked modes and rejects invalid combinations"):
-    assertEquals(
-      ClientCliConfig.parse(List("--renderer", "gl")),
-      Right(LaunchMode.LocalSkirmish(renderer = RendererKind.OpenGl)),
-    )
-    assertEquals(
-      ClientCliConfig.parse(List("--renderer", "OpenGL", "--create", "--name", "Alice")),
-      Right(LaunchMode.HostRoom(ClientCliConfig.DefaultServerAddress, "Alice", renderer = RendererKind.OpenGl)),
-    )
-    assertEquals(
-      ClientCliConfig.parse(List("--renderer", "fx")),
-      Right(LaunchMode.LocalSkirmish(renderer = RendererKind.JavaFx)),
-    )
-    assert(ClientCliConfig.parse(List("--renderer", "vulkan")).isLeft)
-    assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--renderer", "gl")).isLeft)
+  test("rejects the removed --renderer flag"):
+    assert(ClientCliConfig.parse(List("--renderer", "gl")).isLeft)
+    assert(ClientCliConfig.parse(List("--renderer", "fx")).isLeft)
 
-  test("parses --gl-debug only together with --renderer gl"):
+  test("parses --gl-debug for local and networked modes and rejects it with replay tools"):
     assertEquals(
-      ClientCliConfig.parse(List("--renderer", "gl", "--gl-debug")),
-      Right(LaunchMode.LocalSkirmish(renderer = RendererKind.OpenGl, glDebug = true)),
+      ClientCliConfig.parse(List("--gl-debug")),
+      Right(LaunchMode.LocalSkirmish(glDebug = true)),
     )
     assertEquals(
-      ClientCliConfig.parse(List("--gl-debug", "--renderer", "gl", "--join", "ab12cd", "--name", "Bob")),
+      ClientCliConfig.parse(List("--gl-debug", "--join", "ab12cd", "--name", "Bob")),
       Right(
         LaunchMode.JoinRoom(
           ClientCliConfig.DefaultServerAddress,
           RoomCode("AB12CD"),
           "Bob",
-          renderer = RendererKind.OpenGl,
           glDebug = true,
         ),
       ),
     )
     assertEquals(LaunchMode.LocalSkirmish().glDebug, false)
-    assert(ClientCliConfig.parse(List("--gl-debug")).isLeft)
-    assert(ClientCliConfig.parse(List("--gl-debug", "--renderer", "fx")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--gl-debug")).isLeft)
+    assert(ClientCliConfig.parse(List("--inspect", "replays/match.bsrep", "--gl-debug")).isLeft)
 
 end ClientCliConfigSuite

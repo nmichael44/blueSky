@@ -8,7 +8,7 @@ import scala.util.matching.Regex
 
 /** Launches a local Relay Server + two networked clients (Alice & Bob) for one-command `sbt runAll`.
   *
-  * Extra `clientArgs` are appended to both clients' command lines, e.g. `sbt "runAll --renderer gl"`.
+  * Extra `clientArgs` are appended to both clients' command lines, e.g. `sbt "runAll --gl-debug"`.
   */
 object RunAllLauncher:
   private inline val StartupTimeoutSeconds = 20L

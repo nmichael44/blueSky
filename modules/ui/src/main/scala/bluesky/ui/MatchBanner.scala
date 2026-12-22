@@ -16,7 +16,7 @@ object BannerTone:
   inline val DrawTag = 2
 end BannerTone
 
-/** Presentation-agnostic end-of-match banner shared by the JavaFX and LWJGL clients.
+/** Presentation-agnostic end-of-match banner for the LWJGL client and future clients.
   *
   * @param message     centred banner text (e.g. `VICTORY!`)
   * @param titlePrefix compact window-title prefix including its trailing space (e.g. `[VICTORY!] `)
