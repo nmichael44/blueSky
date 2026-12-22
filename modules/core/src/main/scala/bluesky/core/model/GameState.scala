@@ -26,7 +26,7 @@ final case class GameState(
   dynamicBlocked: BitSet,
   spatialGrid: SpatialGrid,
   fogOfWar: IntMap[VisionGrid],
-  winner: Option[PlayerId],
+  outcome: MatchOutcome,
   flowFieldCache: FlowFieldCache,
 ) derives CanEqual:
   def entityCount: Int = entities.size
@@ -68,7 +68,7 @@ object GameState:
       dynamicBlocked = BitSet.empty,
       spatialGrid = SpatialGrid.Empty,
       fogOfWar = IntMap.empty,
-      winner = None,
+      outcome = MatchOutcome.Ongoing,
       flowFieldCache = FlowFieldCache.Empty,
     )
   end initial

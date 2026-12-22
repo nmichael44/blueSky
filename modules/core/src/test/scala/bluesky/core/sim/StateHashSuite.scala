@@ -70,7 +70,7 @@ final class StateHashSuite extends FunSuite:
 
     assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
 
-  test("StateHash detects differences in seed, resources, entity position, vitals, and winner"):
+  test("StateHash detects differences in seed, resources, entity position, vitals, and match outcome"):
     val base: GameState = initialPair(Seed)
     val baseHash: Long = StateHash.compute(base)
 
@@ -93,8 +93,12 @@ final class StateHashSuite extends FunSuite:
     )
     assertNotEquals(StateHash.compute(diffBuildings), baseHash)
 
-    val withWinner: GameState = base.copy(winner = Some(player1))
-    assertNotEquals(StateHash.compute(withWinner), baseHash)
+    val withWinner: GameState = base.copy(outcome = MatchOutcome.Won(player1))
+    val withOtherWinner: GameState = base.copy(outcome = MatchOutcome.Won(player2))
+    val withDraw: GameState = base.copy(outcome = MatchOutcome.Draw)
+    val outcomeHashes: Set[Long] =
+      Set(base, withWinner, withOtherWinner, withDraw).map(StateHash.compute)
+    assertEquals(outcomeHashes.size, 4)
 
     val spawnCmd: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick.Zero -> Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(3, 3)))),

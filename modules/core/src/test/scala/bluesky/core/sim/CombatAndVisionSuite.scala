@@ -125,8 +125,8 @@ final class CombatAndVisionSuite extends FunSuite:
     assertEquals(finalState.entityCount, 2)
     assertEquals(finalState.playerOf(player1).map(_.buildingCount), Some(1))
     assertEquals(finalState.playerOf(player2).map(_.buildingCount), Some(0))
-    assertEquals(finalState.winner, Some(player1))
-    assert(events.contains(GameEvent.MatchWon(player1)))
+    assertEquals(finalState.outcome, MatchOutcome.Won(player1))
+    assert(events.contains(GameEvent.MatchEnded(MatchOutcome.Won(player1))))
     assert(events.exists:
       case GameEvent.ProjectileImpacted(_, splash) => splash == Fixed.fromInt(TankSplashRadius)
       case _                                       => false
@@ -152,7 +152,7 @@ final class CombatAndVisionSuite extends FunSuite:
 
     val (finalState, _) = Simulation.runScript(freshMatch, rules, script, 140L)
     assertEquals(finalState.entityCount, 2)
-    assertEquals(finalState.winner, Some(player1))
+    assertEquals(finalState.outcome, MatchOutcome.Won(player1))
     val tankPos: Vec2 = finalState.entityOf(tankId).get.transform.position
     assert(tankPos.distanceTo(destination) <= Fixed.One, s"Expected tank near $destination, got $tankPos")
 
@@ -502,7 +502,7 @@ final class CombatAndVisionSuite extends FunSuite:
       ),
     )
     val (afterFirstDestroy, _) = Simulation.runScript(freshMatch, bldgRules, script, 3L)
-    assertEquals(afterFirstDestroy.winner, None)
+    assertEquals(afterFirstDestroy.outcome, MatchOutcome.Ongoing)
     assert(afterFirstDestroy.entityOf(EntityId(4)).isDefined)
 
     // Destroy P2's last remaining building Depot(3) -> P1 wins immediately despite P2's surviving Marine(4)
@@ -513,11 +513,11 @@ final class CombatAndVisionSuite extends FunSuite:
       ),
       bldgRules,
     )
-    assertEquals(afterAllBuildingsDestroyed.winner, Some(player1))
+    assertEquals(afterAllBuildingsDestroyed.outcome, MatchOutcome.Won(player1))
     assert(afterAllBuildingsDestroyed.entityOf(EntityId(4)).isDefined)
-    assert(events.contains(GameEvent.MatchWon(player1)))
+    assert(events.contains(GameEvent.MatchEnded(MatchOutcome.Won(player1))))
 
-  test("simultaneous destruction of both players' last buildings produces no winner"):
+  test("simultaneous destruction of both players' last buildings ends the match in an explicit Draw"):
     val baseKind: UnitKindId = UnitKinds.CommandBase
     val bldgRules: GameRules = GameRules.fromSpecs(
       Seq(
@@ -546,7 +546,17 @@ final class CombatAndVisionSuite extends FunSuite:
       ),
     )
     val (finalState, events) = Simulation.runScript(freshMatch, bldgRules, script, 3L)
-    assertEquals(finalState.winner, None)
-    assert(!events.exists(_.tag == GameEvent.MatchWonTag))
+    assertEquals(finalState.outcome, MatchOutcome.Draw)
+    assertEquals(events.filter(_.tag == GameEvent.MatchEndedTag), Vector(GameEvent.MatchEnded(MatchOutcome.Draw)))
+
+    // Draw is terminal: later ticks neither change the outcome nor re-emit MatchEnded
+    val (laterState, laterEvents) = Simulation.step(finalState, Vector.empty, bldgRules)
+    assertEquals(laterState.outcome, MatchOutcome.Draw)
+    assert(!laterEvents.exists(_.tag == GameEvent.MatchEndedTag))
+
+    // Determinism: identical script replays to a bit-identical state and event stream
+    val (replayState, replayEvents) = Simulation.runScript(freshMatch, bldgRules, script, 3L)
+    assertEquals(StateHash.compute(replayState), StateHash.compute(finalState))
+    assertEquals(replayEvents, events)
 
 end CombatAndVisionSuite

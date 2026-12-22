@@ -1036,8 +1036,7 @@ object GlClient:
     val vsyncStr: String = if vsyncEnabled then "ON" else "OFF"
     val lockStr: String = if cursorConfined then " [LOCK]" else ""
     val netStr: String = netStatus.fold("")(st => s" ${WorldPicking.formatNetBadge(st)}")
-    val endPrefix: String = state.winner.fold(""): w =>
-      if w == controlledPlayer then "[VICTORY!] " else s"[DEFEAT - P${w.value} WINS] "
+    val endPrefix: String = MatchBanner.forOutcome(state.outcome, controlledPlayer).fold("")(_.titlePrefix)
     s"$endPrefix$baseTitle | $econ | Sel:$selectedCount$modeTag | " +
       s"Fog:$fogStr | FPS:$fps | GPU waits:$gpuStalls | VSync:$vsyncStr$lockStr$netStr"
   end formatWindowTitle
