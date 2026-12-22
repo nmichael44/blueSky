@@ -1,12 +1,12 @@
-#version 330 core
+#version 460 core
 layout(location = 0) in vec2 aUnitPos;
 layout(location = 1) in vec4 aRect;
 layout(location = 2) in vec4 aColor;
 layout(location = 3) in vec4 aParams;
 
-uniform vec4 uCamera;
-uniform vec2 uViewport;
-uniform int uScreenSpace;
+layout(location = 1) uniform vec4 uCamera;
+layout(location = 2) uniform vec2 uViewport;
+layout(location = 3) uniform int uScreenSpace;
 
 out vec2 vLocal;
 out vec4 vColor;

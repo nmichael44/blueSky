@@ -1,4 +1,4 @@
-#version 330 core
+#version 460 core
 in vec2 vLocal;
 in vec4 vColor;
 in vec4 vParams;

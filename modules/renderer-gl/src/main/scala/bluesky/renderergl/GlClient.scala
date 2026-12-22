@@ -15,14 +15,14 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.{ AtomicBoolean, AtomicReference }
 import org.lwjgl.glfw.{ Callbacks, GLFWErrorCallback, GLFWVidMode }
 import org.lwjgl.glfw.GLFW.*
-import org.lwjgl.opengl.GL
-import org.lwjgl.opengl.GL33C.{ GL_MULTISAMPLE, glEnable }
+import org.lwjgl.opengl.{ GL, GLDebugMessageCallback }
+import org.lwjgl.opengl.GL46C.{ GL_MULTISAMPLE, GL_RENDERER, GL_VERSION, glEnable, glGetString }
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil.NULL
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
-/** LWJGL 3 (GLFW + OpenGL 3.3 Core) GPU-instanced RTS client consuming lock-free `RenderFrame` snapshots from CE3. */
+/** LWJGL 3 (GLFW + OpenGL 4.6 Core) GPU-instanced RTS client consuming lock-free `RenderFrame` snapshots from CE3. */
 object GlClient:
   inline val InitialWidth = 1280
   inline val InitialHeight = 820
@@ -41,8 +41,8 @@ object GlClient:
   private inline val SplashLifetimeNanos = 320_000_000L
   private inline val ToastLifetimeNanos = 2_400_000_000L
   private inline val WaitOverlayGraceNanos = 500_000_000L
-  private inline val OpenGlMajorVersion = 3
-  private inline val OpenGlMinorVersion = 3
+  private inline val OpenGlMajorVersion = 4
+  private inline val OpenGlMinorVersion = 6
   private inline val MsaaSamples = 4
   private inline val StencilBits = 8
   private inline val DragBoxOutlinePx = 2.0f
@@ -58,12 +58,13 @@ object GlClient:
     inline val PatrolTag = 1
   end ArmedTargetOrder
 
-  /** Launches the GLFW/OpenGL window and completes when the user closes it.
+  /** Launches the GLFW/OpenGL 4.6 Core window and completes when the user closes it.
     *
     * The render loop runs on a blocking-pool thread and polls a stop flag every frame, so cancelling this effect
     * (Ctrl+C, match teardown) closes the window cleanly. If a snapshot/event mirror stream fails, the window is closed
     * and the error is propagated instead of leaving a frozen frame on screen. Commands go through a sequential
-    * `Dispatcher` so they reach `submitCommand` in exactly the order the player issued them.
+    * `Dispatcher` so they reach `submitCommand` in exactly the order the player issued them. With `glDebug`, a debug
+    * context is requested and driver debug messages are printed to stderr (see `GlDebug`).
     */
   def run[F[_]: { Async as async }](
     engine: SimulationEngine[F],
@@ -74,6 +75,7 @@ object GlClient:
     networkStatus: Option[SignallingRef[F, NetworkStatus]] = None,
     initialCamera: Camera = Camera.Initial,
     windowTitle: String = DefaultWindowTitle,
+    glDebug: Boolean = false,
   ): F[Unit] =
     Dispatcher.sequential[F].use: dispatcher =>
       for
@@ -107,6 +109,7 @@ object GlClient:
               initialCamera = initialCamera,
               baseTitle = windowTitle,
               allowFogToggle = networkStatus.isEmpty,
+              glDebug = glDebug,
               submitCommand = cmd => dispatcher.unsafeRunAndForget(submitCommand(cmd)),
             ),
           ),
@@ -141,6 +144,7 @@ object GlClient:
     initialCamera: Camera,
     baseTitle: String,
     allowFogToggle: Boolean,
+    glDebug: Boolean,
     submitCommand: PlayerCommand => Unit,
   ): Unit =
     val errCallback: GLFWErrorCallback = GLFWErrorCallback.createPrint(System.err)
@@ -151,6 +155,7 @@ object GlClient:
 
     var window: Long = NULL
     var crosshairCursor: Long = NULL
+    var debugCallback: Option[GLDebugMessageCallback] = None
     var rendererOpt: Option[GlBattlefieldRenderer] = None
     var hudRendererOpt: Option[GlHudRenderer] = None
     try
@@ -163,13 +168,20 @@ object GlClient:
       glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE)
       glfwWindowHint(GLFW_SAMPLES, MsaaSamples)
       glfwWindowHint(GLFW_STENCIL_BITS, StencilBits)
+      glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, if glDebug then GLFW_TRUE else GLFW_FALSE)
 
       window = glfwCreateWindow(InitialWidth, InitialHeight, baseTitle, NULL, NULL)
-      if window == NULL then throw IllegalStateException("Failed to create GLFW OpenGL 3.3 window")
+      if window == NULL then
+        throw IllegalStateException(
+          s"Failed to create an OpenGL $OpenGlMajorVersion.$OpenGlMinorVersion Core window. The GL renderer needs a " +
+            "GPU driver with OpenGL 4.6 support (see the GLFW error above); use --renderer fx otherwise.",
+        )
 
       centerWindow(window, InitialWidth, InitialHeight)
       glfwMakeContextCurrent(window)
       GL.createCapabilities()
+      if glDebug then debugCallback = Some(GlDebug.install(System.err))
+      System.out.println(s"OpenGL ${glGetString(GL_VERSION)} | ${glGetString(GL_RENDERER)}")
       glEnable(GL_MULTISAMPLE)
 
       var vsyncEnabled: Boolean = true
@@ -923,6 +935,8 @@ object GlClient:
       if window != NULL then
         Callbacks.glfwFreeCallbacks(window)
         glfwDestroyWindow(window)
+      // Free the debug callback only once its context is gone, so the driver can no longer invoke it.
+      debugCallback.foreach(_.free())
       glfwTerminate()
       Option(glfwSetErrorCallback(null)).foreach(_.free())
   end runGlLoop

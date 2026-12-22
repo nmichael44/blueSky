@@ -3,10 +3,15 @@ package bluesky.renderergl
 import bluesky.core.world.{ StaticMap, VisionGrid }
 import bluesky.ui.{ Camera, MinimapRect }
 import java.nio.ByteBuffer
-import org.lwjgl.opengl.GL33C.*
+import org.lwjgl.opengl.GL46C.*
 import org.lwjgl.system.MemoryUtil
 
-/** OpenGL 3.3 Core GPU renderer drawing procedural terrain, batched SDF instances, and smooth Fog of War. */
+/** OpenGL 4.6 Core GPU renderer drawing procedural terrain, batched SDF instances, and smooth Fog of War.
+  *
+  * Uses Direct State Access throughout: objects are created with `glCreate*` and edited by name
+  * (`glNamedBufferStorage`, `glTextureSubImage2D`, `glVertexArray*`, `glProgramUniform*`), so correctness never
+  * depends on what happens to be bound. Binds remain only where drawing requires them (program, VAO, texture unit).
+  */
 final class GlBattlefieldRenderer private (
   mapWidth: Int,
   mapHeight: Int,
@@ -19,17 +24,6 @@ final class GlBattlefieldRenderer private (
   instanceRing: InstanceRingBuffer,
   terrainTex: Int,
   fogTex: Int,
-  terrainMapSizeLoc: Int,
-  terrainCameraLoc: Int,
-  terrainViewportLoc: Int,
-  terrainTexLoc: Int,
-  spriteCameraLoc: Int,
-  spriteViewportLoc: Int,
-  spriteScreenSpaceLoc: Int,
-  fogMapSizeLoc: Int,
-  fogCameraLoc: Int,
-  fogViewportLoc: Int,
-  fogTexLoc: Int,
 ):
   import GlBattlefieldRenderer.*
 
@@ -52,9 +46,8 @@ final class GlBattlefieldRenderer private (
   def updateFogIfNeeded(tick: Long, vision: VisionGrid): Unit =
     if tick != lastFogTick then
       FogTextureData.writeIntoBuffer(vision, fogScratch, fogBuffer)
-      glBindTexture(GL_TEXTURE_2D, fogTex)
       glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, mapWidth, mapHeight, GL_RED, GL_UNSIGNED_BYTE, fogBuffer)
+      glTextureSubImage2D(fogTex, 0, 0, 0, mapWidth, mapHeight, GL_RED, GL_UNSIGNED_BYTE, fogBuffer)
       lastFogTick = tick
   end updateFogIfNeeded
 
@@ -86,24 +79,19 @@ final class GlBattlefieldRenderer private (
     val camY: Float = camera.originY.toFloat
     val camScale: Float = camera.pixelsPerTile.toFloat
 
-    // Stream every batch of this frame into its own ring region with a single map (waits only if the GPU is behind).
+    // Stream every batch of this frame into its ring region (waits only if the GPU is behind), then attach the
+    // ring's current buffer: it changes when the ring grows, and re-attaching costs one call.
     frameBatches(WorldBatchIndex) = worldBatch
     frameBatches(OverlayBatchIndex) = overlayBatch
     frameBatches(MinimapBatchIndex) = minimapBatch
     instanceRing.uploadFrame(frameBatches)
+    glVertexArrayVertexBuffer(quadVao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
 
     glBindVertexArray(quadVao)
 
     // Pass 1: Procedural terrain with high-ground elevation shadows & ramps (1 quad)
     glDisable(GL_BLEND)
-    glUseProgram(terrainProgram)
-    glUniform2f(terrainMapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
-    glUniform4f(terrainCameraLoc, camX, camY, camScale, 0.0f)
-    glUniform2f(terrainViewportLoc, vw, vh)
-    glActiveTexture(GL_TEXTURE0)
-    glBindTexture(GL_TEXTURE_2D, terrainTex)
-    glUniform1i(terrainTexLoc, 0)
-    glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
+    drawMapQuad(terrainProgram, terrainTex, camX, camY, camScale, vw, vh)
 
     // Pass 2: Single-draw-call GPU-instanced SDF resources, buildings, units, bars, order lines & VFX
     glEnable(GL_BLEND)
@@ -111,15 +99,7 @@ final class GlBattlefieldRenderer private (
     drawInstancedBatch(worldBatch, WorldBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 0)
 
     // Pass 3: Smooth multi-tap GPU Fog of War shader
-    if fogEnabled then
-      glUseProgram(fogProgram)
-      glUniform2f(fogMapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
-      glUniform4f(fogCameraLoc, camX, camY, camScale, 0.0f)
-      glUniform2f(fogViewportLoc, vw, vh)
-      glActiveTexture(GL_TEXTURE0)
-      glBindTexture(GL_TEXTURE_2D, fogTex)
-      glUniform1i(fogTexLoc, 0)
-      glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
+    if fogEnabled then drawMapQuad(fogProgram, fogTex, camX, camY, camScale, vw, vh)
 
     // Pass 4: Screen-space overlays (drag selection box & minimap dark backing)
     drawInstancedBatch(overlayBatch, OverlayBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 1)
@@ -130,26 +110,11 @@ final class GlBattlefieldRenderer private (
     val mmOriginY: Float = (-minimapRect.mapY / minimapRect.pxPerTile).toFloat
 
     glDisable(GL_BLEND)
-    glUseProgram(terrainProgram)
-    glUniform2f(terrainMapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
-    glUniform4f(terrainCameraLoc, mmOriginX, mmOriginY, mmScale, 0.0f)
-    glUniform2f(terrainViewportLoc, vw, vh)
-    glActiveTexture(GL_TEXTURE0)
-    glBindTexture(GL_TEXTURE_2D, terrainTex)
-    glUniform1i(terrainTexLoc, 0)
-    glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
+    drawMapQuad(terrainProgram, terrainTex, mmOriginX, mmOriginY, mmScale, vw, vh)
 
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    if fogEnabled then
-      glUseProgram(fogProgram)
-      glUniform2f(fogMapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
-      glUniform4f(fogCameraLoc, mmOriginX, mmOriginY, mmScale, 0.0f)
-      glUniform2f(fogViewportLoc, vw, vh)
-      glActiveTexture(GL_TEXTURE0)
-      glBindTexture(GL_TEXTURE_2D, fogTex)
-      glUniform1i(fogTexLoc, 0)
-      glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
+    if fogEnabled then drawMapQuad(fogProgram, fogTex, mmOriginX, mmOriginY, mmScale, vw, vh)
 
     drawInstancedBatch(minimapBatch, MinimapBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 1)
 
@@ -157,6 +122,24 @@ final class GlBattlefieldRenderer private (
     // Fence after the last draw reading this frame's region, so the ring knows when it may be rewritten.
     instanceRing.endFrame()
   end renderFrame
+
+  /** Draws one map-sized quad (terrain or fog program) sampling `texture` with the given camera projection. */
+  private def drawMapQuad(
+    program: Int,
+    texture: Int,
+    camX: Float,
+    camY: Float,
+    camScale: Float,
+    vw: Float,
+    vh: Float,
+  ): Unit =
+    glProgramUniform2f(program, MapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
+    glProgramUniform4f(program, CameraLoc, camX, camY, camScale, 0.0f)
+    glProgramUniform2f(program, ViewportLoc, vw, vh)
+    glBindTextureUnit(MapTextureUnit, texture)
+    glUseProgram(program)
+    glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
+  end drawMapQuad
 
   private def drawInstancedBatch(
     batch: InstanceBatch,
@@ -169,15 +152,13 @@ final class GlBattlefieldRenderer private (
     screenSpace: Int,
   ): Unit =
     if batch.count > 0 then
-      // GL 3.3 has no base-instance draw, so point the per-instance attributes at this batch's slice of the ring.
-      glBindBuffer(GL_ARRAY_BUFFER, instanceRing.vbo)
-      bindInstanceAttributes(instanceRing.offsetOf(batchIndex))
-
+      glProgramUniform4f(spriteProgram, CameraLoc, camX, camY, camScale, 0.0f)
+      glProgramUniform2f(spriteProgram, ViewportLoc, vw, vh)
+      glProgramUniform1i(spriteProgram, ScreenSpaceLoc, screenSpace)
       glUseProgram(spriteProgram)
-      glUniform4f(spriteCameraLoc, camX, camY, camScale, 0.0f)
-      glUniform2f(spriteViewportLoc, vw, vh)
-      glUniform1i(spriteScreenSpaceLoc, screenSpace)
-      glDrawElementsInstanced(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L, batch.count)
+      // `baseinstance` offsets only the per-instance (divisor 1) attributes: this batch's slice of the ring.
+      val baseInstance: Int = instanceRing.baseInstanceOf(batchIndex)
+      glDrawElementsInstancedBaseInstance(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L, batch.count, baseInstance)
   end drawInstancedBatch
 
   /** Releases all OpenGL objects and off-heap LWJGL memory buffers. */
@@ -197,20 +178,26 @@ final class GlBattlefieldRenderer private (
 end GlBattlefieldRenderer
 
 object GlBattlefieldRenderer:
+  // Vertex attribute locations (match `layout(location = N) in` in the shaders)
+  private inline val CornerAttrib = 0
   private inline val RectAttrib = 1
   private inline val ColorAttrib = 2
   private inline val ParamsAttrib = 3
+  // Vertex buffer binding points on the VAO: quad corners per vertex, instance data per instance
+  private inline val QuadBinding = 0
+  private inline val InstanceBinding = 1
+  // Explicit uniform locations / sampler bindings (match `layout(location|binding = N) uniform` in the shaders)
+  private inline val MapSizeLoc = 0
+  private inline val CameraLoc = 1
+  private inline val ViewportLoc = 2
+  private inline val ScreenSpaceLoc = 3
+  private inline val MapTextureUnit = 0
+
+  private inline val CornerComponents = 2
+  private inline val CornerStrideBytes = 8
   private inline val Vec4Components = 4
   private inline val Vec4Bytes = 16
   private inline val InitialInstancesPerFrame = 4096
-
-  /** Points the three per-instance `vec4` attributes (aRect, aColor, aParams) at `byteOffset` in the bound buffer. */
-  private def bindInstanceAttributes(byteOffset: Long): Unit =
-    val stride: Int = InstanceBatch.BytesPerInstance
-    glVertexAttribPointer(RectAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 0L * Vec4Bytes)
-    glVertexAttribPointer(ColorAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 1L * Vec4Bytes)
-    glVertexAttribPointer(ParamsAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 2L * Vec4Bytes)
-  end bindInstanceAttributes
 
   private val QuadVertices: Array[Float] = Array(
     -1.0f, -1.0f,
@@ -225,57 +212,40 @@ object GlBattlefieldRenderer:
     val spriteProg: Int = GlShaders.compileProgram(GlShaders.SpriteVert, GlShaders.SpriteFrag, "sprite")
     val fogProg: Int = GlShaders.compileProgram(GlShaders.FogVert, GlShaders.FogFrag, "fog")
 
-    val vao: Int = glGenVertexArrays()
-    glBindVertexArray(vao)
+    // Immutable static geometry: flags = 0 means "never written by the CPU again".
+    val quadVbo: Int = glCreateBuffers()
+    glNamedBufferStorage(quadVbo, QuadVertices, 0)
+    val quadEbo: Int = glCreateBuffers()
+    glNamedBufferStorage(quadEbo, QuadIndices, 0)
 
-    val quadVbo: Int = glGenBuffers()
-    glBindBuffer(GL_ARRAY_BUFFER, quadVbo)
-    glBufferData(GL_ARRAY_BUFFER, QuadVertices, GL_STATIC_DRAW)
-    glEnableVertexAttribArray(0)
-    glVertexAttribPointer(0, 2, GL_FLOAT, false, 8, 0L)
-
-    val quadEbo: Int = glGenBuffers()
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, quadEbo)
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, QuadIndices, GL_STATIC_DRAW)
-
-    // Per-instance attributes advance once per instance (divisor 1); offsets are re-pointed per batch at draw time.
     val instanceRing: InstanceRingBuffer = InstanceRingBuffer.create(InitialInstancesPerFrame)
-    bindInstanceAttributes(0L)
-    glEnableVertexAttribArray(RectAttrib)
-    glVertexAttribDivisor(RectAttrib, 1)
-    glEnableVertexAttribArray(ColorAttrib)
-    glVertexAttribDivisor(ColorAttrib, 1)
-    glEnableVertexAttribArray(ParamsAttrib)
-    glVertexAttribDivisor(ParamsAttrib, 1)
 
-    glBindVertexArray(0)
+    // The VAO describes the vertex format once; buffers are attached to binding points by name.
+    val vao: Int = glCreateVertexArrays()
+    glVertexArrayElementBuffer(vao, quadEbo)
 
-    // Static RGBA8 terrain texture (GL_NEAREST exact tile lookup)
-    val terrainTex: Int = glGenTextures()
-    glBindTexture(GL_TEXTURE_2D, terrainTex)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    glVertexArrayVertexBuffer(vao, QuadBinding, quadVbo, 0L, CornerStrideBytes)
+    glEnableVertexArrayAttrib(vao, CornerAttrib)
+    glVertexArrayAttribFormat(vao, CornerAttrib, CornerComponents, GL_FLOAT, false, 0)
+    glVertexArrayAttribBinding(vao, CornerAttrib, QuadBinding)
+
+    glVertexArrayVertexBuffer(vao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
+    glVertexArrayBindingDivisor(vao, InstanceBinding, 1) // advance once per instance, not per vertex
+    defineInstanceAttrib(vao, RectAttrib, 0)
+    defineInstanceAttrib(vao, ColorAttrib, 1)
+    defineInstanceAttrib(vao, ParamsAttrib, 2)
+
+    val terrainTex: Int = createMapTexture(map, GL_RGBA8, GL_NEAREST)
     val terrainBuf: ByteBuffer = MemoryUtil.memAlloc(map.width * map.height * TerrainData.ChannelsPerTile)
     try
       TerrainData.writeIntoBuffer(map, terrainBuf)
       glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, map.width, map.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, terrainBuf)
+      glTextureSubImage2D(terrainTex, 0, 0, 0, map.width, map.height, GL_RGBA, GL_UNSIGNED_BYTE, terrainBuf)
     finally MemoryUtil.memFree(terrainBuf)
 
-    // Dynamic R8 Fog of War texture (GL_LINEAR for smooth GPU transitions)
-    val fogTex: Int = glGenTextures()
-    glBindTexture(GL_TEXTURE_2D, fogTex)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
-    val zeroFog: ByteBuffer = MemoryUtil.memCalloc(map.width * map.height)
-    try
-      glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, map.width, map.height, 0, GL_RED, GL_UNSIGNED_BYTE, zeroFog)
-    finally MemoryUtil.memFree(zeroFog)
+    // GL_LINEAR for smooth fog edges; cleared to 0 (Unexplored) on the GPU, no zeroed CPU buffer needed.
+    val fogTex: Int = createMapTexture(map, GL_R8, GL_LINEAR)
+    glClearTexImage(fogTex, 0, GL_RED, GL_UNSIGNED_BYTE, null: ByteBuffer | Null)
 
     new GlBattlefieldRenderer(
       mapWidth = map.width,
@@ -289,18 +259,25 @@ object GlBattlefieldRenderer:
       instanceRing = instanceRing,
       terrainTex = terrainTex,
       fogTex = fogTex,
-      terrainMapSizeLoc = glGetUniformLocation(terrainProg, "uMapSize"),
-      terrainCameraLoc = glGetUniformLocation(terrainProg, "uCamera"),
-      terrainViewportLoc = glGetUniformLocation(terrainProg, "uViewport"),
-      terrainTexLoc = glGetUniformLocation(terrainProg, "uTerrainTex"),
-      spriteCameraLoc = glGetUniformLocation(spriteProg, "uCamera"),
-      spriteViewportLoc = glGetUniformLocation(spriteProg, "uViewport"),
-      spriteScreenSpaceLoc = glGetUniformLocation(spriteProg, "uScreenSpace"),
-      fogMapSizeLoc = glGetUniformLocation(fogProg, "uMapSize"),
-      fogCameraLoc = glGetUniformLocation(fogProg, "uCamera"),
-      fogViewportLoc = glGetUniformLocation(fogProg, "uViewport"),
-      fogTexLoc = glGetUniformLocation(fogProg, "uFogTex"),
     )
   end create
+
+  /** Declares per-instance `vec4` attribute `attrib` as the `vec4Index`-th vec4 of each 48-byte instance record. */
+  private def defineInstanceAttrib(vao: Int, attrib: Int, vec4Index: Int): Unit =
+    glEnableVertexArrayAttrib(vao, attrib)
+    glVertexArrayAttribFormat(vao, attrib, Vec4Components, GL_FLOAT, false, vec4Index * Vec4Bytes)
+    glVertexArrayAttribBinding(vao, attrib, InstanceBinding)
+  end defineInstanceAttrib
+
+  /** Creates an immutable 1-texel-per-tile map texture with the given internal format and filter. */
+  private def createMapTexture(map: StaticMap, internalFormat: Int, filter: Int): Int =
+    val tex: Int = glCreateTextures(GL_TEXTURE_2D)
+    glTextureParameteri(tex, GL_TEXTURE_MIN_FILTER, filter)
+    glTextureParameteri(tex, GL_TEXTURE_MAG_FILTER, filter)
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    glTextureParameteri(tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    glTextureStorage2D(tex, 1, internalFormat, map.width, map.height)
+    tex
+  end createMapTexture
 
 end GlBattlefieldRenderer
