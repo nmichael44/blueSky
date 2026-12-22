@@ -12,7 +12,7 @@ import scala.collection.immutable.IntMap
 final class InstanceBatchAndPackerSuite extends FunSuite:
   private inline val Tol = 1e-4
 
-  test("InstanceBatch grows automatically, packs oriented lines, and copies into FloatBuffer"):
+  test("InstanceBatch grows automatically, packs oriented lines, and appends into FloatBuffer"):
     val batch: InstanceBatch = new InstanceBatch(initialCapacity = 16)
     var i: Int = 0
     while i < 20 do
@@ -30,9 +30,15 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     assertEqualsDouble(batch.rawFloatAt(lineBase + 3).toDouble, 0.1, Tol)
     assertEqualsDouble(batch.rawFloatAt(lineBase + 9).toDouble, InstanceBatch.LineBeamShape.toDouble, Tol)
 
-    val buf: FloatBuffer = FloatBuffer.allocate(batch.floatCount)
-    batch.copyTo(buf)
-    assertEquals(buf.remaining(), batch.floatCount)
+    // Two batches appended back-to-back, as InstanceRingBuffer does into a mapped region.
+    val second: InstanceBatch = new InstanceBatch(initialCapacity = 16)
+    second.push(7f, 8f, 0.5f, 0.5f, 1f, 0f, 0f, 1f, 0f, InstanceBatch.ScoutShape, 0f, 0f)
+    val buf: FloatBuffer = FloatBuffer.allocate(batch.floatCount + second.floatCount)
+    batch.appendTo(buf)
+    assertEquals(buf.position(), batch.floatCount)
+    second.appendTo(buf)
+    assertEquals(buf.position(), batch.floatCount + second.floatCount)
+    assertEqualsDouble(buf.get(batch.floatCount).toDouble, 7.0, Tol)
 
   test("InstanceBatch.shapeIdFor maps every SpriteKind without falling back"):
     assertEquals(InstanceBatch.shapeIdFor(SpriteKind.Worker), InstanceBatch.WorkerShape)

@@ -61,6 +61,7 @@ object JavaFxClient:
   private inline val OverlayBannerH = 68.0
   private inline val OverlayTextOffsetX = 240.0
   private inline val OverlayTextOffsetY = 8.0
+  private inline val FogToggleDisabledMessage = "Fog toggle is disabled in multiplayer"
 
   private final case class VisualTracer(fromX: Double, fromY: Double, toX: Double, toY: Double, expiresAt: Long)
   private final case class VisualSplash(
@@ -123,7 +124,8 @@ object JavaFxClient:
     initialCamera: Camera = Camera.Initial,
     windowTitle: String = DefaultWindowTitle,
   ): F[Unit] =
-    Dispatcher.parallel[F].use: dispatcher =>
+    // Sequential so commands reach `submitCommand` in exactly the order the player issued them.
+    Dispatcher.sequential[F].use: dispatcher =>
       for
         spriteKinds <- async.delay(SpriteKind.resolveAll(rules, SpriteKind.DefaultCatalog))
         initialFrame <- engine.snapshots.get
@@ -175,6 +177,7 @@ object JavaFxClient:
             tickDurationNanos = tickDurationNanos,
             initialCamera = initialCamera,
             windowTitle = windowTitle,
+            allowFogToggle = networkStatus.isEmpty,
             submitCommand = cmd => dispatcher.unsafeRunAndForget(submitCommand(cmd)),
             onWindowClosed = () => dispatcher.unsafeRunAndForget(closed.complete(()).void),
           ),
@@ -196,6 +199,7 @@ object JavaFxClient:
     tickDurationNanos: Long,
     initialCamera: Camera,
     windowTitle: String,
+    allowFogToggle: Boolean,
     submitCommand: PlayerCommand => Unit,
     onWindowClosed: () => Unit,
   ): Unit =
@@ -347,7 +351,8 @@ object JavaFxClient:
           pressedKeys += key
           val state: GameState = latestFrameRef.get().nn.current
           if key == KeyCode.F then
-            fogEnabled = !fogEnabled
+            if allowFogToggle then fogEnabled = !fogEnabled
+            else showToast(FogToggleDisabledMessage)
           else if key == KeyCode.ESCAPE then
             armedTargetOrder = None
             pendingBuildKind = None
@@ -779,7 +784,7 @@ object JavaFxClient:
       cursorScreen,
       timeSeconds,
     )
-    drawOrderLines(gc, camera, frame, alpha, selected)
+    drawOrderLines(gc, camera, frame, controlledPlayer, visionOpt, alpha, selected)
     drawUnits(
       gc,
       camera,
@@ -808,7 +813,7 @@ object JavaFxClient:
       timeSeconds,
       airLayer = true,
     )
-    drawCombatVfx(gc, camera, frame.current, tracers, splashes, nowSys)
+    drawCombatVfx(gc, camera, frame.current, visionOpt, tracers, splashes, nowSys)
     if visionOpt.isDefined then drawFogOfWar(gc, camera, rules.map, textures)
 
     dragBox.foreach:
@@ -888,6 +893,8 @@ object JavaFxClient:
     gc: GraphicsContext,
     camera: Camera,
     frame: RenderFrame,
+    controlledPlayer: PlayerId,
+    visionOpt: Option[VisionGrid],
     alpha: Double,
     selected: Set[EntityId],
   ): Unit =
@@ -928,7 +935,14 @@ object JavaFxClient:
                 prevSy = nextSy
               case UnitOrder.AttackTag =>
                 val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
-                frame.current.entityOf(targetId).foreach: targetBase =>
+                val visibleTarget: Option[EntityBase] = frame.current.entityOf(targetId).filter: targetBase =>
+                  targetBase.owner == controlledPlayer ||
+                    FogFilter.isPointVisible(
+                      visionOpt,
+                      targetBase.transform.position.x.toDouble,
+                      targetBase.transform.position.y.toDouble,
+                    )
+                visibleTarget.foreach: targetBase =>
                   gc.setStroke(AttackOrderLineColor)
                   val tPos: Vec2 = targetBase.transform.position
                   val (nextSx, nextSy) = camera.worldToScreen(tPos.x.toDouble, tPos.y.toDouble)
@@ -1136,26 +1150,32 @@ object JavaFxClient:
     gc: GraphicsContext,
     camera: Camera,
     state: GameState,
+    visionOpt: Option[VisionGrid],
     tracers: Vector[VisualTracer],
     splashes: Vector[VisualSplash],
     nowSys: Long,
   ): Unit =
     tracers.foreach: t =>
-      val (x0, y0) = camera.worldToScreen(t.fromX, t.fromY)
-      val (x1, y1) = camera.worldToScreen(t.toX, t.toY)
-      SpriteRenderer.drawTracer(gc, x0, y0, x1, y1)
+      if FogFilter.isSegmentVisible(visionOpt, t.fromX, t.fromY, t.toX, t.toY) then
+        val (x0, y0) = camera.worldToScreen(t.fromX, t.fromY)
+        val (x1, y1) = camera.worldToScreen(t.toX, t.toY)
+        SpriteRenderer.drawTracer(gc, x0, y0, x1, y1)
 
     state.projectiles.values.foreach: proj =>
-      val (sx, sy) = camera.worldToScreen(proj.position.x.toDouble, proj.position.y.toDouble)
-      val (tx, ty) = camera.worldToScreen(proj.targetPos.x.toDouble, proj.targetPos.y.toDouble)
-      SpriteRenderer.drawProjectile(gc, sx, sy, tx, ty, camera.pixelsPerTile)
+      val px: Double = proj.position.x.toDouble
+      val py: Double = proj.position.y.toDouble
+      if FogFilter.isPointVisible(visionOpt, px, py) then
+        val (sx, sy) = camera.worldToScreen(px, py)
+        val (tx, ty) = camera.worldToScreen(proj.targetPos.x.toDouble, proj.targetPos.y.toDouble)
+        SpriteRenderer.drawProjectile(gc, sx, sy, tx, ty, camera.pixelsPerTile)
 
     splashes.foreach: s =>
-      val (sx, sy) = camera.worldToScreen(s.x, s.y)
-      val rPx: Double = s.radiusTiles * camera.pixelsPerTile
-      val duration: Double = math.max(1.0, (s.expiresAt - s.startedAt).toDouble)
-      val progress: Double = (nowSys - s.startedAt).toDouble / duration
-      SpriteRenderer.drawSplash(gc, sx, sy, rPx, progress)
+      if FogFilter.isPointVisible(visionOpt, s.x, s.y) then
+        val (sx, sy) = camera.worldToScreen(s.x, s.y)
+        val rPx: Double = s.radiusTiles * camera.pixelsPerTile
+        val duration: Double = math.max(1.0, (s.expiresAt - s.startedAt).toDouble)
+        val progress: Double = (nowSys - s.startedAt).toDouble / duration
+        SpriteRenderer.drawSplash(gc, sx, sy, rPx, progress)
   end drawCombatVfx
 
   private def drawFogOfWar(

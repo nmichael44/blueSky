@@ -4,7 +4,7 @@ import bluesky.core.math.Vec2
 import bluesky.core.model.*
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.{ CommandCard, HeadingCache, Interpolation, SpriteKind }
+import bluesky.ui.{ CommandCard, FogFilter, HeadingCache, Interpolation, SpriteKind }
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
@@ -31,7 +31,7 @@ object BattlefieldPacker:
   private inline val GhostAlpha = 0.55f
   private inline val RingStrokeUnit = 0.18f
   private inline val RingStrokeSplash = 0.14f
-  private inline val BorderStrokeBuilding = 0.06f
+  private inline val BorderStrokeBuildingTiles = 0.09f
 
   private final case class Rgb(r: Float, g: Float, b: Float)
   private final case class ShadowStyle(offsetX: Float, offsetY: Float, alpha: Float)
@@ -68,10 +68,10 @@ object BattlefieldPacker:
     packResources(batch, state, timeSeconds)
     packBuildings(batch, state, spriteKinds, controlledPlayer, visionOpt, selected, timeSeconds)
     packPlacementPreview(batch, state, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorWorld, timeSeconds)
-    packOrderLines(batch, frame, alpha, selected, timeSeconds)
+    packOrderLines(batch, frame, controlledPlayer, visionOpt, alpha, selected, timeSeconds)
     packUnits(batch, frame, spriteKinds, controlledPlayer, visionOpt, selected, alpha, timeSeconds, headings, false)
     packUnits(batch, frame, spriteKinds, controlledPlayer, visionOpt, selected, alpha, timeSeconds, headings, true)
-    packCombatVfx(batch, state, tracers, splashes, nowNanos, timeSeconds)
+    packCombatVfx(batch, frame, visionOpt, alpha, tracers, splashes, nowNanos, timeSeconds)
   end pack
 
   private def isVisibleTo(base: EntityBase, controlledPlayer: PlayerId, visionOpt: Option[VisionGrid]): Boolean =
@@ -193,7 +193,7 @@ object BattlefieldPacker:
             0.95f,
             0.0f,
             InstanceBatch.HollowRectShape,
-            BorderStrokeBuilding,
+            BorderStrokeBuildingTiles,
             timeSeconds,
           )
 
@@ -265,6 +265,8 @@ object BattlefieldPacker:
   private def packOrderLines(
     batch: InstanceBatch,
     frame: RenderFrame,
+    controlledPlayer: PlayerId,
+    visionOpt: Option[VisionGrid],
     alpha: Double,
     selected: Set[EntityId],
     timeSeconds: Float,
@@ -326,7 +328,7 @@ object BattlefieldPacker:
                 prevY = ny
               case UnitOrder.AttackTag =>
                 val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
-                state.entityOf(targetId).foreach: targetBase =>
+                state.entityOf(targetId).filter(isVisibleTo(_, controlledPlayer, visionOpt)).foreach: targetBase =>
                   val nx: Float = targetBase.transform.position.x.toFloat
                   val ny: Float = targetBase.transform.position.y.toFloat
                   batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.35f, 0.35f, 0.78f, 0.0f, timeSeconds)
@@ -424,42 +426,48 @@ object BattlefieldPacker:
 
   private def packCombatVfx(
     batch: InstanceBatch,
-    state: GameState,
+    frame: RenderFrame,
+    visionOpt: Option[VisionGrid],
+    alpha: Double,
     tracers: Vector[GlTracer],
     splashes: Vector[GlSplash],
     nowNanos: Long,
     timeSeconds: Float,
   ): Unit =
     tracers.foreach: t =>
-      batch.pushLine(t.fromX, t.fromY, t.toX, t.toY, TracerThickness, 1.0f, 0.92f, 0.48f, 0.95f, 1.0f, timeSeconds)
+      if FogFilter.isSegmentVisible(visionOpt, t.fromX, t.fromY, t.toX, t.toY) then
+        batch.pushLine(t.fromX, t.fromY, t.toX, t.toY, TracerThickness, 1.0f, 0.92f, 0.48f, 0.95f, 1.0f, timeSeconds)
 
-    state.projectiles.valuesIterator.foreach: proj =>
-      val sx: Float = proj.position.x.toFloat
-      val sy: Float = proj.position.y.toFloat
-      val tx: Float = proj.targetPos.x.toFloat
-      val ty: Float = proj.targetPos.y.toFloat
-      val heading: Float = math.atan2((ty - sy).toDouble, (tx - sx).toDouble).toFloat
-      batch.push(
-        sx,
-        sy,
-        ProjectileRadiusTiles * 1.4f,
-        ProjectileRadiusTiles,
-        1.0f,
-        0.65f,
-        0.22f,
-        1.0f,
-        heading,
-        InstanceBatch.ProjectileShape,
-        1.0f,
-        timeSeconds,
-      )
+    frame.current.projectiles.foreach: (rawId, proj) =>
+      val (sxD, syD) = Interpolation.interpolatedProjectilePosition(rawId, proj, frame, alpha)
+      if FogFilter.isPointVisible(visionOpt, sxD, syD) then
+        val sx: Float = sxD.toFloat
+        val sy: Float = syD.toFloat
+        val tx: Float = proj.targetPos.x.toFloat
+        val ty: Float = proj.targetPos.y.toFloat
+        val heading: Float = math.atan2((ty - sy).toDouble, (tx - sx).toDouble).toFloat
+        batch.push(
+          sx,
+          sy,
+          ProjectileRadiusTiles * 1.4f,
+          ProjectileRadiusTiles,
+          1.0f,
+          0.65f,
+          0.22f,
+          1.0f,
+          heading,
+          InstanceBatch.ProjectileShape,
+          1.0f,
+          timeSeconds,
+        )
 
     splashes.foreach: s =>
-      val span: Float = math.max(1L, s.expiresAtNanos - s.startedAtNanos).toFloat
-      val progress: Float = Math.clamp((nowNanos - s.startedAtNanos).toFloat / span, 0.0f, 1.0f)
-      val r: Float = s.radiusTiles * (0.35f + 0.65f * progress)
-      val alpha: Float = (1.0f - progress) * 0.9f
-      batch.push(s.x, s.y, r, r, 1.0f, 0.56f, 0.18f, alpha, 0.0f, InstanceBatch.RingShape, RingStrokeSplash, progress)
+      if FogFilter.isPointVisible(visionOpt, s.x, s.y) then
+        val span: Float = math.max(1L, s.expiresAtNanos - s.startedAtNanos).toFloat
+        val progress: Float = Math.clamp((nowNanos - s.startedAtNanos).toFloat / span, 0.0f, 1.0f)
+        val r: Float = s.radiusTiles * (0.35f + 0.65f * progress)
+        val fade: Float = (1.0f - progress) * 0.9f
+        batch.push(s.x, s.y, r, r, 1.0f, 0.56f, 0.18f, fade, 0.0f, InstanceBatch.RingShape, RingStrokeSplash, progress)
   end packCombatVfx
 
   private def packBar(

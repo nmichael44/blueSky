@@ -103,7 +103,6 @@ object MinimapPacker:
     val (rx1, ry1) = Minimap.worldToMinimap(Math.clamp(vw1, 0.0, mapW), Math.clamp(vh1, 0.0, mapH), rect)
     val hw: Float = math.max(1.0f, ((rx1 - rx0) * 0.5).toFloat)
     val hh: Float = math.max(1.0f, ((ry1 - ry0) * 0.5).toFloat)
-    val strokeNorm: Float = ViewportStrokePx / math.max(1.0f, math.min(hw, hh))
     batch.push(
       ((rx0 + rx1) * 0.5).toFloat,
       ((ry0 + ry1) * 0.5).toFloat,
@@ -115,7 +114,7 @@ object MinimapPacker:
       0.94f,
       0.0f,
       InstanceBatch.HollowRectShape,
-      strokeNorm,
+      ViewportStrokePx,
       0.0f,
     )
   end pack

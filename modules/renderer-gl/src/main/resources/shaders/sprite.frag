@@ -2,6 +2,7 @@
 in vec2 vLocal;
 in vec4 vColor;
 in vec4 vParams;
+in vec2 vHalfSize;
 out vec4 FragColor;
 
 float sdBox(vec2 p, vec2 b) {
@@ -44,6 +45,10 @@ void main() {
   float p2 = vParams.w;
   vec2 p = vLocal;
   float aa = max(length(fwidth(p)), 0.02);
+  // Un-normalized local position (world tiles or screen px) so strokes stay uniform on non-square quads.
+  // Derivatives are taken here, outside the per-shape switch, so they are well defined.
+  vec2 pScaled = p * vHalfSize;
+  float aaScaled = max(length(fwidth(pScaled)) * 0.5, 1e-4);
 
   vec3 team = vColor.rgb;
   vec3 darkTeam = team * 0.52;
@@ -256,10 +261,11 @@ void main() {
       return;
     }
     case 15: {
-      // HollowRect (building selection / drag-box outline)
-      float thick = max(p1, 0.03);
-      float d = abs(sdBox(p, vec2(1.0 - thick * 0.5))) - thick * 0.5;
-      float m = aaMask(d, aa);
+      // HollowRect (building selection / drag-box / minimap viewport outline).
+      // p1 = stroke width in the batch's units (world tiles or screen px), uniform on all four sides.
+      float thick = min(max(p1, 1e-3), min(vHalfSize.x, vHalfSize.y));
+      float d = abs(sdBox(pScaled, vHalfSize - vec2(thick * 0.5))) - thick * 0.5;
+      float m = aaMask(d, aaScaled);
       if (m <= 0.005) discard;
       FragColor = vec4(vColor.rgb, vColor.a * m);
       return;

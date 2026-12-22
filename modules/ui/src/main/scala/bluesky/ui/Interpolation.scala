@@ -1,6 +1,6 @@
 package bluesky.ui
 
-import bluesky.core.model.EntityBase
+import bluesky.core.model.{ EntityBase, Projectile }
 import bluesky.engine.RenderFrame
 
 /** Pure linear interpolation helpers bridging 20 Hz simulation ticks to 60–144 FPS rendering. */
@@ -34,5 +34,23 @@ object Interpolation:
       case None =>
         (currX, currY)
   end interpolatedPosition
+
+  /** Interpolates a projectile between its previous and current tick positions (current only if newly spawned). */
+  def interpolatedProjectilePosition(
+    projectileId: Int,
+    curr: Projectile,
+    frame: RenderFrame,
+    alpha: Double,
+  ): (Double, Double) =
+    val currX: Double = curr.position.x.toDouble
+    val currY: Double = curr.position.y.toDouble
+    frame.previous.projectiles.get(projectileId) match
+      case Some(prev) =>
+        val prevX: Double = prev.position.x.toDouble
+        val prevY: Double = prev.position.y.toDouble
+        (prevX + (currX - prevX) * alpha, prevY + (currY - prevY) * alpha)
+      case None =>
+        (currX, currY)
+  end interpolatedProjectilePosition
 
 end Interpolation
