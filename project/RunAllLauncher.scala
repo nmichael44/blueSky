@@ -6,7 +6,10 @@ import java.nio.file.Path
 import java.util.concurrent.{ CompletableFuture, TimeUnit }
 import scala.util.matching.Regex
 
-/** Launches a local Relay Server + two networked JavaFX clients (Alice & Bob) for one-command `sbt runAll`. */
+/** Launches a local Relay Server + two networked clients (Alice & Bob) for one-command `sbt runAll`.
+  *
+  * Extra `clientArgs` are appended to both clients' command lines, e.g. `sbt "runAll --renderer gl"`.
+  */
 object RunAllLauncher:
   private inline val StartupTimeoutSeconds = 20L
   private inline val ServerMainClass = "bluesky.server.ServerMain"
@@ -24,6 +27,7 @@ object RunAllLauncher:
     serverJvmOptions: Seq[String],
     appClasspath: Seq[Path],
     appJvmOptions: Seq[String],
+    clientArgs: Seq[String],
     log: sbt.util.Logger,
   ): Unit =
     val javaBin: String = resolveJavaExecutable
@@ -57,7 +61,7 @@ object RunAllLauncher:
         classpath = appCp,
         jvmOptions = appJvmOptions,
         mainClass = ClientMainClass,
-        args = Seq("--server", boundAddress, "--create", "--name", Player1Name),
+        args = Seq("--server", boundAddress, "--create", "--name", Player1Name) ++ clientArgs,
       )
       p1Proc = Some(p1)
       pipeOutput(p1, "[player1]", log): line =>
@@ -71,7 +75,7 @@ object RunAllLauncher:
         classpath = appCp,
         jvmOptions = appJvmOptions,
         mainClass = ClientMainClass,
-        args = Seq("--server", boundAddress, "--join", roomCode, "--name", Player2Name),
+        args = Seq("--server", boundAddress, "--join", roomCode, "--name", Player2Name) ++ clientArgs,
       )
       p2Proc = Some(p2)
       pipeOutput(p2, "[player2]", log)(_ => ())
