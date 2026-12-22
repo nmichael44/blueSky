@@ -76,6 +76,10 @@ final class ReplayCodecSuite extends ScalaCheckSuite:
         target <- Arbitrary.arbitrary[Int]
         amount <- genFixed
       yield CommandPayload.DebugDealDamage(EntityId(target), amount),
+      for
+        bId <- Arbitrary.arbitrary[Int]
+        slot <- Arbitrary.arbitrary[Int]
+      yield CommandPayload.CancelProduction(EntityId(bId), slot),
     )
 
   private val genReplayFile: Gen[ReplayFile] =

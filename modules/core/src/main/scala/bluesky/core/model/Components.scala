@@ -170,6 +170,12 @@ final case class ProductionQueue(
 ):
   def isEmpty: Boolean = items.isEmpty
   def enqueue(item: ProductionItem): ProductionQueue = copy(items = items :+ item)
+
+  /** Drops the item at `index`, or returns `this` unchanged when `index` is out of range. */
+  def removeAt(index: Int): ProductionQueue =
+    if index < 0 || index >= items.size then this
+    else copy(items = items.patch(index, Nil, 1))
+  end removeAt
   def withRally(point: Option[Vec2], orders: Vector[UnitOrder]): ProductionQueue =
     copy(rallyPoint = point, rallyOrders = orders)
 end ProductionQueue

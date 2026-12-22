@@ -631,6 +631,11 @@ object BinaryCodec:
         out.writeInt(p.target.value)
         out.writeLong(p.amount.raw)
 
+      case CommandPayload.CancelProductionTag =>
+        val p: CommandPayload.CancelProduction = payload.asInstanceOf[CommandPayload.CancelProduction]
+        out.writeInt(p.buildingId.value)
+        out.writeInt(p.queueIndex)
+
       case other =>
         throw IllegalStateException(s"Unhandled CommandPayload tag: $other")
   end writeCommandPayload
@@ -645,6 +650,7 @@ object BinaryCodec:
         case CommandPayload.TrainUnitTag         => readTrainUnit(in)
         case CommandPayload.PlaceBuildingTag     => readPlaceBuilding(in)
         case CommandPayload.DebugDealDamageTag   => readDebugDealDamage(in)
+        case CommandPayload.CancelProductionTag  => readCancelProduction(in)
         case other                               => Left(CodecError.UnknownTag("CommandPayload", other))
   end readCommandPayload
 
@@ -697,6 +703,13 @@ object BinaryCodec:
       rawAmount <- in.readLong("DebugDealDamage.amount")
     yield CommandPayload.DebugDealDamage(EntityId(target), Fixed.fromRaw(rawAmount))
   end readDebugDealDamage
+
+  private def readCancelProduction(in: ByteReader): Either[CodecError, CommandPayload] =
+    for
+      buildingId <- in.readInt("CancelProduction.buildingId")
+      queueIndex <- in.readInt("CancelProduction.queueIndex")
+    yield CommandPayload.CancelProduction(EntityId(buildingId), queueIndex)
+  end readCancelProduction
 
   private def writeUnitOrder(out: DataOutputStream, order: UnitOrder): Unit =
     out.writeByte(order.tag)

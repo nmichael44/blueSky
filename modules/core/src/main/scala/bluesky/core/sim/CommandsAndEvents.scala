@@ -16,6 +16,10 @@ enum CommandPayload(val tag: Int):
   case PlaceBuilding(workerId: EntityId, buildingKind: UnitKindId, anchor: TileCoord)
       extends CommandPayload(CommandPayload.PlaceBuildingTag)
   case DebugDealDamage(target: EntityId, amount: Fixed) extends CommandPayload(CommandPayload.DebugDealDamageTag)
+
+  /** Removes the item at `queueIndex` (0 = currently training) from a building's production queue with a refund. */
+  case CancelProduction(buildingId: EntityId, queueIndex: Int)
+      extends CommandPayload(CommandPayload.CancelProductionTag)
 end CommandPayload
 
 object CommandPayload:
@@ -26,6 +30,7 @@ object CommandPayload:
   inline val TrainUnitTag = 4
   inline val PlaceBuildingTag = 5
   inline val DebugDealDamageTag = 6
+  inline val CancelProductionTag = 7
 end CommandPayload
 
 final case class PlayerCommand(
@@ -76,6 +81,8 @@ enum WorldDelta(val tag: Int):
       extends WorldDelta(WorldDelta.SetProductionQueueTag)
   case EnqueueProduction(buildingId: EntityId, item: ProductionItem)
       extends WorldDelta(WorldDelta.EnqueueProductionTag)
+  case RemoveProductionItem(buildingId: EntityId, queueIndex: Int)
+      extends WorldDelta(WorldDelta.RemoveProductionItemTag)
   case SetRallyPoint(
     buildingId: EntityId,
     rallyPoint: Option[Vec2],
@@ -126,6 +133,7 @@ object WorldDelta:
   inline val SetMatchOutcomeTag = 20
   inline val AdvanceTickTag = 21
   inline val SetFlowFieldCacheTag = 22
+  inline val RemoveProductionItemTag = 23
 end WorldDelta
 
 /** External domain notifications emitted during a tick for UI, audio, VFX, and telemetry. */
@@ -158,6 +166,13 @@ enum GameEvent(val tag: Int):
       extends GameEvent(GameEvent.MatchEndedTag)
   case CommandRejected(playerId: PlayerId, reason: String)
       extends GameEvent(GameEvent.CommandRejectedTag)
+  case ProductionCancelled(
+    buildingId: EntityId,
+    unitKind: UnitKindId,
+    owner: PlayerId,
+    refundedMinerals: Int,
+    refundedGas: Int,
+  ) extends GameEvent(GameEvent.ProductionCancelledTag)
 end GameEvent
 
 object GameEvent:
@@ -175,4 +190,5 @@ object GameEvent:
   inline val PlacementBlockedTag = 11
   inline val MatchEndedTag = 12
   inline val CommandRejectedTag = 13
+  inline val ProductionCancelledTag = 14
 end GameEvent

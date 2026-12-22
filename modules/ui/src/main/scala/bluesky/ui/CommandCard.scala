@@ -11,6 +11,7 @@ enum CardAction(val tag: Int) derives CanEqual:
   case CancelBuildMode extends CardAction(CardAction.CancelBuildModeTag)
   case HoldPositionSelected extends CardAction(CardAction.HoldPositionSelectedTag)
   case ArmPatrol extends CardAction(CardAction.ArmPatrolTag)
+  case CancelProduction(buildingId: EntityId, queueIndex: Int) extends CardAction(CardAction.CancelProductionTag)
 end CardAction
 
 object CardAction:
@@ -21,6 +22,7 @@ object CardAction:
   inline val CancelBuildModeTag = 4
   inline val HoldPositionSelectedTag = 5
   inline val ArmPatrolTag = 6
+  inline val CancelProductionTag = 7
 end CardAction
 
 /** Single button displayed in the bottom-right RTS Command Card HUD. */
@@ -159,7 +161,7 @@ object CommandCard:
             (s"Squad (${selectedOwned.size})", btns)
           else
             completedProducerOpt match
-              case Some((_, _, bSpec)) =>
+              case Some((producerId, _, bSpec)) =>
                 val trainButtons: Vector[CardButton] =
                   bSpec.trainableKinds.zip(SlotHotkeys).flatMap:
                     case (uKind, (key, keyLabel)) =>
@@ -174,7 +176,22 @@ object CommandCard:
                           enabled = enabled,
                           action = CardAction.TrainUnit(bSpec.kind, uKind),
                         )
-                (s"${bSpec.name} (Train)", trainButtons)
+                val queuedCount: Int = state.producers.get(producerId.value).fold(0)(_.items.size)
+                val cancelButtons: Vector[CardButton] =
+                  if queuedCount == 0 then Vector.empty
+                  else
+                    Vector(
+                      CardButton(
+                        hotkey = UiKey.Escape,
+                        hotkeyLabel = UiKey.Escape.label,
+                        title = "Cancel",
+                        costLabel = s"Last of $queuedCount",
+                        statusNote = None,
+                        enabled = true,
+                        action = CardAction.CancelProduction(producerId, queuedCount - 1),
+                      ),
+                    )
+                (s"${bSpec.name} (Train)", trainButtons ++ cancelButtons)
 
               case None if hasWorkers =>
                 val buildableSpecs: Vector[UnitSpec] =
