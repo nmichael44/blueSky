@@ -363,7 +363,7 @@ object ResolutionPhase:
     state: GameState,
     rules: GameRules,
   ): (Vector[WorldDelta], Vector[GameEvent]) =
-    if !state.vitals.exists((_, vitals) => !vitals.isAlive) then EmptyResult
+    if state.vitals.forall((_, vitals) => vitals.isAlive) then EmptyResult
     else
       // `IntMap` iterates in strict ascending key order, so DestroyEntity deltas are already sorted.
       val deaths: Vector[WorldDelta] =

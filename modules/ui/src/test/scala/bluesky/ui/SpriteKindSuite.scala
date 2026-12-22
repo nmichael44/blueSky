@@ -26,7 +26,7 @@ final class SpriteKindSuite extends FunSuite:
       name = "Completely Unrelated Name",
       maxHp = Fixed.fromInt(160),
       moveSpeed = Fixed.fromInt(3),
-      radius = Fixed.One,
+      radius = Fixed.fromRatio(3L, 4L),
       supplyCost = 3,
       layer = MovementLayer.Ground,
     )

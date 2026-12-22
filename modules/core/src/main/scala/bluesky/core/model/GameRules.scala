@@ -105,6 +105,22 @@ object UnitSpec:
   private inline val ResourceUnitKindId = -1
   private inline val ResourceRadiusNum = 3L
   private inline val ResourceRadiusDen = 5L
+  private inline val MaxGroundUnitRadiusNum = 3L
+  private inline val MaxGroundUnitRadiusDen = 4L
+
+  /** Largest collision radius supported for moving ground units (enforced when constructing `GameRules`).
+    *
+    * Notes:
+    *   - `MovementPhase.adjustedTileCenter` shifts waypoints by `radius - 1/2 + 1/16`, which leaves the tile for
+    *     `radius > 15/16`. `0.75` (the Artillery Tank) is the widest radius exercised through ramps and wall
+    *     corners (`MovementSuite`).
+    *   - `FlowField` is not clearance-aware: any unit wider than `0.5` relies on map gaps of at least 2 tiles. Make
+    *     it clearance-aware before raising this limit.
+    *   - Wide "Colossus-class" ground units are anticipated by the architecture (`visionElevationBonus`).
+    *     `VisionGridSuite` builds one at radius `1.0` but bypasses `GameRules`, so it is unaffected; shipping such
+    *     a unit in a real scenario will (intentionally) trip this check.
+    */
+  val MaxGroundUnitRadius: Fixed = Fixed.fromRatio(MaxGroundUnitRadiusNum, MaxGroundUnitRadiusDen)
 
   def apply(
     kind: UnitKindId,
@@ -170,6 +186,8 @@ final case class GameRules(
   unitSpecs: IntMap[UnitSpec],
   map: StaticMap = StaticMap.DefaultArena,
 ):
+  unitSpecs.valuesIterator.foreach(GameRules.requireSupportedRadius)
+
   def specOf(kind: UnitKindId): Option[UnitSpec] = unitSpecs.get(kind.value)
 end GameRules
 
@@ -188,4 +206,15 @@ object GameRules:
         acc.updated(interned.kind.value, interned)
     GameRules(table, map)
   end fromSpecs
+
+  private def requireSupportedRadius(spec: UnitSpec): Unit =
+    val isMovingGround: Boolean = spec.moveSpeed.isPositive && spec.layer == MovementLayer.Ground
+    require(
+      !isMovingGround || spec.radius <= UnitSpec.MaxGroundUnitRadius,
+      s"Moving ground UnitSpec '${spec.name}' has radius ${spec.radius.toDouble}, which exceeds " +
+        s"UnitSpec.MaxGroundUnitRadius (${UnitSpec.MaxGroundUnitRadius.toDouble}). Before raising the limit, fix " +
+        "MovementPhase.adjustedTileCenter (waypoint shift leaves the tile for radius > 15/16) and make FlowField " +
+        "clearance-aware.",
+    )
+  end requireSupportedRadius
 end GameRules
