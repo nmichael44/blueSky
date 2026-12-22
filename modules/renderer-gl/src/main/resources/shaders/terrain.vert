@@ -1,8 +1,11 @@
-#version 330 core
+#version 460 core
 layout(location = 0) in vec2 aUnitPos;
-uniform vec2 uMapSize;
-uniform vec4 uCamera;
-uniform vec2 uViewport;
+
+// Explicit uniform locations shared by every program (see GlBattlefieldRenderer uniform constants).
+layout(location = 0) uniform vec2 uMapSize;
+layout(location = 1) uniform vec4 uCamera;
+layout(location = 2) uniform vec2 uViewport;
+
 out vec2 vWorldPos;
 
 void main() {

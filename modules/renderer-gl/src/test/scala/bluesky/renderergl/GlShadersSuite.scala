@@ -4,7 +4,7 @@ import munit.FunSuite
 
 final class GlShadersSuite extends FunSuite:
 
-  test("all OpenGL 3.30 Core shader resources load cleanly from classpath"):
+  test("all OpenGL 4.60 Core shader resources load cleanly from classpath"):
     val shaders: Vector[String] = Vector(
       GlShaders.TerrainVert,
       GlShaders.TerrainFrag,
@@ -14,9 +14,16 @@ final class GlShadersSuite extends FunSuite:
       GlShaders.FogFrag,
     )
     shaders.foreach: src =>
-      assert(src.startsWith("#version 330 core"))
+      assert(src.startsWith("#version 460 core"))
       assert(src.contains("void main()"))
 
     assert(GlShaders.SpriteFrag.contains("switch (shape)"))
+    // Explicit locations/bindings must match the constants GlBattlefieldRenderer passes to glProgramUniform*.
+    assert(GlShaders.TerrainVert.contains("layout(location = 0) uniform vec2 uMapSize"))
+    assert(GlShaders.TerrainFrag.contains("layout(location = 0) uniform vec2 uMapSize"))
+    assert(GlShaders.FogFrag.contains("layout(location = 0) uniform vec2 uMapSize"))
+    assert(GlShaders.SpriteVert.contains("layout(location = 3) uniform int uScreenSpace"))
+    assert(GlShaders.TerrainFrag.contains("layout(binding = 0) uniform sampler2D"))
+    assert(GlShaders.FogFrag.contains("layout(binding = 0) uniform sampler2D"))
 
 end GlShadersSuite

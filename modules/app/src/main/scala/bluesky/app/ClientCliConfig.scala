@@ -22,6 +22,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     renderer: RendererKind = RendererKind.JavaFx,
+    glDebug: Boolean = false,
   ) extends LaunchMode(LaunchMode.LocalSkirmishTag)
   case HostRoom(
     serverAddress: SocketAddress[Host],
@@ -29,6 +30,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     renderer: RendererKind = RendererKind.JavaFx,
+    glDebug: Boolean = false,
   ) extends LaunchMode(LaunchMode.HostRoomTag)
   case JoinRoom(
     serverAddress: SocketAddress[Host],
@@ -37,6 +39,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     renderer: RendererKind = RendererKind.JavaFx,
+    glDebug: Boolean = false,
   ) extends LaunchMode(LaunchMode.JoinRoomTag)
   case VerifyReplay(replayPath: Path) extends LaunchMode(LaunchMode.VerifyReplayTag)
   case InspectReplay(replayPath: Path) extends LaunchMode(LaunchMode.InspectReplayTag)
@@ -59,6 +62,7 @@ object ClientCliConfig:
   private inline val FlagScenario = "--scenario"
   private inline val FlagReplayDir = "--replay-dir"
   private inline val FlagRenderer = "--renderer"
+  private inline val FlagGlDebug = "--gl-debug"
   private inline val FlagVerify = "--verify"
   private inline val FlagInspect = "--inspect"
   private inline val DefaultPlayerName = "Player"
@@ -73,6 +77,7 @@ object ClientCliConfig:
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     renderer: Option[RendererKind] = None,
+    glDebug: Boolean = false,
     verify: Option[Path] = None,
     inspect: Option[Path] = None,
   )
@@ -104,6 +109,8 @@ object ClientCliConfig:
           else loop(tail, acc.copy(replayDir = Some(Path.of(trimmed).nn)))
         case FlagRenderer :: value :: tail =>
           parseRenderer(value).flatMap(kind => loop(tail, acc.copy(renderer = Some(kind))))
+        case FlagGlDebug :: tail =>
+          loop(tail, acc.copy(glDebug = true))
         case FlagVerify :: value :: tail =>
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("File path for --verify cannot be empty")
@@ -119,10 +126,12 @@ object ClientCliConfig:
     loop(args, RawArgs()).flatMap: parsed =>
       val hasMatchFlags: Boolean =
         parsed.create || parsed.join.isDefined || parsed.server.isDefined ||
-          parsed.replayDir.isDefined || parsed.renderer.isDefined
+          parsed.replayDir.isDefined || parsed.renderer.isDefined || parsed.glDebug
       val resolvedRenderer: RendererKind = parsed.renderer.getOrElse(RendererKind.JavaFx)
       if parsed.verify.isDefined && parsed.inspect.isDefined then
         Left("Cannot specify both --verify and --inspect")
+      else if parsed.glDebug && resolvedRenderer != RendererKind.OpenGl then
+        Left("--gl-debug requires --renderer gl")
       else
         parsed.verify match
           case Some(path) =>
@@ -144,6 +153,7 @@ object ClientCliConfig:
                       parsed.scenarioId,
                       parsed.replayDir,
                       resolvedRenderer,
+                      parsed.glDebug,
                     ),
                   )
                 else
@@ -157,11 +167,20 @@ object ClientCliConfig:
                           parsed.scenarioId,
                           parsed.replayDir,
                           resolvedRenderer,
+                          parsed.glDebug,
                         ),
                       )
                     case None =>
                       if parsed.server.isDefined then Left("Specify --create or --join when using --server")
-                      else Right(LaunchMode.LocalSkirmish(parsed.scenarioId, parsed.replayDir, resolvedRenderer))
+                      else
+                        Right(
+                          LaunchMode.LocalSkirmish(
+                            parsed.scenarioId,
+                            parsed.replayDir,
+                            resolvedRenderer,
+                            parsed.glDebug,
+                          ),
+                        )
   end parse
 
   private def parseRenderer(raw: String): Either[String, RendererKind] =

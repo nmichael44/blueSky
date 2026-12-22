@@ -2,9 +2,9 @@ package bluesky.renderergl
 
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
-import org.lwjgl.opengl.GL33C.*
+import org.lwjgl.opengl.GL46C.*
 
-/** Loads and compiles OpenGL 3.30 Core GLSL shaders from classpath resources under `shaders/`. */
+/** Loads and compiles OpenGL 4.60 Core GLSL shaders from classpath resources under `shaders/`. */
 object GlShaders:
   private inline val TerrainVertPath = "/shaders/terrain.vert"
   private inline val TerrainFragPath = "/shaders/terrain.frag"
@@ -19,7 +19,7 @@ object GlShaders:
   val FogVert: String = TerrainVert
   val FogFrag: String = loadResource(FogFragPath)
 
-  /** Compiles vertex + fragment sources into a linked OpenGL 3.3 program, failing fast on shader errors. */
+  /** Compiles vertex + fragment sources into a linked OpenGL 4.6 program, failing fast on shader errors. */
   def compileProgram(vertexSrc: String, fragmentSrc: String, label: String): Int =
     val vs: Int = compileStage(GL_VERTEX_SHADER, vertexSrc, s"$label vertex")
     val fs: Int = compileStage(GL_FRAGMENT_SHADER, fragmentSrc, s"$label fragment")

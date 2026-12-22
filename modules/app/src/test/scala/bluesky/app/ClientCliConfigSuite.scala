@@ -84,4 +84,26 @@ final class ClientCliConfigSuite extends FunSuite:
     assert(ClientCliConfig.parse(List("--renderer", "vulkan")).isLeft)
     assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--renderer", "gl")).isLeft)
 
+  test("parses --gl-debug only together with --renderer gl"):
+    assertEquals(
+      ClientCliConfig.parse(List("--renderer", "gl", "--gl-debug")),
+      Right(LaunchMode.LocalSkirmish(renderer = RendererKind.OpenGl, glDebug = true)),
+    )
+    assertEquals(
+      ClientCliConfig.parse(List("--gl-debug", "--renderer", "gl", "--join", "ab12cd", "--name", "Bob")),
+      Right(
+        LaunchMode.JoinRoom(
+          ClientCliConfig.DefaultServerAddress,
+          RoomCode("AB12CD"),
+          "Bob",
+          renderer = RendererKind.OpenGl,
+          glDebug = true,
+        ),
+      ),
+    )
+    assertEquals(LaunchMode.LocalSkirmish().glDebug, false)
+    assert(ClientCliConfig.parse(List("--gl-debug")).isLeft)
+    assert(ClientCliConfig.parse(List("--gl-debug", "--renderer", "fx")).isLeft)
+    assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--gl-debug")).isLeft)
+
 end ClientCliConfigSuite

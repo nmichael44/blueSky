@@ -18,7 +18,7 @@ import scala.annotation.switch
 
 /** BlueSky RTS client entry point supporting local AI skirmishes, Relay Server 1v1, and headless replay verification.
   *
-  * Local skirmish:  `sbt "app/run"`
+  * Local skirmish:  `sbt "app/run"`  (add `--renderer gl` for OpenGL 4.6, plus `--gl-debug` for driver messages)
   * Host 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --create --name Alice"`
   * Join 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --join <CODE> --name Bob"`
   * Verify replay:   `sbt "app/run --verify replays/<match>.bsrep"`
@@ -67,6 +67,7 @@ object Main extends IOApp:
     networkStatus: Option[SignallingRef[IO, NetworkStatus]],
     initialCamera: Camera,
     windowTitle: String,
+    glDebug: Boolean,
   ): IO[Unit] =
     (renderer.tag: @switch) match
       case RendererKind.JavaFxTag =>
@@ -88,6 +89,7 @@ object Main extends IOApp:
           networkStatus = networkStatus,
           initialCamera = initialCamera,
           windowTitle = windowTitle,
+          glDebug = glDebug,
         )
       case other =>
         IO.raiseError(IllegalStateException(s"Unhandled RendererKind tag: $other"))
@@ -102,7 +104,7 @@ object Main extends IOApp:
           case LaunchMode.LocalSkirmishTag =>
             val local: LaunchMode.LocalSkirmish = mode.asInstanceOf[LaunchMode.LocalSkirmish]
             resolveScenario(local.scenarioId)
-              .flatMap(runLocalSkirmish(_, local.replayDir, local.renderer))
+              .flatMap(runLocalSkirmish(_, local.replayDir, local.renderer, local.glDebug))
               .as(ExitCode.Success)
           case LaunchMode.HostRoomTag =>
             val host: LaunchMode.HostRoom = mode.asInstanceOf[LaunchMode.HostRoom]
@@ -123,7 +125,12 @@ object Main extends IOApp:
           .handleErrorWith(err => IO.consoleForIO.errorln(s"BlueSky stopped: ${err.getMessage}").as(ExitCode.Error))
   end run
 
-  private def runLocalSkirmish(scenario: Scenario, replayDir: Option[Path], renderer: RendererKind): IO[Unit] =
+  private def runLocalSkirmish(
+    scenario: Scenario,
+    replayDir: Option[Path],
+    renderer: RendererKind,
+    glDebug: Boolean,
+  ): IO[Unit] =
     val startState: GameState = scenario.buildInitialState(Skirmish80x56.DefaultSeed)
     val redBotConfig: BotConfig = BotConfig(
       playerId = player2,
@@ -145,6 +152,7 @@ object Main extends IOApp:
         networkStatus = None,
         initialCamera = cameraForPlayer(scenario, player1, renderer),
         windowTitle = s"BlueSky RTS — ${scenario.name} (Player 1 vs AI)",
+        glDebug = glDebug,
       ).guarantee(aiFiber.cancel >> simFiber.cancel)
       finalState <- engine.currentState
       replayLog <- recorder.snapshotLog
@@ -167,7 +175,7 @@ object Main extends IOApp:
           _ <- IO.println(s"Created room: ${code.value}  (waiting for opponent to join with --join ${code.value})")
           _ <- lobby.setReady(true)
           netSource <- lobby.awaitMatchStart
-          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.renderer)
+          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.renderer, cfg.glDebug)
         yield ()
   end runNetworkedHost
 
@@ -181,7 +189,7 @@ object Main extends IOApp:
           _ <- lobby.joinRoom(cfg.roomCode)
           _ <- lobby.setReady(true)
           netSource <- lobby.awaitMatchStart
-          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.renderer)
+          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.renderer, cfg.glDebug)
         yield ()
   end runNetworkedJoin
 
@@ -190,6 +198,7 @@ object Main extends IOApp:
     playerName: String,
     replayDir: Option[Path],
     renderer: RendererKind,
+    glDebug: Boolean,
   ): IO[Unit] =
     val session: MatchSessionInfo = netSource.session
     resolveScenario(session.scenarioId).flatMap: scenario =>
@@ -219,6 +228,7 @@ object Main extends IOApp:
           networkStatus = Some(netSource.status),
           initialCamera = cameraForPlayer(scenario, session.localPlayerId, renderer),
           windowTitle = title,
+          glDebug = glDebug,
         ).guarantee(simFiber.cancel)
         finalState <- engine.currentState
         replayLog <- recorder.snapshotLog

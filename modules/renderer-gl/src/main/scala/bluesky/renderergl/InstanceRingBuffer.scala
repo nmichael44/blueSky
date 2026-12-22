@@ -1,79 +1,76 @@
 package bluesky.renderergl
 
 import java.nio.{ ByteBuffer, ByteOrder, FloatBuffer }
-import org.lwjgl.opengl.GL33C.*
+import org.lwjgl.opengl.GL46C.*
 
-/** Triple-buffered streaming instance VBO with explicit GPU fences (OpenGL 3.3 Core).
+/** Triple-buffered, persistently mapped streaming instance buffer with explicit GPU fences (OpenGL 4.6 Core).
   *
-  * Why: the CPU only queues draw calls, and the GPU executes them one to three frames later. Overwriting a buffer that
-  * a queued draw has not read yet forces the driver to either stall the CPU or make a hidden copy (implicit sync).
+  * Why: the CPU only queues draw calls, and the GPU executes them one to three frames later. Overwriting memory that
+  * a queued draw has not read yet is a data race; the driver can no longer protect us because the buffer is mapped
+  * permanently, so fences are mandatory here, not an optimization.
   *
-  * How: one GL buffer is split into `RegionCount` equal regions, one per frame in flight:
+  * How: one immutable buffer (`glNamedBufferStorage`) is split into `RegionCount` equal regions, one per frame in
+  * flight, and mapped exactly once with `GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT`:
   * {{{
   *   [ region 0 | region 1 | region 2 ]   frame N writes region N % 3
   * }}}
-  *   1. `uploadFrame` waits on the fence of this frame's region (normally already signalled, so free), maps exactly
-  *      that range with `GL_MAP_UNSYNCHRONIZED_BIT` (the driver performs no synchronization: we guarantee safety with
-  *      fences) and copies all of the frame's batches back-to-back from their `Array[Float]`s, with no staging buffer.
-  *   2. Draws read the region at per-batch byte offsets (`offsetOf`).
+  *   1. `uploadFrame` waits on the fence of this frame's region (normally already signalled, so free) and copies all
+  *      of the frame's batches back-to-back straight from their `Array[Float]`s into the mapped memory. There is no
+  *      map/unmap per frame and no staging copy; with a coherent mapping the writes are visible to later GL commands.
+  *   2. Draws pass each batch's first instance index (`baseInstanceOf`) to `glDrawElementsInstancedBaseInstance`, so
+  *      the vertex attribute setup never changes.
   *   3. `endFrame` inserts a fence after the last draw that reads the region and advances to the next region.
   *
-  * Growing re-allocates with `glBufferData`, which orphans the old storage: in-flight draws keep reading the old memory
-  * and the driver frees it when they finish, so growth needs no wait either. `stallCount` counts frames where the CPU
-  * actually had to wait for the GPU; it should stay at 0 when VSync limits the frame rate.
+  * Immutable storage cannot be resized, so growing creates a new, larger buffer. Deleting the old one is safe even
+  * while queued draws still read it: GL defers the actual release until the GPU is done. `vbo` therefore changes on
+  * growth, and callers re-attach it each frame. The mapped memory is typically write-combined: it is only ever written
+  * sequentially, never read back. `stallCount` counts frames where the CPU actually waited for the GPU.
   */
-final class InstanceRingBuffer private (val vbo: Int, initialRegionBytes: Long):
+final class InstanceRingBuffer private (
+  private var buffer: Int,
+  private var mapped: FloatBuffer,
+  private var regionInstances: Int,
+):
   import InstanceRingBuffer.*
 
   private val fences: Array[Long] = new Array[Long](RegionCount)
-  private val offsets: Array[Long] = new Array[Long](MaxBatchesPerFrame)
-  private var regionBytes: Long = initialRegionBytes
+  private val baseInstances: Array[Int] = new Array[Int](MaxBatchesPerFrame)
   private var frameIndex: Long = 0L
   private var stalls: Long = 0L
+
+  /** Current GL buffer name; changes when the ring grows. */
+  def vbo: Int = buffer
 
   /** Number of frames where the CPU had to block on the GPU before writing its region. */
   def stallCount: Long = stalls
 
-  /** Current byte capacity of one region (one frame's worth of instances). */
-  def regionCapacityBytes: Long = regionBytes
+  /** Current capacity of one region (one frame's worth of instances). */
+  def regionCapacityInstances: Int = regionInstances
 
-  /** Byte offset into `vbo` where batch `batchIndex` of the last `uploadFrame` call starts. */
-  def offsetOf(batchIndex: Int): Long = offsets(batchIndex)
+  /** First instance index of batch `batchIndex` from the last `uploadFrame` call (the draw's `baseinstance`). */
+  def baseInstanceOf(batchIndex: Int): Int = baseInstances(batchIndex)
 
-  /** Waits for this frame's region, then copies `batches` back-to-back into it with one unsynchronized map. */
+  /** Waits for this frame's region, then copies `batches` back-to-back into the persistently mapped memory. */
   def uploadFrame(batches: Array[InstanceBatch]): Unit =
     require(batches.length <= MaxBatchesPerFrame, s"At most $MaxBatchesPerFrame batches per frame")
-    glBindBuffer(GL_ARRAY_BUFFER, vbo)
 
-    var neededBytes: Long = 0L
+    var neededInstances: Int = 0
     var i: Int = 0
     while i < batches.length do
-      neededBytes += batches(i).count.toLong * InstanceBatch.BytesPerInstance
+      neededInstances += batches(i).count
       i += 1
-    if neededBytes > regionBytes then grow(neededBytes)
+    if neededInstances > regionInstances then grow(neededInstances)
 
-    val region: Int = regionIndex(frameIndex)
-    waitForRegion(region)
+    waitForRegion(regionIndex(frameIndex))
 
-    val base: Long = regionBase(frameIndex, regionBytes)
-    var cursor: Long = base
+    var cursor: Int = regionBaseInstance(frameIndex, regionInstances)
+    mapped.position(cursor * InstanceBatch.FloatsPerInstance)
     i = 0
     while i < batches.length do
-      offsets(i) = cursor
-      cursor += batches(i).count.toLong * InstanceBatch.BytesPerInstance
+      baseInstances(i) = cursor
+      batches(i).appendTo(mapped)
+      cursor += batches(i).count
       i += 1
-
-    if neededBytes > 0L then
-      val mapped: ByteBuffer | Null = glMapBufferRange(GL_ARRAY_BUFFER, base, neededBytes, MapAccessFlags)
-      if mapped eq null then throw IllegalStateException(s"glMapBufferRange failed (GL error ${glGetError()})")
-      val floats: FloatBuffer = mapped.order(ByteOrder.nativeOrder()).nn.asFloatBuffer().nn
-      i = 0
-      while i < batches.length do
-        batches(i).appendTo(floats)
-        i += 1
-      // `false` means the store was corrupted (e.g. a display mode switch); this frame may draw garbage once, and the
-      // next frame rewrites its region from scratch, so it is safe to carry on.
-      glUnmapBuffer(GL_ARRAY_BUFFER)
   end uploadFrame
 
   /** Fences this frame's region after the last draw that reads it, then advances to the next region. */
@@ -84,7 +81,7 @@ final class InstanceRingBuffer private (val vbo: Int, initialRegionBytes: Long):
 
   def dispose(): Unit =
     deleteAllFences()
-    glDeleteBuffers(vbo)
+    releaseBuffer()
   end dispose
 
   private def waitForRegion(region: Int): Unit =
@@ -103,13 +100,20 @@ final class InstanceRingBuffer private (val vbo: Int, initialRegionBytes: Long):
         throw IllegalStateException(s"glClientWaitSync failed (GL error ${glGetError()})")
   end waitForRegion
 
-  private def grow(neededBytes: Long): Unit =
-    // Orphaning: glBufferData hands us fresh storage while queued draws keep the old one alive, so the old fences no
-    // longer guard anything we will write.
+  private def grow(neededInstances: Int): Unit =
+    // The old buffer's fences guard memory we will never write again; GL keeps that storage alive for queued draws.
     deleteAllFences()
-    regionBytes = grownRegionBytes(regionBytes, neededBytes)
-    glBufferData(GL_ARRAY_BUFFER, regionBytes * RegionCount, GL_STREAM_DRAW)
+    releaseBuffer()
+    regionInstances = grownRegionInstances(regionInstances, neededInstances)
+    val (newBuffer, newMapped) = allocate(regionInstances)
+    buffer = newBuffer
+    mapped = newMapped
   end grow
+
+  private def releaseBuffer(): Unit =
+    glUnmapNamedBuffer(buffer)
+    glDeleteBuffers(buffer)
+  end releaseBuffer
 
   private def deleteAllFences(): Unit =
     var i: Int = 0
@@ -127,28 +131,35 @@ object InstanceRingBuffer:
   inline val RegionCount = 3
   inline val MaxBatchesPerFrame = 4
   private inline val FenceWaitSliceNanos = 100_000_000L
-  private val MapAccessFlags: Int = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT
+  private val PersistentFlags: Int = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT
 
-  /** Allocates the ring with room for `initialInstancesPerFrame` instances in each region. */
+  /** Allocates and persistently maps the ring with room for `initialInstancesPerFrame` instances per region. */
   def create(initialInstancesPerFrame: Int): InstanceRingBuffer =
-    val regionBytes: Long = initialInstancesPerFrame.toLong * InstanceBatch.BytesPerInstance
-    val vbo: Int = glGenBuffers()
-    glBindBuffer(GL_ARRAY_BUFFER, vbo)
-    glBufferData(GL_ARRAY_BUFFER, regionBytes * RegionCount, GL_STREAM_DRAW)
-    new InstanceRingBuffer(vbo, regionBytes)
+    val (buffer, mapped) = allocate(initialInstancesPerFrame)
+    new InstanceRingBuffer(buffer, mapped, initialInstancesPerFrame)
   end create
+
+  /** Creates immutable storage for `RegionCount` regions and maps all of it once, for the buffer's whole lifetime. */
+  private def allocate(regionInstances: Int): (Int, FloatBuffer) =
+    val totalBytes: Long = regionInstances.toLong * RegionCount * InstanceBatch.BytesPerInstance
+    val buffer: Int = glCreateBuffers()
+    glNamedBufferStorage(buffer, totalBytes, PersistentFlags)
+    val bytes: ByteBuffer | Null = glMapNamedBufferRange(buffer, 0L, totalBytes, PersistentFlags)
+    if bytes eq null then
+      glDeleteBuffers(buffer)
+      throw IllegalStateException(s"glMapNamedBufferRange failed (GL error ${glGetError()})")
+    (buffer, bytes.order(ByteOrder.nativeOrder()).nn.asFloatBuffer().nn)
+  end allocate
 
   /** Region written by frame `frameIndex`. */
   def regionIndex(frameIndex: Long): Int = (frameIndex % RegionCount).toInt
 
-  /** Byte offset of the region written by frame `frameIndex`. */
-  def regionBase(frameIndex: Long, regionBytes: Long): Long = regionIndex(frameIndex) * regionBytes
+  /** First instance index of the region written by frame `frameIndex`. */
+  def regionBaseInstance(frameIndex: Long, regionInstances: Int): Int = regionIndex(frameIndex) * regionInstances
 
-  /** New region size when a frame needs `neededBytes`: at least double, rounded up to whole instances. */
-  def grownRegionBytes(currentBytes: Long, neededBytes: Long): Long =
-    val target: Long = math.max(neededBytes, currentBytes * 2L)
-    val perInstance: Long = InstanceBatch.BytesPerInstance.toLong
-    ((target + perInstance - 1L) / perInstance) * perInstance
-  end grownRegionBytes
+  /** New region size when a frame needs `neededInstances`: at least double the current size. */
+  def grownRegionInstances(currentInstances: Int, neededInstances: Int): Int =
+    math.max(neededInstances, currentInstances * 2)
+  end grownRegionInstances
 
 end InstanceRingBuffer

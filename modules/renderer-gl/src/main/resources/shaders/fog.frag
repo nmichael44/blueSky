@@ -1,7 +1,7 @@
-#version 330 core
+#version 460 core
 in vec2 vWorldPos;
-uniform sampler2D uFogTex;
-uniform vec2 uMapSize;
+layout(binding = 0) uniform sampler2D uFogTex;
+layout(location = 0) uniform vec2 uMapSize;
 out vec4 FragColor;
 
 void main() {
