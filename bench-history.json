@@ -1324,5 +1324,44 @@
       "visionGrid": 0.1053,
       "total": 2.1852
     }
+  },
+  {
+    "sha": "ee59ebef9d78858f7b26249a2b64021a76e620bb",
+    "shortSha": "ee59ebe",
+    "date": "2026-12-22T23:10:47+02:00",
+    "message": "feat(core): explicit MatchOutcome (Ongoing / Won / Draw) replaces winner (#81)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "4376853544443854325",
+    "sequential": {
+      "avgMs": 1.718,
+      "p50Ms": 1.433,
+      "p95Ms": 2.2069,
+      "p99Ms": 10.6665,
+      "maxMs": 10.7541
+    },
+    "parallel": {
+      "avgMs": 1.4582,
+      "p50Ms": 1.1449,
+      "p95Ms": 2.7183,
+      "p99Ms": 6.285,
+      "maxMs": 7.7024
+    },
+    "phasesMs": {
+      "command": 0.0088,
+      "economy": 0.018,
+      "flowFields": 0.3504,
+      "movement": 1.0867,
+      "combat": 0.1019,
+      "resolution": 0.0081,
+      "spatialGrid": 0.0228,
+      "visionGrid": 0.0833,
+      "total": 1.68
+    }
   }
 ]
