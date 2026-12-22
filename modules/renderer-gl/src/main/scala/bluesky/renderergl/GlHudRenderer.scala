@@ -410,9 +410,9 @@ final class GlHudRenderer private (
 
   private def drawMatchBanner(width: Float, height: Float, banner: MatchBanner): Unit =
     val toneRgb: (Float, Float, Float) = (banner.tone.tag: @switch) match
-      case BannerTone.VictoryTag => (0.31f, 1.0f, 0.47f)
-      case BannerTone.DefeatTag  => (1.0f, 0.36f, 0.36f)
-      case BannerTone.DrawTag    => (1.0f, 0.78f, 0.27f)
+      case BannerTone.VictoryTag => GlHudRenderer.VictoryBannerRgb
+      case BannerTone.DefeatTag  => GlHudRenderer.DefeatBannerRgb
+      case BannerTone.DrawTag    => GlHudRenderer.DrawBannerRgb
       case other => throw IllegalStateException(s"Unhandled BannerTone tag: $other")
     val (r, g, b) = toneRgb
     val cy: Float = height * 0.5f
@@ -442,6 +442,11 @@ object GlHudRenderer:
   private inline val FontName = "hud"
   private inline val ToastHeight = 28.0f
   private inline val ToastGap = 8.0f
+
+  /** End-of-match banner stroke/text colours (RGB) per `BannerTone`. */
+  private val VictoryBannerRgb: (Float, Float, Float) = (0.31f, 1.0f, 0.47f)
+  private val DefeatBannerRgb: (Float, Float, Float) = (1.0f, 0.36f, 0.36f)
+  private val DrawBannerRgb: (Float, Float, Float) = (1.0f, 0.78f, 0.27f)
 
   private val SystemFontCandidates: Vector[String] = Vector(
     "C:/Windows/Fonts/consolab.ttf",
