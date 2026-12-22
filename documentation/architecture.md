@@ -157,7 +157,7 @@ Zero-overhead type safety via Scala 3 `opaque type`:
     dynamicBlocked: BitSet,             // authoritative building-blocked tiles (included in StateHash)
     spatialGrid: SpatialGrid,
     fogOfWar: IntMap[VisionGrid], // per PlayerId
-    winner: Option[PlayerId],
+    outcome: MatchOutcome,   // Ongoing | Won(winner) | Draw (terminal once left Ongoing)
     flowFieldCache: FlowFieldCache
   )
   ```
@@ -177,7 +177,7 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 3. **`MicroFsmPhase`:** Evaluates each unit's `OrderQueue` (`Idle`, `Move`, `AttackMove`, `Attack`, `Gather`, `Build`, `HoldPosition`, `Patrol`, `Cast`) and handles auto-acquiring enemies within acquisition range and Fog-of-War visibility.
 4. **`MovementPhase`:** Computes/looks up flow fields, blends steering & local separation forces (via `SpatialGrid` inside `ShardRunner`), resolves terrain/building collisions, and emits `BatchUpdateMovement` transform/velocity/order updates.
 5. **`CombatPhase`:** Ticks weapon cooldowns, enforces Fog-of-War target visibility (`VisionGrid.isPositionVisible`), fires hitscan or projectile attacks, advances active projectiles, and triggers impacts and AoE splash `DealDamage` deltas. (Ticking timed `ActiveBuff` durations is planned here; see Track 4.)
-6. **`ResolutionPhase`:** Processes entity deaths (`hp <= 0`) by emitting `DestroyEntity` deltas; `Reducer` updates player supply and `PlayerState.buildingCount` incrementally (masked for opponents in `FogView`), and detects building-elimination victory in `O(players)` with zero extra allocations whenever a building is destroyed.
+6. **`ResolutionPhase`:** Processes entity deaths (`hp <= 0`) by emitting `DestroyEntity` deltas; `Reducer` updates player supply and `PlayerState.buildingCount` incrementally (masked for opponents in `FogView`), and detects building elimination in `O(players)` with zero extra allocations whenever a building is destroyed: a sole surviving building owner sets `MatchOutcome.Won`, and simultaneous destruction of every remaining player's last building sets an explicit `MatchOutcome.Draw` (each emitting one `GameEvent.MatchEnded`).
 7. **`VisionAndSpatialPhase`:** Rebuilds `SpatialGrid` and per-player `VisionGrid` (Fog of War) for the next tick using referentially transparent local mutation (`Array` -> frozen `IArray`).
 
 ### Delta vs. Event Separation
@@ -272,7 +272,7 @@ sequenceDiagram
 - **Natural Lockstep Stalls:** Because `SimulationEngine[F]` calls `commandSource.commandsForTick(prev.tick)` every tick, if `TurnBundle(T)` has not yet arrived (e.g., due to a TCP retransmit or lagging peer), `NetworkCommandSource[F]` semantically suspends the simulation fiber until `TurnBundle(T)` arrives—never skipping tick `T`—while JavaFX keeps rendering at 60+ FPS and displays the current `NetworkStatus` (`Connected`, `WaitingForTurn`, `Desynced`, `Disconnected`).
 
 ### 7.4 Deterministic `StateHash` (`modules/core`)
-- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (e.g., FNV-1a / SplitMix-mixed) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `winner`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
+- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (e.g., FNV-1a / SplitMix-mixed) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `outcome`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
 - Clients report `stateHash` every `hashIntervalTicks` (default `20` ticks = 1 second) inside `SubmitTurn`.
 
 ---
@@ -492,7 +492,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **Optional uphill combat modifiers:** Configurable miss chance or damage reduction for low-ground units firing up at spotted high-ground targets (building on Phase 10 high-ground FoW occlusion).
 - **External data-driven map & scenario format:** Load maps/scenarios from external files rather than hardcoding Scala objects like `Skirmish80x56`, enabling easy map authoring and multi-map pools.
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
-- **Explicit `MatchOutcome` (`Ongoing` / `Won` / `Draw`):** Replace `GameState.winner: Option[PlayerId]` with a `MatchOutcome` enum so simultaneous last-building destruction (`survivors.size == 0`) ends cleanly in an explicit `Draw` state rather than leaving `winner = None`.
+- [x] **Explicit `MatchOutcome` (`Ongoing` / `Won` / `Draw`):** `GameState.outcome` replaces `winner: Option[PlayerId]`, so simultaneous last-building destruction ends cleanly in an explicit `Draw`. `WorldDelta.SetMatchOutcome` / `GameEvent.MatchEnded` replace `SetWinner` / `MatchWon`; `StateHash` encodes `Ongoing` / `Won(p)` exactly like the former `None` / `Some(p)`, and both clients render a shared `ui.MatchBanner` (Victory / Defeat / Draw).
 
 ### Track 5 — LWJGL 3 Presentation Layer & Audio (`modules/renderer-gl` -> `modules/renderer`)
 - Build a modern, GPU-instanced **LWJGL 3** client side-by-side with JavaFX until it reaches full parity:

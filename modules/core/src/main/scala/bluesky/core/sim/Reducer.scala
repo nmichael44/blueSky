@@ -98,14 +98,14 @@ object Reducer:
     private var dynamicBlocked: BitSet = initial.dynamicBlocked
     private var spatialGrid: SpatialGrid = initial.spatialGrid
     private var fogOfWar: IntMap[VisionGrid] = initial.fogOfWar
-    private var winner: Option[PlayerId] = initial.winner
+    private var outcome: MatchOutcome = initial.outcome
     private var flowFieldCache: FlowFieldCache = initial.flowFieldCache
     private var mutated: Boolean = false
     private var buildingDestroyed: Boolean = false
     private var events: Builder[GameEvent, Vector[GameEvent]] | Null = null
 
     def result: (GameState, Vector[GameEvent]) =
-      if buildingDestroyed && winner.isEmpty && players.size >= MinPlayersForVictory then
+      if buildingDestroyed && outcome.isOngoing && players.size >= MinPlayersForVictory then
         checkBuildingElimination()
       val nextState: GameState =
         if !mutated then initial
@@ -131,7 +131,7 @@ object Reducer:
             dynamicBlocked = dynamicBlocked,
             spatialGrid = spatialGrid,
             fogOfWar = fogOfWar,
-            winner = winner,
+            outcome = outcome,
             flowFieldCache = flowFieldCache,
           )
       val b: Builder[GameEvent, Vector[GameEvent]] | Null = events
@@ -139,6 +139,9 @@ object Reducer:
       (nextState, emitted)
     end result
 
+    /** Ends the match once at most one player still owns a building: a sole survivor wins, and the
+      * simultaneous destruction of every remaining player's last building is an explicit `Draw`.
+      */
     private def checkBuildingElimination(): Unit =
       var survivingCount: Int = 0
       var soleWinnerId: Int = 0
@@ -148,11 +151,19 @@ object Reducer:
         if player.buildingCount > 0 then
           survivingCount += 1
           soleWinnerId = player.id.value
-      if survivingCount == 1 then
-        val soleWinner: PlayerId = PlayerId(soleWinnerId)
-        winner = Some(soleWinner)
-        emit(GameEvent.MatchWon(soleWinner))
+      (survivingCount: @switch) match
+        case 0 => endMatch(MatchOutcome.Draw)
+        case 1 => endMatch(MatchOutcome.Won(PlayerId(soleWinnerId)))
+        case _ => ()
     end checkBuildingElimination
+
+    /** Transitions an `Ongoing` match to a terminal outcome exactly once; later transitions are ignored. */
+    private def endMatch(terminal: MatchOutcome): Unit =
+      if outcome.isOngoing && terminal.isOver then
+        outcome = terminal
+        mutated = true
+        emit(GameEvent.MatchEnded(terminal))
+    end endMatch
 
     private def emit(event: GameEvent): Unit =
       val existing: Builder[GameEvent, Vector[GameEvent]] | Null = events
@@ -340,12 +351,8 @@ object Reducer:
           flowFieldCache = d.cache
           mutated = true
 
-        case WorldDelta.SetWinnerTag =>
-          val d: WorldDelta.SetWinner = delta.asInstanceOf[WorldDelta.SetWinner]
-          if winner.isEmpty then
-            winner = Some(d.winner)
-            mutated = true
-            emit(GameEvent.MatchWon(d.winner))
+        case WorldDelta.SetMatchOutcomeTag =>
+          endMatch(delta.asInstanceOf[WorldDelta.SetMatchOutcome].outcome)
 
         case WorldDelta.AdvanceTickTag =>
           tick = tick.next

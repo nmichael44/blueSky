@@ -40,7 +40,7 @@ final class SkirmishBot[F[_]: { Temporal as temporal }](
       frame <- engine.snapshots.get
       state: GameState = frame.current
       keepRunning <-
-        if state.winner.isDefined then temporal.pure(false)
+        if state.outcome.isOver then temporal.pure(false)
         else
           val view: GameState = FogView.forPlayer(state, config.playerId)
           val commands: Vector[PlayerCommand] = SkirmishBot.decide(view, config, rules)
