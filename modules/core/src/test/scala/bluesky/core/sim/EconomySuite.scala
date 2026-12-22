@@ -580,7 +580,6 @@ final class EconomySuite extends FunSuite:
   // ---------------------------------------------------------------------------------------------
 
   private val CancelBarracksId: EntityId = EntityId.First
-  private inline val InProgressMarineRefund = MarineCost * 75 / 100
 
   /** A completed Barracks (id 1) whose owner has just queued `queued` Marines, spending all of `minerals`. */
   private def barracksWithQueue(minerals: Int, queued: Int): GameState =
@@ -610,16 +609,14 @@ final class EconomySuite extends FunSuite:
     assertEquals(afterCancel.producers(CancelBarracksId.value).items.size, 1)
     assert(events.contains(GameEvent.ProductionCancelled(CancelBarracksId, marineKind, player1, MarineCost, 0)))
 
-  test("cancelling the in-progress item refunds only part of its cost and promotes the next item"):
+  test("cancelling the in-progress item also refunds its full cost and promotes the next item"):
     val queued: GameState = barracksWithQueue(minerals = 2 * MarineCost, queued = 2)
     val head: ProductionItem = queued.producers(CancelBarracksId.value).items.head
     assert(head.ticksRemaining < head.totalTicks, "Expected the head item to have started training")
 
     val (afterCancel, events) = Simulation.step(queued, Vector(cancel(queued, player1, 0)), rules)
-    assertEquals(afterCancel.playerOf(player1).map(_.minerals), Some(InProgressMarineRefund))
-    assert(
-      events.contains(GameEvent.ProductionCancelled(CancelBarracksId, marineKind, player1, InProgressMarineRefund, 0)),
-    )
+    assertEquals(afterCancel.playerOf(player1).map(_.minerals), Some(MarineCost))
+    assert(events.contains(GameEvent.ProductionCancelled(CancelBarracksId, marineKind, player1, MarineCost, 0)))
     val remaining: Vector[ProductionItem] = afterCancel.producers(CancelBarracksId.value).items
     assertEquals(remaining.size, 1)
     // The promoted item starts from scratch and begins training this same tick
@@ -662,6 +659,6 @@ final class EconomySuite extends FunSuite:
     val (stateB, eventsB) = Simulation.runScript(queued, rules, script, 2L * TrainTicks)
     assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
     assertEquals(eventsA, eventsB)
-    assertEquals(stateA.playerOf(player1).map(_.minerals), Some(MarineCost + InProgressMarineRefund))
+    assertEquals(stateA.playerOf(player1).map(_.minerals), Some(2 * MarineCost))
 
 end EconomySuite
