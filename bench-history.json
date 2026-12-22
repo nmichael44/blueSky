@@ -1363,5 +1363,44 @@
       "visionGrid": 0.0833,
       "total": 1.68
     }
+  },
+  {
+    "sha": "633ad435fbf99b6da1b4b6ff29b84045e3756055",
+    "shortSha": "633ad43",
+    "date": "2026-12-22T23:15:47+02:00",
+    "message": "feat(core): cancel production with refund; fix shift-queued gather rallies (#82)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "4376853544443854325",
+    "sequential": {
+      "avgMs": 2.1518,
+      "p50Ms": 1.7244,
+      "p95Ms": 2.9147,
+      "p99Ms": 14.4767,
+      "maxMs": 15.2963
+    },
+    "parallel": {
+      "avgMs": 1.6808,
+      "p50Ms": 1.2023,
+      "p95Ms": 3.5941,
+      "p99Ms": 7.5133,
+      "maxMs": 9.6197
+    },
+    "phasesMs": {
+      "command": 0.0085,
+      "economy": 0.0333,
+      "flowFields": 0.4545,
+      "movement": 1.4155,
+      "combat": 0.1105,
+      "resolution": 0.0106,
+      "spatialGrid": 0.0286,
+      "visionGrid": 0.1047,
+      "total": 2.1663
+    }
   }
 ]
