@@ -207,8 +207,8 @@ object GlBattlefieldRenderer:
   /** Points the three per-instance `vec4` attributes (aRect, aColor, aParams) at `byteOffset` in the bound buffer. */
   private def bindInstanceAttributes(byteOffset: Long): Unit =
     val stride: Int = InstanceBatch.BytesPerInstance
-    glVertexAttribPointer(RectAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset)
-    glVertexAttribPointer(ColorAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + Vec4Bytes)
+    glVertexAttribPointer(RectAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 0L * Vec4Bytes)
+    glVertexAttribPointer(ColorAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 1L * Vec4Bytes)
     glVertexAttribPointer(ParamsAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 2L * Vec4Bytes)
   end bindInstanceAttributes
 
