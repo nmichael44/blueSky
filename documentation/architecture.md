@@ -527,6 +527,16 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **The HUD stays screen-space:** The NanoVG HUD, command card, selection panel and the minimap's top-down projection keep working as they do today.
 - **Always playable:** Every phase ships a playable client. Placeholder geometry is acceptable until art arrives.
 
+**Art & asset strategy (no hand-made art required):**
+- **Style:** Stylized low-poly with flat or soft shading, strong team colors, and lighting and post-processing doing the heavy lifting (rim light, shadows, SSAO, bloom). Simple geometry then reads as deliberate rather than cheap.
+- **Procedurally generated models (primary source):** Python scripts run by headless **Blender** (free and open source; models made with it are ours to ship) build models from primitives (bevelled boxes, cylinders, extrusions, crystal clusters). They cover buildings, mechanical units (tanks, artillery, walkers, drones), resource nodes and props, with a shared palette, consistent proportions, a team-color mask and named rigid parts (`turret`, `barrel`, `leg_L`…). Each script exports glTF (`.glb`) and renders a preview PNG for review: `blender --background --python tools/assets/<model>.py`.
+- **Reproducible without Blender in the build:** Scripts live under `tools/assets/`, the generated `.glb` files are committed under `renderer-gl` resources, and each script pins the Blender version it was written for (currently 5.3.1). `sbt` and CI never invoke Blender.
+- **Machine-heavy first faction:** Mechanical units animate by moving rigid parts (turret yaw, barrel recoil, leg swing, hover bob), which needs no skeleton or animator. This plays to the procedural pipeline's strengths.
+- **CC0 packs for organic units:** Infantry and workers start from CC0 rigged, pre-animated low-poly packs (for example Quaternius and Kenney), optionally with Mixamo animations for humanoids. They are swapped for bespoke models later if desired.
+- **Shader-only assets:** Terrain textures, minerals and gas glow, fog of war and particle effects are generated in shaders or code, with no texture art.
+- **`ASSETS.md` license manifest:** Records every third-party asset's source, author and license. Assets with unclear or non-commercial licenses are never committed.
+- **Optional later step:** Once gameplay is fun, commission a freelance artist for a few hero units and buildings, reusing the same import pipeline.
+
 #### 7a — Perspective Camera, Depth & Ray Picking (`ui`, `renderer-gl`)
 - [ ] Replace `ui.Camera` with an RTS camera rig: a ground focus point, a fixed yaw, a configurable pitch (default ~56°), a vertical FOV, and zoom by dolly distance with optional pitch easing at close range. The rig produces view, projection and view-projection matrices (a small pure `Mat4` / `Vec3` in `ui`).
 - [ ] Ray picking: unproject the cursor to a world ray and intersect the ground plane at the terrain height (the flat plane until 7b, then the heightfield). `selectSingleAt`, `findEnemyAt` and `findResourceAt` use the picked ground point. Air units are picked by projected screen distance at their flight altitude.
@@ -542,13 +552,15 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - [ ] Fog of War moves into the terrain and model shaders as a projected texture over the same `R8` `VisionGrid` texture (uploaded only when the tick advances, as today). Shroud desaturates and darkens; unexplored is black.
 
 #### 7c — Asset Pipeline & Static 3D Models (`renderer-gl`)
-- [ ] glTF 2.0 loading (LWJGL's bundled Assimp binding, or a small dedicated glTF loader) into a single shared vertex / index arena. A `ModelRegistry` maps `SpriteKind` / `UnitKindId` to mesh, scale, pivot, flight altitude and selection-ring radius, and fails fast on missing assets as `SpriteKind` does today.
+- [ ] glTF 2.0 loading (LWJGL's bundled Assimp binding, or a small dedicated glTF loader) into a single shared vertex / index arena, preserving the node hierarchy and named rigid parts so 7d can animate them. A `ModelRegistry` maps `SpriteKind` / `UnitKindId` to mesh, scale, pivot, flight altitude and selection-ring radius, and fails fast on missing assets as `SpriteKind` does today.
 - [ ] Instanced drawing grouped by mesh: per-instance model matrix (interpolated position, terrain height, `HeadingCache` facing) plus team color, with all meshes submitted in one `glMultiDrawElementsIndirect` call per pass through the existing persistently mapped `InstanceRingBuffer`.
 - [ ] Building construction progress (rising from the ground or a scaffold-to-final blend), resource nodes, and in-flight projectiles as models.
-- [ ] Placeholder art: CC0 low-poly packs (for example Kenney or Quaternius) under `renderer-gl` resources, with an `ASSETS.md` license manifest, until bespoke art exists.
+- [ ] A style-test spike first: one generated tank and one base structure, rendered as Blender previews and then loaded in-game, to approve the art direction before generating the full roster.
+- [ ] Procedural Blender model scripts under `tools/assets/` for every building, mechanical unit, resource node and prop, plus CC0 packs for infantry and workers. Generated and third-party `.glb` files live under `renderer-gl` resources, and `ASSETS.md` records every third-party asset's license (see the art & asset strategy above).
 
-#### 7d — Skeletal Animation (`renderer-gl`)
-- [ ] Skinned meshes with GPU skinning: a bone-palette SSBO and per-instance animation state.
+#### 7d — Rigid-Part & Skeletal Animation (`renderer-gl`)
+- [ ] **Rigid-part animation first:** per-instance transforms for named model parts (turret yaw toward the current target, barrel recoil on `WeaponFired`, walker leg cycles scaled by speed, hover bob, rotating radar dishes and production-building details). This covers the machine-heavy first faction with no skeletons.
+- [ ] **Skeletal animation for CC0 character packs:** skinned meshes with GPU skinning (a bone-palette SSBO and per-instance animation state), used mainly for infantry and workers.
 - [ ] A renderer-side animation state machine (`Idle`, `Walk`, `Attack`, `Build` / `Gather`, `Death`) driven by interpolated velocity, current orders and `GameEvent`s (`WeaponFired`, `UnitDied`, `BuildingCompleted`). Animation time is wall-clock render time and never enters `core`.
 - [ ] A renderer-owned remnant list so dying units play their death animation and leave short-lived corpses or wreckage after the entity has left `GameState`.
 
@@ -568,4 +580,4 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 
 **Open decisions:**
 - **Custom renderer vs. engine:** Recommended: keep building on the existing OpenGL 4.6 / LWJGL stack (DSA, persistent-mapped rings, instancing and NanoVG are already in place). Revisit adopting a JVM engine (jMonkeyEngine, libGDX 3D) for rendering only if 7d / 7e cost more than expected. The simulation, networking and `ui` layers would carry over either way.
-- **Art direction & sourcing:** Placeholder packs unblock all engineering phases. Bespoke models, animations and textures are the long pole and should be scheduled in parallel with 7c–7f.
+- **Art direction sign-off:** The 7c style-test spike (a generated tank and base structure) decides whether the procedural low-poly look is the direction before the full roster is generated. Bespoke commissioned art remains optional and can replace individual models later through the same pipeline.
