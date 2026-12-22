@@ -2,7 +2,7 @@ package bluesky.ui
 
 import scala.annotation.switch
 
-/** Presentation-agnostic logical key identifiers shared across JavaFX, LWJGL 3, and future clients. */
+/** Presentation-agnostic logical key identifiers shared across the LWJGL 3 client and future clients. */
 enum UiKey(val tag: Int) derives CanEqual:
   case Q extends UiKey(UiKey.QTag)
   case W extends UiKey(UiKey.WTag)

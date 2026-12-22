@@ -29,7 +29,7 @@ We enforce a strict, compile-time boundary between pure simulation and effectful
 We explicitly **reject** modeling individual units as long-lived Cats Effect fibers or actors ("1 fiber per unit"). Per-unit concurrency destroys determinism, causes heavy synchronization overhead during collision/combat checks, and breaks replays.
 
 Instead, we maximize multi-core CPU utilization through **two complementary layers of Cats Effect 3 parallelism**:
-1. **Inter-Subsystem Concurrency (Coarse-Grained Fibers):** Separate fibers run the Simulation Loop, JavaFX Renderer, AI Bot Thinkers (one or more fibers per AI player), Audio/VFX, and Network/Replay I/O concurrently with zero locks thanks to immutable `GameState` snapshots.
+1. **Inter-Subsystem Concurrency (Coarse-Grained Fibers):** Separate fibers run the Simulation Loop, LWJGL 3 Renderer, AI Bot Thinkers (one or more fibers per AI player), Audio/VFX, and Network/Replay I/O concurrently with zero locks thanks to immutable `GameState` snapshots.
 2. **Intra-Tick Deterministic Fork-Join Parallelism (`parTraverse` / `parSequence`):** Because every simulation phase reads a **frozen immutable `GameState`** and emits pure `(Vector[WorldDelta], Vector[GameEvent])` with zero shared mutable state, heavy phases are designed as **pure, shardable functions in `core`** and executed **in parallel across all CPU cores in `engine`** via Cats Effect 3's work-stealing compute pool (`Parallel[F]` / `parTraverse`), then joined in **strict deterministic order** before reduction:
    - **Flow-Field Computation:** Compute multiple independent destination flow fields in parallel, merging into the cache in sorted `TileCoord` order.
    - **Movement & Steering:** Partition moving entities into deterministic chunks (above a granularity threshold, e.g., `>= 64` entities), compute steering/separation concurrently across cores, and merge transform updates in ascending `EntityId` order.
@@ -52,7 +52,7 @@ Instead, we maximize multi-core CPU utilization through **two complementary laye
 | **State Transitions** | **Phase + Delta/Event Reducer** pattern (`Read -> Emit WorldDelta/GameEvent -> Pure Reducer`). | Eliminates nested `state.copy` spaghetti, guarantees fair simultaneous combat (no ID-order bias), handles chained reactions cleanly, and makes systems trivially unit-testable. |
 | **Command Pipeline** | Lockstep-ready `CommandSource[F]` abstraction from Phase 1. | Local play (`inputDelay = 0`), deterministic replay playback, and network lockstep multiplayer all plug into the exact same interface without touching `core` or the sim loop. |
 | **Multiplayer Topology** | **Lightweight Relay Server** (`modules/server`) + deterministic lockstep over `fs2-io` **TCP (`TCP_NODELAY`)** with Room-Code lobbies and periodic `StateHash` desync checks. | Each client runs the full `core` simulation locally; the server only validates `PlayerId`, aggregates tiny `PlayerCommand` turns, checks `StateHash`, and handles NAT/firewalls cleanly (matching SC2 / AoE2:DE). Wire protocol lives in pure `modules/protocol` so transport is swappable later. |
-| **Visual Renderer** | Two side-by-side clients selected via `--renderer fx\|gl`: provisional **JavaFX (OpenJFX)** 2D `Canvas` + HUD in `modules/renderer`, and the **LWJGL 3** (`OpenGL 4.6 Core` + `GLFW` + `NanoVG`, Windows-only target) GPU client in `modules/renderer-gl` (Phases 5a/5b complete; replay viewer and `OpenAL` audio still to come). Shared presentation-agnostic UI logic (camera, picking, command card, minimap, selection panel, control groups) lives in `modules/ui`. | Decoupled behind `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, allowing the GPU-instanced LWJGL 3 renderer (SDF shaders, edge-scrolling, 144 FPS) to reach parity without disrupting `core` or `engine`. |
+| **Visual Renderer** | A single **LWJGL 3** (`OpenGL 4.6 Core` + `GLFW` + `NanoVG`, Windows-only target) GPU client in `modules/renderer-gl` (Phases 5a/5b complete; replay viewer and `OpenAL` audio still to come). The provisional JavaFX client was removed once the GL client reached parity. Shared presentation-agnostic UI logic (camera, picking, command card, minimap, selection panel, control groups) lives in `modules/ui`. | Decoupled behind `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, so the presentation layer (GPU instancing, SDF shaders, edge-scrolling, 144 FPS, and a future 3D battlefield) evolves without disrupting `core` or `engine`. |
 | **Multi-Core Parallelism** | **Cats Effect 3 `Parallel[F]` (`parTraverse`)** for intra-tick deterministic fork-join + coarse subsystem fibers. | Exploits multi-core CPUs to the max (parallel flow fields, sharded steering/combat, per-player fog of war, concurrent AI & rendering) while keeping `core` 100% pure and preserving bit-identical determinism via deterministic merge order. |
 | **Testing Stack** | `munit` + `munit-cats-effect` + `cats-effect-testkit` (`TestControl`) + `munit-scalacheck`. | Idiomatic Typelevel/CE3 testing: native `IO` suites, instant virtual-time simulation loop tests via `TestControl`, and property-based tests for math & determinism invariants. |
 
@@ -63,7 +63,7 @@ Instead, we maximize multi-core CPU utilization through **two complementary laye
 ```mermaid
 flowchart LR
     subgraph Inputs["Concurrent Input Producers (CE3 Fibers)"]
-        UI["JavaFX Input / UI"]
+        UI["LWJGL 3 Input / UI"]
         AI["AI Bot Fibers"]
         NET["Network / Replay Stream"]
     end
@@ -80,7 +80,7 @@ flowchart LR
     end
 
     subgraph Consumers["Decoupled Consumers (CE3 Fibers)"]
-        REND["JavaFX Renderer\n(Interpolated 60+ FPS)"]
+        REND["LWJGL 3 Renderer\n(Interpolated 60+ FPS)"]
         AUDIO["Audio / VFX / Match Stats"]
         REC["Replay Recorder"]
     end
@@ -100,7 +100,7 @@ flowchart LR
 
 ### Runtime Mechanics
 - **Fixed Timestep (20 Hz / 50 ms per tick):** Driven by `Clock[IO].monotonic` using **monotonic target-deadline pacing** (`stepUntilDeadline` in `SimulationEngine`). Each tick advances the target deadline by `tickDuration` (`50 ms`), absorbing OS sleep jitter and minor overruns (`<= 2` ticks) with zero cumulative clock drift, while resyncing `deadline = now + tickDuration` after longer stalls (`> 100 ms`, e.g., lockstep network waits) so the engine never fast-forwards a burst of catch-up ticks. Simulation logic always advances by exactly `1` logical tick—never variable `dt`.
-- **Render Interpolation:** `SignallingRef[IO, RenderFrame]` holds `RenderFrame(prev: GameState, curr: GameState, tickTimeNanos: Long)`. The JavaFX `AnimationTimer` runs at 60–144 FPS and linearly interpolates entity positions between `prev` and `curr` based on elapsed fraction `alpha in [0, 1]`. Because `GameState` is immutable, reading snapshots requires **zero locks**.
+- **Render Interpolation:** `SignallingRef[IO, RenderFrame]` holds `RenderFrame(prev: GameState, curr: GameState, tickTimeNanos: Long)`. The LWJGL 3 render loop runs at 60–144 FPS and linearly interpolates entity positions between `prev` and `curr` based on elapsed fraction `alpha in [0, 1]`. Because `GameState` is immutable, reading snapshots requires **zero locks**.
 - **AI Fibers:** AI agents observe fog-filtered snapshots asynchronously on separate CE3 fibers and submit `PlayerCommand`s into `CommandSource[IO]`—identical to a human player. AI computation never blocks the simulation tick and never breaks determinism.
 - **Structured Concurrency:** A match runs inside a `Resource[IO, MatchHandle]` backed by a CE3 `Supervisor`. Ending a match cleanly cancels all fibers (sim loop, AI bots, event subscribers) with no leaked threads.
 
@@ -234,7 +234,7 @@ BlueSky is designed as a **deterministic lockstep multiplayer RTS** backed by a 
      - **Mid-match with `>= 2` players remaining (e.g., 3+ player FFA/team matches):** Immediately re-evaluates `drainReadyTurns` over the remaining active players (excluding the dropped player's stale pending hashes/commands) so any turn only waiting on the disconnected player broadcasts without deadlocking.
   6. **Server-Side Replay Recording:** Because the server sees every `TurnBundle`, it records non-empty turns per match (`RecordedMatch`) in a bounded FIFO cache (`RelaySettings.maxCompletedRecordedMatches`, default `256`, `0` for immediate eviction on room close) while never evicting active matches, and optionally persists archived matches to `.bsrep` binary replay files on disk when configured with `--replay-dir <dir>` (opt-in, disabled by default).
 - **What the Relay Server DOES NOT DO:**
-  - It **never** executes `Simulation.step`, pathfinding, combat, AI, or rendering—keeping per-match CPU and memory footprint minimal and allowing zero JavaFX dependencies on the server.
+  - It **never** executes `Simulation.step`, pathfinding, combat, AI, or rendering—keeping per-match CPU and memory footprint minimal and allowing zero graphics dependencies on the server.
 
 ### 7.2 Transport & Wire Framing (`modules/protocol`, `modules/transport`)
 - **Transport (v1):** `fs2-io` **TCP with `TCP_NODELAY = true`** (disabling Nagle's algorithm so small turn packets flush immediately). Because lockstep requires every turn in strict order, TCP provides kernel-managed reliability, ordering, NAT/firewall traversal, and clean disconnect detection (matching StarCraft 2 and Age of Empires II: DE).
@@ -269,7 +269,7 @@ sequenceDiagram
 ```
 
 - **Input Delay Buffer:** At match start, `NetworkCommandSource[F]` pre-populates empty turns for ticks `0 .. inputDelay - 1` (default `inputDelay = 3` ticks = `150 ms`). Commands issued locally during tick `T` are stamped for target tick `T + inputDelay` and sent immediately. As long as one-way latency is below `inputDelay * 50 ms`, the simulation runs smoothly at 20 Hz with zero stalls.
-- **Natural Lockstep Stalls:** Because `SimulationEngine[F]` calls `commandSource.commandsForTick(prev.tick)` every tick, if `TurnBundle(T)` has not yet arrived (e.g., due to a TCP retransmit or lagging peer), `NetworkCommandSource[F]` semantically suspends the simulation fiber until `TurnBundle(T)` arrives—never skipping tick `T`—while JavaFX keeps rendering at 60+ FPS and displays the current `NetworkStatus` (`Connected`, `WaitingForTurn`, `Desynced`, `Disconnected`).
+- **Natural Lockstep Stalls:** Because `SimulationEngine[F]` calls `commandSource.commandsForTick(prev.tick)` every tick, if `TurnBundle(T)` has not yet arrived (e.g., due to a TCP retransmit or lagging peer), `NetworkCommandSource[F]` semantically suspends the simulation fiber until `TurnBundle(T)` arrives—never skipping tick `T`—while the client keeps rendering at 60+ FPS and displays the current `NetworkStatus` (`Connected`, `WaitingForTurn`, `Desynced`, `Disconnected`).
 
 ### 7.4 Deterministic `StateHash` (`modules/core`)
 - `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (e.g., FNV-1a / SplitMix-mixed) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `outcome`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
@@ -291,7 +291,7 @@ blueSky/
 ├── documentation/
 │   └── architecture.md        # This document
 └── modules/
-    ├── core/                  # Pure Scala 3 ONLY (NO cats-effect, NO JavaFX, NO networking).
+    ├── core/                  # Pure Scala 3 ONLY (NO cats-effect, NO graphics, NO networking).
     │                          # Fixed math, Vec2, RNG, ScenarioRegistry, GameState, StateHash, Rules,
     │                          # Phases, Reducer, SpatialGrid, FlowField + FlowFieldCache.
     ├── protocol/              # Pure Scala 3, depends on: core.
@@ -302,22 +302,20 @@ blueSky/
     │                          # CommandSource[F] (Local, Scripted, NetworkCommandSource), monotonic-deadline
     │                          # 20 Hz SimulationEngine, SignallingRef, Topic, ParallelStepper,
     │                          # ReplayStorage, ReplayVerifier, and ReplayFormatter.
-    ├── server/                # Depends on: core, protocol, transport. Cats Effect 3 + fs2-io (NO JavaFX).
+    ├── server/                # Depends on: core, protocol, transport. Cats Effect 3 + fs2-io (NO graphics).
     │                          # Standalone headless Lightweight Relay Server (IOApp): rooms, turn aggregation,
     │                          # anti-spoofing, StateHash desync detection, timeout watchdog, opt-in --replay-dir.
     ├── ai/                    # Depends on: core, engine.
     │                          # Asynchronous CE3 AI bot fibers reading fog-filtered snapshots.
     ├── bench/                 # Depends on: core, engine. Headless SC2-scale (160x160, 580-entity full match)
     │                          # warm-JIT benchmark runner (SimulationBenchmark --json) & StressScenario verification.
-    ├── ui/                    # Depends on: core, engine. Presentation-agnostic UI logic shared by both clients:
+    ├── ui/                    # Depends on: core, engine. Presentation-agnostic UI logic for the client:
     │                          # Camera, Interpolation, WorldPicking, CommandCard, Minimap, SelectionPanel,
-    │                          # ControlGroups, HeadingCache, SpriteKind, UiKey (no JavaFX / LWJGL).
-    ├── renderer/              # Depends on: core, engine, ui. OpenJFX (JavaFX) — provisional visual client.
-    │                          # Interpolated 2D Canvas, camera pan/zoom, box-select, HUD, NetworkStatus overlay.
+    │                          # ControlGroups, HeadingCache, SpriteKind, UiKey (no LWJGL / GPU code).
     ├── renderer-gl/           # Depends on: core, engine, ui. LWJGL 3 (GLFW + OpenGL 4.6 Core + NanoVG) client:
     │                          # DSA, persistent-mapped fenced instance ring, base-instance SDF sprites, terrain &
     │                          # fog shaders, GPU minimap, NanoVG HUD, opt-in KHR_debug output (--gl-debug).
-    └── app/                   # Depends on: core, protocol, engine, ai, ui, renderer, renderer-gl.
+    └── app/                   # Depends on: core, protocol, engine, ai, ui, renderer-gl.
                                # IOApp entry point: local skirmish, networked multiplayer, opt-in --replay-dir,
                                # and headless --verify / --inspect CLI tools for .bsrep replays.
 ```
@@ -473,7 +471,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 
 ## 10. Next Roadmap & Future Directions (Post-Phase 11)
 
-> **Presentation Layer Direction:** JavaFX (`modules/renderer`) remains the **provisional** visual client while the **LWJGL 3** client (`modules/renderer-gl`, Phases 5a/5b done) grows to full parity against `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, after which it replaces `modules/renderer`. Shared UI logic belongs in `modules/ui`. Continue keeping `core`, `protocol`, `engine`, `server`, and `ai` 100% presentation-agnostic.
+> **Presentation Layer Direction:** The **LWJGL 3** client (`modules/renderer-gl`) is the only visual client. It consumes `SignallingRef[IO, RenderFrame]` and submits to `CommandSource[IO]`. The provisional JavaFX client (`modules/renderer`) has been removed. Shared UI logic belongs in `modules/ui`. Continue keeping `core`, `protocol`, `engine`, `server`, and `ai` 100% presentation-agnostic.
 
 ### Track 3 — Smarter `SkirmishBot` Macro & Micro AI (`modules/ai`)
 - Expand `SkirmishBot.decide` (operating strictly on fog-filtered `FogView.forPlayer` snapshots) beyond basic mineral mining and Marine waves:
@@ -494,12 +492,13 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
 - [x] **Explicit `MatchOutcome` (`Ongoing` / `Won` / `Draw`):** `GameState.outcome` replaces `winner: Option[PlayerId]`, so simultaneous last-building destruction ends cleanly in an explicit `Draw`. `WorldDelta.SetMatchOutcome` / `GameEvent.MatchEnded` replace `SetWinner` / `MatchWon`; `StateHash` encodes `Ongoing` / `Won(p)` exactly like the former `None` / `Some(p)`, and both clients render a shared `ui.MatchBanner` (Victory / Defeat / Draw).
 
-### Track 5 — LWJGL 3 Presentation Layer & Audio (`modules/renderer-gl` -> `modules/renderer`)
-- Build a modern, GPU-instanced **LWJGL 3** client side-by-side with JavaFX until it reaches full parity:
+### Track 5 — LWJGL 3 Presentation Layer & Audio (`modules/renderer-gl`)
+- Build a modern, GPU-instanced **LWJGL 3** client, developed side-by-side with JavaFX until it reached parity and replaced it:
   - [x] **5a — LWJGL 3 Spike & GPU Battlefield** (PRs #70, #71; see Phase 11).
   - [x] **5b — RTS HUD & Controls (`NanoVG`)** (PR #73; see Phase 11). Still open from the original 5b scope: **in-game multiplayer lobby UI** (create/join room, ready-up) instead of CLI flags.
   - [x] **5a/5b review hardening** (PR #79): fog-filtered combat VFX and attack lines in both clients, cancellable GL window with mirror-stream failure propagation, `Dispatcher.sequential` command ordering, multiplayer fog-toggle lock, uniform `HollowRect` strokes, and a triple-buffered fenced instance ring buffer.
   - [x] **OpenGL 4.6 Core migration:** 4.6 Core context (clear failure otherwise), `GL46C` bindings and `#version 460 core` shaders with explicit uniform locations / sampler bindings, Direct State Access for all buffers, textures and the VAO (`glProgramUniform*`, `glBindTextureUnit`), a persistently and coherently mapped `InstanceRingBuffer` (`glNamedBufferStorage`, mapped once, fences mandatory) feeding `glDrawElementsInstancedBaseInstance`, and opt-in synchronous `KHR_debug` output via `--gl-debug`.
+  - [x] **JavaFX client removed:** Deleted `modules/renderer` and the OpenJFX dependencies, along with `RendererKind` and the `--renderer fx|gl` flag. The LWJGL 3 client is the only client, and `--gl-debug` no longer requires `--renderer gl`. An optional follow-up is renaming `renderer-gl` / `bluesky.renderergl` to `renderer`.
   - **5c — Visual `.bsrep` Replay Viewer:** Play back any `.bsrep` replay visually with play/pause, `0.5×` / `1×` / `2×` / `4×` speed controls, observer vs. per-player Fog of War toggle, and timeline scrubbing backed by periodic `GameState` checkpoints.
   - **5d — Event-Driven Audio (`OpenAL`):** Spatial 2D/3D sound effects driven purely by `fs2.concurrent.Topic[IO, GameEvent]` (weapon fire, explosions, building complete, "not enough minerals", under-attack alerts).
 

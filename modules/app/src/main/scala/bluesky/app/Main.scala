@@ -7,18 +7,16 @@ import bluesky.core.scenario.{ Scenario, ScenarioRegistry, Skirmish80x56 }
 import bluesky.core.sim.StateHash
 import bluesky.engine.*
 import bluesky.protocol.ReplayFile
-import bluesky.renderer.JavaFxClient
 import bluesky.renderergl.{ GlClient, GlHudRenderer }
 import bluesky.ui.Camera
 import cats.effect.{ ExitCode, IO, IOApp }
 import cats.syntax.applicativeError.*
-import fs2.concurrent.SignallingRef
 import java.nio.file.{ Files, Path }
 import scala.annotation.switch
 
 /** BlueSky RTS client entry point supporting local AI skirmishes, Relay Server 1v1, and headless replay verification.
   *
-  * Local skirmish:  `sbt "app/run"`  (add `--renderer gl` for OpenGL 4.6, plus `--gl-debug` for driver messages)
+  * Local skirmish:  `sbt "app/run"`  (add `--gl-debug` for OpenGL driver messages)
   * Host 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --create --name Alice"`
   * Join 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --join <CODE> --name Bob"`
   * Verify replay:   `sbt "app/run --verify replays/<match>.bsrep"`
@@ -28,10 +26,6 @@ object Main extends IOApp:
   private inline val NanosPerMs = 1_000_000.0
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
-  private val JavaFxViewport: (Double, Double, Double) =
-    (JavaFxClient.InitialWidth, JavaFxClient.InitialHeight, JavaFxClient.HudBarHeight)
-  private val OpenGlViewport: (Double, Double, Double) =
-    (GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
 
   private def resolveScenario(scenarioId: String): IO[Scenario] =
     ScenarioRegistry.find(scenarioId) match
@@ -41,59 +35,18 @@ object Main extends IOApp:
         IO.raiseError(IllegalArgumentException(s"Unknown scenario '$scenarioId'. Available: $available"))
   end resolveScenario
 
-  private def cameraForPlayer(scenario: Scenario, playerId: PlayerId, renderer: RendererKind): Camera =
+  private def cameraForPlayer(scenario: Scenario, playerId: PlayerId): Camera =
     val focus: Vec2 = scenario.homeBaseFor(playerId)
-    val (vpW, vpH, topInset) = (renderer.tag: @switch) match
-      case RendererKind.JavaFxTag => JavaFxViewport
-      case RendererKind.OpenGlTag => OpenGlViewport
-      case other                  => throw IllegalStateException(s"Unhandled RendererKind tag: $other")
     Camera.centeredOn(
       focusX = focus.x.toDouble,
       focusY = focus.y.toDouble,
       mapWidth = scenario.rules.map.width,
       mapHeight = scenario.rules.map.height,
-      viewportWidth = vpW,
-      viewportHeight = vpH,
-      topInsetPx = topInset,
+      viewportWidth = GlClient.InitialWidth.toDouble,
+      viewportHeight = GlClient.InitialHeight.toDouble,
+      topInsetPx = GlHudRenderer.HudBarHeight,
     )
   end cameraForPlayer
-
-  private def runRenderer(
-    renderer: RendererKind,
-    engine: SimulationEngine[IO],
-    submitCommand: bluesky.core.sim.PlayerCommand => IO[Unit],
-    rules: bluesky.core.model.GameRules,
-    controlledPlayer: PlayerId,
-    networkStatus: Option[SignallingRef[IO, NetworkStatus]],
-    initialCamera: Camera,
-    windowTitle: String,
-    glDebug: Boolean,
-  ): IO[Unit] =
-    (renderer.tag: @switch) match
-      case RendererKind.JavaFxTag =>
-        JavaFxClient.run[IO](
-          engine = engine,
-          submitCommand = submitCommand,
-          rules = rules,
-          controlledPlayer = controlledPlayer,
-          networkStatus = networkStatus,
-          initialCamera = initialCamera,
-          windowTitle = windowTitle,
-        )
-      case RendererKind.OpenGlTag =>
-        GlClient.run[IO](
-          engine = engine,
-          submitCommand = submitCommand,
-          rules = rules,
-          controlledPlayer = controlledPlayer,
-          networkStatus = networkStatus,
-          initialCamera = initialCamera,
-          windowTitle = windowTitle,
-          glDebug = glDebug,
-        )
-      case other =>
-        IO.raiseError(IllegalStateException(s"Unhandled RendererKind tag: $other"))
-  end runRenderer
 
   override def run(args: List[String]): IO[ExitCode] =
     ClientCliConfig.parse(args) match
@@ -104,7 +57,7 @@ object Main extends IOApp:
           case LaunchMode.LocalSkirmishTag =>
             val local: LaunchMode.LocalSkirmish = mode.asInstanceOf[LaunchMode.LocalSkirmish]
             resolveScenario(local.scenarioId)
-              .flatMap(runLocalSkirmish(_, local.replayDir, local.renderer, local.glDebug))
+              .flatMap(runLocalSkirmish(_, local.replayDir, local.glDebug))
               .as(ExitCode.Success)
           case LaunchMode.HostRoomTag =>
             val host: LaunchMode.HostRoom = mode.asInstanceOf[LaunchMode.HostRoom]
@@ -128,7 +81,6 @@ object Main extends IOApp:
   private def runLocalSkirmish(
     scenario: Scenario,
     replayDir: Option[Path],
-    renderer: RendererKind,
     glDebug: Boolean,
   ): IO[Unit] =
     val startState: GameState = scenario.buildInitialState(Skirmish80x56.DefaultSeed)
@@ -143,14 +95,13 @@ object Main extends IOApp:
       redBot = SkirmishBot[IO](redBotConfig, scenario.rules, engine, queue)
       simFiber <- engine.runForever.start
       aiFiber <- redBot.runUntilMatchEnds.start
-      _ <- runRenderer(
-        renderer = renderer,
+      _ <- GlClient.run[IO](
         engine = engine,
         submitCommand = queue.submit,
         rules = scenario.rules,
         controlledPlayer = player1,
         networkStatus = None,
-        initialCamera = cameraForPlayer(scenario, player1, renderer),
+        initialCamera = cameraForPlayer(scenario, player1),
         windowTitle = s"BlueSky RTS — ${scenario.name} (Player 1 vs AI)",
         glDebug = glDebug,
       ).guarantee(aiFiber.cancel >> simFiber.cancel)
@@ -175,7 +126,7 @@ object Main extends IOApp:
           _ <- IO.println(s"Created room: ${code.value}  (waiting for opponent to join with --join ${code.value})")
           _ <- lobby.setReady(true)
           netSource <- lobby.awaitMatchStart
-          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.renderer, cfg.glDebug)
+          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.glDebug)
         yield ()
   end runNetworkedHost
 
@@ -189,7 +140,7 @@ object Main extends IOApp:
           _ <- lobby.joinRoom(cfg.roomCode)
           _ <- lobby.setReady(true)
           netSource <- lobby.awaitMatchStart
-          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.renderer, cfg.glDebug)
+          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.glDebug)
         yield ()
   end runNetworkedJoin
 
@@ -197,7 +148,6 @@ object Main extends IOApp:
     netSource: NetworkCommandSource[IO],
     playerName: String,
     replayDir: Option[Path],
-    renderer: RendererKind,
     glDebug: Boolean,
   ): IO[Unit] =
     val session: MatchSessionInfo = netSource.session
@@ -219,14 +169,13 @@ object Main extends IOApp:
           onStateAdvanced = Some(netSource.onStateAdvanced),
         )
         simFiber <- engine.runForever.handleError(_ => ()).start
-        _ <- runRenderer(
-          renderer = renderer,
+        _ <- GlClient.run[IO](
           engine = engine,
           submitCommand = netSource.submit,
           rules = scenario.rules,
           controlledPlayer = session.localPlayerId,
           networkStatus = Some(netSource.status),
-          initialCamera = cameraForPlayer(scenario, session.localPlayerId, renderer),
+          initialCamera = cameraForPlayer(scenario, session.localPlayerId),
           windowTitle = title,
           glDebug = glDebug,
         ).guarantee(simFiber.cancel)

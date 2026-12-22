@@ -174,7 +174,7 @@ object GlClient:
       if window == NULL then
         throw IllegalStateException(
           s"Failed to create an OpenGL $OpenGlMajorVersion.$OpenGlMinorVersion Core window. The GL renderer needs a " +
-            "GPU driver with OpenGL 4.6 support (see the GLFW error above); use --renderer fx otherwise.",
+            "GPU driver with OpenGL 4.6 support (see the GLFW error above).",
         )
 
       centerWindow(window, InitialWidth, InitialHeight)

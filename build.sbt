@@ -2,23 +2,10 @@ val scalaVer: String = "3.10.1"
 
 val catsEffectVersion: String = "3.7.1"
 val fs2Version: String = "3.12.0"
-val javafxVersion: String = "23.0.2"
 val lwjglVersion: String = "3.4.3"
 val munitVersion: String = "1.2.3"
 val munitCatsEffectVersion: String = "2.1.0"
 val munitScalaCheckVersion: String = "1.1.0"
-
-val javafxClassifier: String =
-  val os: String = System.getProperty("os.name").toLowerCase
-  val arch: String = System.getProperty("os.arch").toLowerCase
-  if os.startsWith("linux") then "linux"
-  else if os.startsWith("mac") then if arch == "aarch64" then "mac-aarch64" else "mac"
-  else if os.startsWith("windows") then "win"
-  else throw new IllegalStateException(s"Unsupported OS for JavaFX: $os")
-
-lazy val javafxDependencies: Seq[ModuleID] =
-  Seq("base", "graphics", "controls").map: module =>
-    ("org.openjfx" % s"javafx-$module" % javafxVersion).classifier(javafxClassifier)
 
 val lwjglNativesClassifier: String =
   val os: String = System.getProperty("os.name").toLowerCase
@@ -127,16 +114,6 @@ lazy val ui = project
     commonSettings,
   )
 
-lazy val renderer = project
-  .in(file("modules/renderer"))
-  .dependsOn(core, engine, ui)
-  .settings(
-    name := "bluesky-renderer",
-    commonSettings,
-    effectSettings,
-    libraryDependencies ++= javafxDependencies,
-  )
-
 lazy val rendererGl = project
   .in(file("modules/renderer-gl"))
   .dependsOn(core, engine, ui)
@@ -149,12 +126,11 @@ lazy val rendererGl = project
 
 lazy val app = project
   .in(file("modules/app"))
-  .dependsOn(core, protocol, engine, ai, ui, renderer, rendererGl)
+  .dependsOn(core, protocol, engine, ai, ui, rendererGl)
   .settings(
     name := "bluesky-app",
     commonSettings,
     effectSettings,
-    libraryDependencies ++= javafxDependencies,
     Compile / run / fork := true,
     Compile / run / javaOptions ++= Seq(
       "--enable-native-access=ALL-UNNAMED",
@@ -175,12 +151,12 @@ lazy val bench = project
 
 lazy val runAll = inputKey[Unit](
   "Starts the Relay Server and two networked clients (Alice & Bob) in a shared room. " +
-    "Extra args go to both clients, e.g. `runAll --renderer gl`.",
+    "Extra args go to both clients, e.g. `runAll --gl-debug`.",
 )
 
 lazy val root = project
   .in(file("."))
-  .aggregate(core, protocol, transport, engine, server, ai, ui, renderer, rendererGl, app, bench)
+  .aggregate(core, protocol, transport, engine, server, ai, ui, rendererGl, app, bench)
   .settings(
     name := "blueSky",
     publish / skip := true,
