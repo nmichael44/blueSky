@@ -56,7 +56,9 @@ final class GlHudRenderer private (
     data.selectionRectOpt.foreach(drawSelectionPanel(_, data.selectionView))
     drawCommandCard(data)
     data.networkStatus.foreach(drawNetworkOverlay(data.viewportWidth, data.viewportHeight, _, data.showWaitOverlay))
-    data.state.winner.foreach(drawWinnerBanner(data.viewportWidth, data.viewportHeight, _, data.controlledPlayer))
+    MatchBanner
+      .forOutcome(data.state.outcome, data.controlledPlayer)
+      .foreach(drawMatchBanner(data.viewportWidth, data.viewportHeight, _))
 
     nvgEndFrame(vg)
   end render
@@ -406,7 +408,13 @@ final class GlHudRenderer private (
       nvgText(vg, width * 0.5f, cy, msg)
   end drawNetworkOverlay
 
-  private def drawWinnerBanner(width: Float, height: Float, winner: PlayerId, controlledPlayer: PlayerId): Unit =
+  private def drawMatchBanner(width: Float, height: Float, banner: MatchBanner): Unit =
+    val toneRgb: (Float, Float, Float) = (banner.tone.tag: @switch) match
+      case BannerTone.VictoryTag => (0.31f, 1.0f, 0.47f)
+      case BannerTone.DefeatTag  => (1.0f, 0.36f, 0.36f)
+      case BannerTone.DrawTag    => (1.0f, 0.78f, 0.27f)
+      case other => throw IllegalStateException(s"Unhandled BannerTone tag: $other")
+    val (r, g, b) = toneRgb
     val cy: Float = height * 0.5f
     nvgBeginPath(vg)
     nvgRect(vg, 0f, cy - 42f, width, 84f)
@@ -418,17 +426,14 @@ final class GlHudRenderer private (
     nvgLineTo(vg, width, cy - 42f)
     nvgMoveTo(vg, 0f, cy + 42f)
     nvgLineTo(vg, width, cy + 42f)
-    if winner == controlledPlayer then setStroke(0.31f, 1.0f, 0.47f, 0.90f, 2f)
-    else setStroke(1.0f, 0.36f, 0.36f, 0.90f, 2f)
+    setStroke(r, g, b, 0.90f, 2f)
     nvgStroke(vg)
 
     nvgFontSize(vg, 34f)
     nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE)
-    val msg: String = if winner == controlledPlayer then "VICTORY!" else s"DEFEAT (Player ${winner.value} Wins)"
-    if winner == controlledPlayer then setFill(0.31f, 1.0f, 0.47f, 1.0f)
-    else setFill(1.0f, 0.36f, 0.36f, 1.0f)
-    nvgText(vg, width * 0.5f, cy, msg)
-  end drawWinnerBanner
+    setFill(r, g, b, 1.0f)
+    nvgText(vg, width * 0.5f, cy, banner.message)
+  end drawMatchBanner
 
 end GlHudRenderer
 

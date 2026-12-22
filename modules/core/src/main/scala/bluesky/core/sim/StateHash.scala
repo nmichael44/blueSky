@@ -51,7 +51,7 @@ object StateHash:
     h.long(state.rng.state)
     h.int(state.nextEntityId.value)
     h.int(state.obstacleVersion)
-    h.optionInt(state.winner.map(_.value))
+    h.matchOutcome(state.outcome)
 
     h.int(SectionPlayers)
     h.intMap(state.players): (id, p) =>
@@ -263,6 +263,16 @@ object StateHash:
     end optionInt
 
     def resourceKind(kind: ResourceKind): Unit = int(kind.tag)
+
+    /** `Ongoing` / `Won(p)` hash exactly like the former `Option[PlayerId]` (`None` / `Some(p)`) encoding. */
+    def matchOutcome(outcome: MatchOutcome): Unit =
+      int(outcome.tag)
+      (outcome.tag: @switch) match
+        case MatchOutcome.OngoingTag => ()
+        case MatchOutcome.WonTag => int(outcome.asInstanceOf[MatchOutcome.Won].winner.value)
+        case MatchOutcome.DrawTag => ()
+        case other => throw IllegalStateException(s"Unhandled MatchOutcome tag: $other")
+    end matchOutcome
 
     def unitOrder(order: UnitOrder): Unit =
       int(order.tag)

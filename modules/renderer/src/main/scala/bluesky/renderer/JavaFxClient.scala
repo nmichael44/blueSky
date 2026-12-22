@@ -847,14 +847,21 @@ object JavaFxClient:
     FxCommandCard.draw(gc, width, height, cardHeader, cardButtons, toastOpt)
     networkStatus.foreach(drawNetworkOverlay(gc, width, height, _, showWaitOverlay))
 
-    frame.current.winner.foreach: winner =>
+    MatchBanner.forOutcome(frame.current.outcome, controlledPlayer).foreach: banner =>
       gc.setFill(HudBgColor)
       gc.fillRect(0.0, height / 2.0 - 40.0, width, 80.0)
-      gc.setFill(if winner == controlledPlayer then SelectionColor else Player2Color)
+      gc.setFill(bannerColor(banner.tone))
       gc.setFont(BannerFont)
-      val msg: String = if winner == controlledPlayer then "VICTORY!" else s"DEFEAT (Player ${winner.value} Wins)"
-      gc.fillText(msg, width / 2.0 - 120.0, height / 2.0 + 10.0)
+      gc.fillText(banner.message, width / 2.0 - 120.0, height / 2.0 + 10.0)
   end renderScene
+
+  private def bannerColor(tone: BannerTone): Color =
+    (tone.tag: @switch) match
+      case BannerTone.VictoryTag => SelectionColor
+      case BannerTone.DefeatTag  => Player2Color
+      case BannerTone.DrawTag    => WarningColor
+      case other => throw IllegalStateException(s"Unhandled BannerTone tag: $other")
+  end bannerColor
 
   private def drawMap(
     gc: GraphicsContext,

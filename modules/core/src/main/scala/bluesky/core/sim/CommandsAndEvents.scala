@@ -96,8 +96,8 @@ enum WorldDelta(val tag: Int):
       extends WorldDelta(WorldDelta.SetFogOfWarTag)
   case SetFlowFieldCache(cache: FlowFieldCache)
       extends WorldDelta(WorldDelta.SetFlowFieldCacheTag)
-  case SetWinner(winner: PlayerId)
-      extends WorldDelta(WorldDelta.SetWinnerTag)
+  case SetMatchOutcome(outcome: MatchOutcome)
+      extends WorldDelta(WorldDelta.SetMatchOutcomeTag)
   case AdvanceTick
       extends WorldDelta(WorldDelta.AdvanceTickTag)
 end WorldDelta
@@ -123,7 +123,7 @@ object WorldDelta:
   inline val DestroyEntityTag = 17
   inline val SetSpatialGridTag = 18
   inline val SetFogOfWarTag = 19
-  inline val SetWinnerTag = 20
+  inline val SetMatchOutcomeTag = 20
   inline val AdvanceTickTag = 21
   inline val SetFlowFieldCacheTag = 22
 end WorldDelta
@@ -154,8 +154,8 @@ enum GameEvent(val tag: Int):
       extends GameEvent(GameEvent.TechPrerequisiteMissingTag)
   case PlacementBlocked(playerId: PlayerId, anchor: TileCoord)
       extends GameEvent(GameEvent.PlacementBlockedTag)
-  case MatchWon(winner: PlayerId)
-      extends GameEvent(GameEvent.MatchWonTag)
+  case MatchEnded(outcome: MatchOutcome)
+      extends GameEvent(GameEvent.MatchEndedTag)
   case CommandRejected(playerId: PlayerId, reason: String)
       extends GameEvent(GameEvent.CommandRejectedTag)
 end GameEvent
@@ -173,6 +173,6 @@ object GameEvent:
   inline val SupplyBlockedTag = 9
   inline val TechPrerequisiteMissingTag = 10
   inline val PlacementBlockedTag = 11
-  inline val MatchWonTag = 12
+  inline val MatchEndedTag = 12
   inline val CommandRejectedTag = 13
 end GameEvent

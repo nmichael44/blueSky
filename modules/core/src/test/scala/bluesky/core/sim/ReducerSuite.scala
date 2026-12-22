@@ -187,7 +187,7 @@ final class ReducerSuite extends FunSuite:
       ),
       WorldDelta.DealDamage(workerId, Fixed.fromInt(15)),
       WorldDelta.DestroyEntity(depotId),
-      WorldDelta.SetWinner(player1),
+      WorldDelta.SetMatchOutcome(MatchOutcome.Won(player1)),
       WorldDelta.AdvanceTick,
     )
 
@@ -286,7 +286,40 @@ final class ReducerSuite extends FunSuite:
     )
     assertEquals(afterDestroy.playerOf(player1).map(_.buildingCount), Some(1))
     assertEquals(afterDestroy.playerOf(player2).map(_.buildingCount), Some(0))
-    assertEquals(afterDestroy.winner, Some(player1))
-    assert(destroyEvents.contains(GameEvent.MatchWon(player1)))
+    assertEquals(afterDestroy.outcome, MatchOutcome.Won(player1))
+    assert(destroyEvents.contains(GameEvent.MatchEnded(MatchOutcome.Won(player1))))
+
+  test("SetMatchOutcome transitions Ongoing exactly once and ignores Ongoing or later outcomes"):
+    val (stillOngoing, noEvents) =
+      Reducer.applyDeltas(initialState, Vector(WorldDelta.SetMatchOutcome(MatchOutcome.Ongoing)), rules)
+    assertEquals(stillOngoing.outcome, MatchOutcome.Ongoing)
+    assertEquals(noEvents, Vector.empty)
+
+    val (drawn, drawEvents) =
+      Reducer.applyDeltas(initialState, Vector(WorldDelta.SetMatchOutcome(MatchOutcome.Draw)), rules)
+    assertEquals(drawn.outcome, MatchOutcome.Draw)
+    assertEquals(drawEvents, Vector(GameEvent.MatchEnded(MatchOutcome.Draw)))
+
+    val (afterLateWin, lateEvents) =
+      Reducer.applyDeltas(drawn, Vector(WorldDelta.SetMatchOutcome(MatchOutcome.Won(player1))), rules)
+    assertEquals(afterLateWin.outcome, MatchOutcome.Draw)
+    assertEquals(lateEvents, Vector.empty)
+
+  test("destroying both players' last buildings in one batch ends the match in a Draw"):
+    val (spawned, _) = Reducer.applyDeltas(
+      initialState,
+      Vector(
+        WorldDelta.SpawnEntity(instantDepotKind, player1, Vec2.fromInts(6, 6)),
+        WorldDelta.SpawnEntity(instantDepotKind, player2, Vec2.fromInts(20, 6)),
+      ),
+      rules,
+    )
+    val (afterDestroy, events) = Reducer.applyDeltas(
+      spawned,
+      Vector(WorldDelta.DestroyEntity(EntityId(1)), WorldDelta.DestroyEntity(EntityId(2))),
+      rules,
+    )
+    assertEquals(afterDestroy.outcome, MatchOutcome.Draw)
+    assertEquals(events.filter(_.tag == GameEvent.MatchEndedTag), Vector(GameEvent.MatchEnded(MatchOutcome.Draw)))
 
 end ReducerSuite
