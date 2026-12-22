@@ -83,13 +83,6 @@ object Simulation:
 end Simulation
 
 object CommandPhase:
-  /** Refund for cancelling an item that has not started training yet (a queued slot behind the head). */
-  private inline val QueuedRefundPercent = 100
-
-  /** Refund for cancelling the item that is currently training (any progress made is partially lost). */
-  private inline val InProgressRefundPercent = 75
-  private inline val PercentDenominator = 100
-
   private val EmptyResult: (Vector[WorldDelta], Vector[GameEvent]) = (Vector.empty, Vector.empty)
 
   private final case class PendingBalance(minerals: Int, gas: Int)
@@ -209,7 +202,7 @@ object CommandPhase:
               if state.producers.contains(p.buildingId.value) && p.queueIndex >= 0 && p.queueIndex < queue.items.size
               then
                 val item: ProductionItem = queue.items(p.queueIndex)
-                val (refundMinerals, refundGas) = refundFor(item, p.queueIndex, rules)
+                val (refundMinerals, refundGas) = refundFor(item, rules)
                 deltas += WorldDelta.RemoveProductionItem(p.buildingId, p.queueIndex)
                 if refundMinerals != 0 || refundGas != 0 then
                   deltas += WorldDelta.AddResources(cmd.playerId, refundMinerals, refundGas)
@@ -363,18 +356,11 @@ object CommandPhase:
     )
   end currentQueue
 
-  /** Refund `(minerals, gas)` for cancelling `item`: in full while still queued, partially once it started training.
-    *
-    * An item counts as started once it sits at the head of the queue and has made progress
-    * (`ticksRemaining < totalTicks`). Uses integer floor division so refunds are deterministic.
+  /** Refund `(minerals, gas)` for cancelling `item`: always its full cost, whether queued or already training
+    * (SC2 semantics for units; only cancelling a building under construction is partially refunded).
     */
-  private def refundFor(item: ProductionItem, queueIndex: Int, rules: GameRules): (Int, Int) =
-    rules.specOf(item.unitKind) match
-      case None => (0, 0)
-      case Some(spec) =>
-        val started: Boolean = queueIndex == 0 && item.ticksRemaining < item.totalTicks
-        val percent: Int = if started then InProgressRefundPercent else QueuedRefundPercent
-        (spec.mineralCost * percent / PercentDenominator, spec.gasCost * percent / PercentDenominator)
+  private def refundFor(item: ProductionItem, rules: GameRules): (Int, Int) =
+    rules.specOf(item.unitKind).fold((0, 0))(spec => (spec.mineralCost, spec.gasCost))
   end refundFor
 
   private def handlePlaceBuilding(
