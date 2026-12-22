@@ -384,7 +384,11 @@ object MovementPhase:
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end computeMoveDirection
 
-  /** Shifts a flow-field tile center away from adjacent walls/buildings for wide units (`radius > 0.5`). */
+  /** Shifts a flow-field tile center away from adjacent walls/buildings for wide units (`radius > 0.5`).
+    *
+    * Assumes `radius <= UnitSpec.MaxGroundUnitRadius` (enforced by `GameRules`). For `radius > 15/16` the shift
+    * exceeds half a tile, so the waypoint can land in an unchecked diagonal neighbor.
+    */
   private def adjustedTileCenter(
     tile: TileCoord,
     radius: Fixed,
@@ -478,13 +482,19 @@ object MovementPhase:
               if !isTileBlocked(targetTile.x, targetTile.y, map, dynamicBlocked) then fullTarget
               else origin
             else
-              cornerSlide(origin, fullTarget, delta, radius, map, dynamicBlocked)
+              wallSlide(origin, fullTarget, delta, radius, map, dynamicBlocked)
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end resolveMove
 
-  /** Nudges a blocked unit perpendicularly away from an overlapping wall/building corner into open space. */
-  private def cornerSlide(
+  /** Slides a blocked unit along the wall/building tile it hits most deeply (e.g., around a ramp corner).
+    *
+    * Picks the blocked tile penetrated deepest at `blockedTarget`, takes the contact normal from that tile's closest
+    * point to `origin`, and removes the normal component from `delta`. The slide runs parallel to the tile's
+    * supporting line, so it can never penetrate that tile, and `slide.dot(delta) == slide.lengthSquared >= 0`, so it
+    * never moves against the desired direction (units pressed into concave corners settle instead of jittering).
+    */
+  private def wallSlide(
     origin: Vec2,
     blockedTarget: Vec2,
     delta: Vec2,
@@ -496,39 +506,40 @@ object MovementPhase:
     val maxTx: Int = (blockedTarget.x + radius).floorInt
     val minTy: Int = (blockedTarget.y - radius).floorInt
     val maxTy: Int = (blockedTarget.y + radius).floorInt
-    val radiusSq: Fixed = radius.squared
 
-    var pushX: Fixed = Fixed.Zero
-    var pushY: Fixed = Fixed.Zero
+    var found: Boolean = false
+    var bestTx: Int = minTx
+    var bestTy: Int = minTy
+    var bestDistSq: Fixed = radius.squared
     var ty: Int = minTy
     while ty <= maxTy do
       var tx: Int = minTx
       while tx <= maxTx do
         if isTileBlocked(tx, ty, map, dynamicBlocked) then
-          val closestX: Fixed = blockedTarget.x.clamp(Fixed.fromInt(tx), Fixed.fromInt(tx + 1))
-          val closestY: Fixed = blockedTarget.y.clamp(Fixed.fromInt(ty), Fixed.fromInt(ty + 1))
-          val dx: Fixed = blockedTarget.x - closestX
-          val dy: Fixed = blockedTarget.y - closestY
-          if (dx.squared + dy.squared) < radiusSq then
-            pushX = pushX + dx
-            pushY = pushY + dy
+          val dx: Fixed = blockedTarget.x - blockedTarget.x.clamp(Fixed.fromInt(tx), Fixed.fromInt(tx + 1))
+          val dy: Fixed = blockedTarget.y - blockedTarget.y.clamp(Fixed.fromInt(ty), Fixed.fromInt(ty + 1))
+          val distSq: Fixed = dx.squared + dy.squared
+          if distSq < bestDistSq then
+            found = true
+            bestTx = tx
+            bestTy = ty
+            bestDistSq = distSq
         tx += 1
       ty += 1
 
-    val absDx: Fixed = delta.x.abs
-    val absDy: Fixed = delta.y.abs
-    if absDx >= absDy then
-      if !pushY.isZero then
-        val nudgeY: Fixed = if pushY.isPositive then absDx else -absDx
-        val candidate: Vec2 = map.clampToBounds(Vec2(origin.x, origin.y + nudgeY), radius)
+    if !found then origin
+    else
+      val closest: Vec2 = Vec2(
+        origin.x.clamp(Fixed.fromInt(bestTx), Fixed.fromInt(bestTx + 1)),
+        origin.y.clamp(Fixed.fromInt(bestTy), Fixed.fromInt(bestTy + 1)),
+      )
+      val normal: Vec2 = (origin - closest).normalized
+      val slide: Vec2 = delta - (normal * delta.dot(normal))
+      if slide.isZero then origin
+      else
+        val candidate: Vec2 = map.clampToBounds(origin + slide, radius)
         if canOccupy(candidate, radius, map, dynamicBlocked) then candidate else origin
-      else origin
-    else if !pushX.isZero then
-      val nudgeX: Fixed = if pushX.isPositive then absDy else -absDy
-      val candidate: Vec2 = map.clampToBounds(Vec2(origin.x + nudgeX, origin.y), radius)
-      if canOccupy(candidate, radius, map, dynamicBlocked) then candidate else origin
-    else origin
-  end cornerSlide
+  end wallSlide
 
   private def isTileBlocked(
     tx: Int,

@@ -154,6 +154,7 @@ final class VisionGridSuite extends FunSuite:
     assertEquals(tieredMap.maxElevation, 2)
 
     val groundSpec: UnitSpec = specWithSight(kindA, Fixed.fromInt(10))
+    // Radius 1.0 exceeds UnitSpec.MaxGroundUnitRadius; fine here because this spec never goes through GameRules.
     val tallSpec: UnitSpec = UnitSpec(
       kind = kindB,
       name = "Colossus",

@@ -71,6 +71,35 @@ final class MovementSuite extends FunSuite:
     GameState.initial(Seed, Vector(PlayerState(player1, 50, 0, 0, 100, 0)))
   end freshState
 
+  /** Runs `script` from `start` for `ticks`, asserting every tick that each unit in `headings` stays clear of blocked
+    * tiles and never moves against its heading.
+    */
+  private def runWallChecked(
+    start: GameState,
+    rules: GameRules,
+    script: Map[Tick, Vector[PlayerCommand]],
+    ticks: Long,
+    headings: Vector[(EntityId, Vec2)],
+  ): GameState =
+    var current: GameState = start
+    var t: Long = 0L
+    while t < ticks do
+      val (next, _) = Simulation.step(current, script.getOrElse(current.tick, Vector.empty), rules)
+      headings.foreach: (id, heading) =>
+        val transform: Transform = next.entityOf(id).get.transform
+        val pos: Vec2 = transform.position
+        assert(
+          MovementPhase.canOccupy(pos, transform.radius, rules.map, next.dynamicBlocked),
+          s"$id overlaps a blocked tile on tick ${next.tick.value}: $pos",
+        )
+        current.entityOf(id).foreach: prev =>
+          val progress: Fixed = (pos - prev.transform.position).dot(heading)
+          assert(!progress.isNegative, s"$id moved backward on tick ${next.tick.value}: $pos")
+      current = next
+      t += 1L
+    current
+  end runWallChecked
+
   test("unit follows shift-queued MoveTo waypoints and pops completed orders"):
     val start: Vec2 = Vec2.fromInts(2, 2)
     val wp1: Vec2 = Vec2.fromInts(5, 2)
@@ -316,31 +345,181 @@ final class MovementSuite extends FunSuite:
       ),
     )
 
-    val (finalState, _) = Simulation.runScript(freshState, tankRules, script, 120L)
+    val eastbound: Vector[(EntityId, Vec2)] = Vector(EntityId(1) -> Vec2.UnitX, EntityId(2) -> Vec2.UnitX)
+    val finalState: GameState = runWallChecked(freshState, tankRules, script, 120L, eastbound)
     val p1: Vec2 = finalState.entityOf(EntityId(1)).get.transform.position
     val p2: Vec2 = finalState.entityOf(EntityId(2)).get.transform.position
     assert(p1.x > Fixed.fromInt(16), s"Bottom-edge tank got stuck near ramp corner at $p1")
     assert(p2.x > Fixed.fromInt(16), s"Top-edge tank got stuck near ramp corner at $p2")
 
-    // Also test vertical corner slide through a horizontal wall gap (south-bound tank at left/right edges)
+    // Also test vertical corner slide through a horizontal wall gap (south-bound tanks at left/right edges)
     val horizRampMap: StaticMap = StaticMap.fromBuilder(20, 24): (x, y) =>
       if y == 10 && (x < 7 || x > 12) then Tile.Wall
       else Tile.Open
     val horizRules: GameRules = GameRules(tankRules.unitSpecs, horizRampMap)
     val leftStart: Vec2 = Vec2(Fixed.fromRatio(15L, 2L), Fixed.fromRatio(18L, 2L))  // (7.5, 9.0)
     val leftGoal: Vec2 = Vec2(Fixed.fromRatio(15L, 2L), Fixed.fromRatio(37L, 2L))   // (7.5, 18.5)
+    val rightStart: Vec2 = Vec2(Fixed.fromRatio(25L, 2L), Fixed.fromRatio(18L, 2L)) // (12.5, 9.0)
+    val rightGoal: Vec2 = Vec2(Fixed.fromRatio(25L, 2L), Fixed.fromRatio(37L, 2L))  // (12.5, 18.5)
     val horizScript: Map[Tick, Vector[PlayerCommand]] = Map(
-      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, leftStart))),
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, leftStart)),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, rightStart)),
+      ),
       Tick(1L) -> Vector(
         PlayerCommand(
           Tick(1L),
           player1,
           CommandPayload.IssueOrder(Vector(EntityId(1)), UnitOrder.MoveTo(leftGoal), queued = false),
         ),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId(2)), UnitOrder.MoveTo(rightGoal), queued = false),
+        ),
       ),
     )
-    val (horizFinal, _) = Simulation.runScript(freshState, horizRules, horizScript, 120L)
+    val southbound: Vector[(EntityId, Vec2)] = Vector(EntityId(1) -> Vec2.UnitY, EntityId(2) -> Vec2.UnitY)
+    val horizFinal: GameState = runWallChecked(freshState, horizRules, horizScript, 120L, southbound)
     val p3: Vec2 = horizFinal.entityOf(EntityId(1)).get.transform.position
-    assert(p3.y > Fixed.fromInt(16), s"Vertical-moving tank got stuck near horizontal wall corner at $p3")
+    val p4: Vec2 = horizFinal.entityOf(EntityId(2)).get.transform.position
+    assert(p3.y > Fixed.fromInt(16), s"Left-edge tank got stuck near horizontal wall corner at $p3")
+    assert(p4.y > Fixed.fromInt(16), s"Right-edge tank got stuck near horizontal wall corner at $p4")
+
+  test("fast wide unit pushing straight into a flat wall stops flush without sideways jumps"):
+    // Speed 6 (0.3 tiles/tick) with radius 0.75 penetrates deep enough that the blocked target overlaps wall tiles
+    // in BOTH neighboring rows; summing those offsets would wrongly push the unit along the wall.
+    val fastWideKind: UnitKindId = UnitKindId(5)
+    val wallX: Int = 10
+    val flatWallMap: StaticMap = StaticMap.fromBuilder(20, 20): (x, _) =>
+      if x == wallX then Tile.Wall else Tile.Open
+    val fastWideRules: GameRules = GameRules.fromSpecs(
+      Seq(
+        UnitSpec(
+          kind = fastWideKind,
+          name = "FastWide",
+          maxHp = Fixed.fromInt(100),
+          moveSpeed = Fixed.fromInt(6),
+          radius = Fixed.fromRatio(3L, 4L),
+          supplyCost = 1,
+          layer = MovementLayer.Ground,
+        ),
+      ),
+      flatWallMap,
+    )
+
+    // Slightly above and below the row center, so the diagonal wall tiles overlap asymmetrically
+    Seq(Fixed.fromRatio(211L, 20L), Fixed.fromRatio(213L, 20L)).foreach: startY => // 10.55, 10.65
+      val start: Vec2 = Vec2(Fixed.fromInt(8), startY)
+      val unreachableGoal: Vec2 = Vec2(Fixed.fromInt(15), startY) // solid wall column -> straight push
+      val script: Map[Tick, Vector[PlayerCommand]] = Map(
+        Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(fastWideKind, start))),
+        Tick(1L) -> Vector(
+          PlayerCommand(
+            Tick(1L),
+            player1,
+            CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(unreachableGoal), queued = false),
+          ),
+        ),
+      )
+
+      var current: GameState = freshState
+      var t: Long = 0L
+      while t < 60L do
+        val (next, _) = Simulation.step(current, script.getOrElse(current.tick, Vector.empty), fastWideRules)
+        val pos: Vec2 = next.entityOf(EntityId.First).get.transform.position
+        assertEquals(pos.y, startY, s"Unit slid sideways along a flat wall on tick ${next.tick.value}: $pos")
+        assert(MovementPhase.canOccupy(pos, Fixed.fromRatio(3L, 4L), flatWallMap, next.dynamicBlocked))
+        current = next
+        t += 1L
+
+      val finalX: Fixed = current.entityOf(EntityId.First).get.transform.position.x
+      assert(finalX > Fixed.fromInt(wallX - 1), s"Expected unit to reach the wall, stopped at x=$finalX")
+
+  test("wide unit on a direct (non-flow-field) path slides around a convex wall corner"):
+    val tankKind: UnitKindId = UnitKindId(4)
+    // Block with a convex corner at (10, 13); the full column x=20 seals off the goal so the unit steers directly
+    val blockMap: StaticMap = StaticMap.fromBuilder(30, 20): (x, y) =>
+      if x == 20 || (x >= 10 && x < 20 && y >= 13) then Tile.Wall else Tile.Open
+    val blockRules: GameRules = GameRules.fromSpecs(
+      Seq(
+        UnitSpec(
+          kind = tankKind,
+          name = "Tank",
+          maxHp = Fixed.fromInt(160),
+          moveSpeed = Fixed.fromInt(3),
+          radius = Fixed.fromRatio(3L, 4L),
+          supplyCost = 3,
+          layer = MovementLayer.Ground,
+        ),
+      ),
+      blockMap,
+    )
+    val start: Vec2 = Vec2(Fixed.fromInt(4), Fixed.fromRatio(61L, 5L)) // (4.0, 12.2): line grazes corner at x~9.45
+    val sealedGoal: Vec2 = Vec2(Fixed.fromInt(27), Fixed.fromRatio(27L, 2L)) // (27.0, 13.5)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, start))),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(sealedGoal), queued = false),
+        ),
+      ),
+    )
+    val eastbound: Vector[(EntityId, Vec2)] = Vector(EntityId.First -> Vec2.UnitX)
+    val finalState: GameState = runWallChecked(freshState, blockRules, script, 120L, eastbound)
+    val pos: Vec2 = finalState.entityOf(EntityId.First).get.transform.position
+    assert(pos.x > Fixed.fromInt(18), s"Tank got wedged on the convex corner at $pos")
+
+  test("wide unit pressed into a concave wall corner settles instead of jittering"):
+    val tankKind: UnitKindId = UnitKindId(4)
+    val cornerMap: StaticMap = StaticMap.fromBuilder(20, 20): (x, y) =>
+      if x == 10 || y == 10 then Tile.Wall else Tile.Open
+    val cornerRules: GameRules = GameRules.fromSpecs(
+      Seq(
+        UnitSpec(
+          kind = tankKind,
+          name = "Tank",
+          maxHp = Fixed.fromInt(160),
+          moveSpeed = Fixed.fromInt(3),
+          radius = Fixed.fromRatio(3L, 4L),
+          supplyCost = 3,
+          layer = MovementLayer.Ground,
+        ),
+      ),
+      cornerMap,
+    )
+    val unreachableGoal: Vec2 = Vec2.fromInts(15, 15) // walled-off quadrant -> straight push into the corner
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(8, 7)))),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(EntityId.First), UnitOrder.MoveTo(unreachableGoal), queued = false),
+        ),
+      ),
+    )
+    val diagonal: Vector[(EntityId, Vec2)] = Vector(EntityId.First -> Vec2(Fixed.One, Fixed.One))
+    val arrived: GameState = runWallChecked(freshState, cornerRules, script, 60L, diagonal)
+    val settled: Vec2 = arrived.entityOf(EntityId.First).get.transform.position
+    assert(settled.x > Fixed.fromInt(9) && settled.y > Fixed.fromInt(9), s"Expected unit in the corner, got $settled")
+
+    val later: GameState = runWallChecked(arrived, cornerRules, script, 20L, diagonal)
+    assertEquals(later.entityOf(EntityId.First).get.transform.position, settled)
+    assert(later.velocities.get(EntityId.First.value).forall(_.isZero), "Settled unit still reports velocity")
+
+  test("GameRules rejects moving ground units wider than UnitSpec.MaxGroundUnitRadius"):
+    val tooWide: Fixed = UnitSpec.MaxGroundUnitRadius + Fixed.Epsilon
+    def spec(moveSpeed: Fixed, layer: MovementLayer): UnitSpec =
+      UnitSpec(UnitKindId(9), "Wide", Fixed.fromInt(100), moveSpeed, tooWide, 1, layer)
+    end spec
+
+    intercept[IllegalArgumentException](GameRules.fromSpecs(Seq(spec(Fixed.fromInt(3), MovementLayer.Ground))))
+    intercept[IllegalArgumentException](GameRules(rules.unitSpecs.updated(9, spec(Fixed.One, MovementLayer.Ground))))
+    // Stationary buildings and air units are exempt
+    GameRules.fromSpecs(Seq(spec(Fixed.Zero, MovementLayer.Ground)))
+    GameRules.fromSpecs(Seq(spec(Fixed.fromInt(3), MovementLayer.Air)))
 
 end MovementSuite

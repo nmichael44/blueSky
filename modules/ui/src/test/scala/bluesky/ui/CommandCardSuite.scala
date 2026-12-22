@@ -58,7 +58,7 @@ final class CommandCardSuite extends FunSuite:
         "Artillery Tank",
         Fixed.fromInt(160),
         Fixed.fromInt(3),
-        Fixed.One,
+        Fixed.fromRatio(3L, 4L),
         3,
         MovementLayer.Ground,
         mineralCost = 150,
