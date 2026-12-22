@@ -11,11 +11,13 @@ uniform int uScreenSpace;
 out vec2 vLocal;
 out vec4 vColor;
 out vec4 vParams;
+flat out vec2 vHalfSize; // constant per instance: no interpolation needed
 
 void main() {
   vLocal = aUnitPos;
   vColor = aColor;
   vParams = aParams;
+  vHalfSize = aRect.zw;
 
   float angle = aParams.x;
   float c = cos(angle);

@@ -80,12 +80,13 @@ final class InstanceBatch(initialCapacity: Int = InstanceBatch.DefaultInitialCap
       push(cx, cy, len * 0.5f, thickness * 0.5f, r, g, b, a, angle, LineBeamShape, glow, timeSeconds)
   end pushLine
 
-  /** Copies all packed instances into `target` and flips it for `glBufferData`/`glBufferSubData`. */
-  def copyTo(target: FloatBuffer): Unit =
-    target.clear()
+  /** Appends all packed instances at `target`'s current position (one bulk copy, advancing the position).
+    *
+    * Used to write several batches back-to-back straight into a mapped GPU buffer region.
+    */
+  def appendTo(target: FloatBuffer): Unit =
     if instanceCount > 0 then target.put(data, 0, floatCount)
-    target.flip()
-  end copyTo
+  end appendTo
 
   /** Exposes packed float at raw index for deterministic headless unit tests. */
   def rawFloatAt(index: Int): Float = data(index)

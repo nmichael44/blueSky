@@ -254,10 +254,10 @@ final class GlHudRenderer private (
               setFill(0.32f, 0.82f, 1.0f, 0.95f)
               fillRoundRect(bx, by + 20f, bw * detail.progressRatio.toFloat, 11f, 3f)
           case None =>
-            val overflow: String =
-              if ent.totalCount > ent.slots.size then s" (+${ent.totalCount - ent.slots.size} more)" else ""
-            nvgText(vg, rx + 10f, ry + 9f, s"Selection (${ent.totalCount})$overflow  [LMB:Focus  Ctrl:Type]")
             val maxShown: Int = math.min(ent.slots.size, SelectionPanel.columnsFor(rect) * SelectionPanel.MaxRows)
+            val overflow: String =
+              if ent.totalCount > maxShown then s" (+${ent.totalCount - maxShown} more)" else ""
+            nvgText(vg, rx + 10f, ry + 9f, s"Selection (${ent.totalCount})$overflow  [LMB:Focus  Ctrl:Type]")
             var i: Int = 0
             while i < maxShown do
               drawWireframeTile(rect, i, ent.slots(i))

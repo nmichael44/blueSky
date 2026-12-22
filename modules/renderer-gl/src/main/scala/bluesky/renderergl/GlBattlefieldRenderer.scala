@@ -2,7 +2,7 @@ package bluesky.renderergl
 
 import bluesky.core.world.{ StaticMap, VisionGrid }
 import bluesky.ui.{ Camera, MinimapRect }
-import java.nio.{ ByteBuffer, FloatBuffer }
+import java.nio.ByteBuffer
 import org.lwjgl.opengl.GL33C.*
 import org.lwjgl.system.MemoryUtil
 
@@ -16,7 +16,7 @@ final class GlBattlefieldRenderer private (
   quadVao: Int,
   quadVbo: Int,
   quadEbo: Int,
-  instanceVbo: Int,
+  instanceRing: InstanceRingBuffer,
   terrainTex: Int,
   fogTex: Int,
   terrainMapSizeLoc: Int,
@@ -31,16 +31,22 @@ final class GlBattlefieldRenderer private (
   fogViewportLoc: Int,
   fogTexLoc: Int,
 ):
+  import GlBattlefieldRenderer.*
+
   private inline val UninitializedTick = -1L
   private inline val QuadIndexCount = 6
+  private inline val WorldBatchIndex = 0
+  private inline val OverlayBatchIndex = 1
+  private inline val MinimapBatchIndex = 2
+  private inline val BatchesPerFrame = 3
 
   private val fogScratch: Array[Byte] = new Array[Byte](mapWidth * mapHeight)
   private val fogBuffer: ByteBuffer = MemoryUtil.memAlloc(mapWidth * mapHeight)
-  private var instanceFloatBuf: FloatBuffer =
-    MemoryUtil.memAllocFloat(InstanceBatch.DefaultInitialCapacity * InstanceBatch.FloatsPerInstance)
-  private var instanceGpuCapacityFloats: Int =
-    InstanceBatch.DefaultInitialCapacity * InstanceBatch.FloatsPerInstance
+  private val frameBatches: Array[InstanceBatch] = new Array[InstanceBatch](BatchesPerFrame)
   private var lastFogTick: Long = UninitializedTick
+
+  /** Frames where the CPU had to wait for the GPU before streaming instances (see `InstanceRingBuffer`). */
+  def gpuStallCount: Long = instanceRing.stallCount
 
   /** Uploads `VisionGrid` bytes into the `R8` GPU Fog texture only when `tick` advances (20 Hz). */
   def updateFogIfNeeded(tick: Long, vision: VisionGrid): Unit =
@@ -80,6 +86,12 @@ final class GlBattlefieldRenderer private (
     val camY: Float = camera.originY.toFloat
     val camScale: Float = camera.pixelsPerTile.toFloat
 
+    // Stream every batch of this frame into its own ring region with a single map (waits only if the GPU is behind).
+    frameBatches(WorldBatchIndex) = worldBatch
+    frameBatches(OverlayBatchIndex) = overlayBatch
+    frameBatches(MinimapBatchIndex) = minimapBatch
+    instanceRing.uploadFrame(frameBatches)
+
     glBindVertexArray(quadVao)
 
     // Pass 1: Procedural terrain with high-ground elevation shadows & ramps (1 quad)
@@ -96,7 +108,7 @@ final class GlBattlefieldRenderer private (
     // Pass 2: Single-draw-call GPU-instanced SDF resources, buildings, units, bars, order lines & VFX
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    drawInstancedBatch(worldBatch, camX, camY, camScale, vw, vh, screenSpace = 0)
+    drawInstancedBatch(worldBatch, WorldBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 0)
 
     // Pass 3: Smooth multi-tap GPU Fog of War shader
     if fogEnabled then
@@ -110,8 +122,7 @@ final class GlBattlefieldRenderer private (
       glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
 
     // Pass 4: Screen-space overlays (drag selection box & minimap dark backing)
-    if overlayBatch.count > 0 then
-      drawInstancedBatch(overlayBatch, camX, camY, camScale, vw, vh, screenSpace = 1)
+    drawInstancedBatch(overlayBatch, OverlayBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 1)
 
     // Pass 5: GPU Minimap (reuses terrainTex + fogTex with minimap projection + instanced blips)
     val mmScale: Float = minimapRect.pxPerTile.toFloat
@@ -140,14 +151,16 @@ final class GlBattlefieldRenderer private (
       glUniform1i(fogTexLoc, 0)
       glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
 
-    if minimapBatch.count > 0 then
-      drawInstancedBatch(minimapBatch, camX, camY, camScale, vw, vh, screenSpace = 1)
+    drawInstancedBatch(minimapBatch, MinimapBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 1)
 
     glBindVertexArray(0)
+    // Fence after the last draw reading this frame's region, so the ring knows when it may be rewritten.
+    instanceRing.endFrame()
   end renderFrame
 
   private def drawInstancedBatch(
     batch: InstanceBatch,
+    batchIndex: Int,
     camX: Float,
     camY: Float,
     camScale: Float,
@@ -156,18 +169,9 @@ final class GlBattlefieldRenderer private (
     screenSpace: Int,
   ): Unit =
     if batch.count > 0 then
-      val neededFloats: Int = batch.floatCount
-      if neededFloats > instanceFloatBuf.capacity() then
-        val newCap: Int = math.max(neededFloats, instanceFloatBuf.capacity() * 2)
-        MemoryUtil.memFree(instanceFloatBuf)
-        instanceFloatBuf = MemoryUtil.memAllocFloat(newCap)
-
-      batch.copyTo(instanceFloatBuf)
-      glBindBuffer(GL_ARRAY_BUFFER, instanceVbo)
-      if neededFloats > instanceGpuCapacityFloats then
-        instanceGpuCapacityFloats = instanceFloatBuf.capacity()
-        glBufferData(GL_ARRAY_BUFFER, instanceGpuCapacityFloats.toLong * 4L, GL_STREAM_DRAW)
-      glBufferSubData(GL_ARRAY_BUFFER, 0L, instanceFloatBuf)
+      // GL 3.3 has no base-instance draw, so point the per-instance attributes at this batch's slice of the ring.
+      glBindBuffer(GL_ARRAY_BUFFER, instanceRing.vbo)
+      bindInstanceAttributes(instanceRing.offsetOf(batchIndex))
 
       glUseProgram(spriteProgram)
       glUniform4f(spriteCameraLoc, camX, camY, camScale, 0.0f)
@@ -183,17 +187,31 @@ final class GlBattlefieldRenderer private (
     glDeleteProgram(fogProgram)
     glDeleteTextures(terrainTex)
     glDeleteTextures(fogTex)
-    glDeleteBuffers(instanceVbo)
+    instanceRing.dispose()
     glDeleteBuffers(quadEbo)
     glDeleteBuffers(quadVbo)
     glDeleteVertexArrays(quadVao)
     MemoryUtil.memFree(fogBuffer)
-    MemoryUtil.memFree(instanceFloatBuf)
   end dispose
 
 end GlBattlefieldRenderer
 
 object GlBattlefieldRenderer:
+  private inline val RectAttrib = 1
+  private inline val ColorAttrib = 2
+  private inline val ParamsAttrib = 3
+  private inline val Vec4Components = 4
+  private inline val Vec4Bytes = 16
+  private inline val InitialInstancesPerFrame = 4096
+
+  /** Points the three per-instance `vec4` attributes (aRect, aColor, aParams) at `byteOffset` in the bound buffer. */
+  private def bindInstanceAttributes(byteOffset: Long): Unit =
+    val stride: Int = InstanceBatch.BytesPerInstance
+    glVertexAttribPointer(RectAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 0L * Vec4Bytes)
+    glVertexAttribPointer(ColorAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 1L * Vec4Bytes)
+    glVertexAttribPointer(ParamsAttrib, Vec4Components, GL_FLOAT, false, stride, byteOffset + 2L * Vec4Bytes)
+  end bindInstanceAttributes
+
   private val QuadVertices: Array[Float] = Array(
     -1.0f, -1.0f,
     1.0f, -1.0f,
@@ -220,23 +238,15 @@ object GlBattlefieldRenderer:
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, quadEbo)
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, QuadIndices, GL_STATIC_DRAW)
 
-    val instanceVbo: Int = glGenBuffers()
-    glBindBuffer(GL_ARRAY_BUFFER, instanceVbo)
-    val initialBytes: Long = InstanceBatch.DefaultInitialCapacity.toLong * InstanceBatch.BytesPerInstance.toLong
-    glBufferData(GL_ARRAY_BUFFER, initialBytes, GL_STREAM_DRAW)
-
-    val stride: Int = InstanceBatch.BytesPerInstance
-    glEnableVertexAttribArray(1)
-    glVertexAttribPointer(1, 4, GL_FLOAT, false, stride, 0L)
-    glVertexAttribDivisor(1, 1)
-
-    glEnableVertexAttribArray(2)
-    glVertexAttribPointer(2, 4, GL_FLOAT, false, stride, 16L)
-    glVertexAttribDivisor(2, 1)
-
-    glEnableVertexAttribArray(3)
-    glVertexAttribPointer(3, 4, GL_FLOAT, false, stride, 32L)
-    glVertexAttribDivisor(3, 1)
+    // Per-instance attributes advance once per instance (divisor 1); offsets are re-pointed per batch at draw time.
+    val instanceRing: InstanceRingBuffer = InstanceRingBuffer.create(InitialInstancesPerFrame)
+    bindInstanceAttributes(0L)
+    glEnableVertexAttribArray(RectAttrib)
+    glVertexAttribDivisor(RectAttrib, 1)
+    glEnableVertexAttribArray(ColorAttrib)
+    glVertexAttribDivisor(ColorAttrib, 1)
+    glEnableVertexAttribArray(ParamsAttrib)
+    glVertexAttribDivisor(ParamsAttrib, 1)
 
     glBindVertexArray(0)
 
@@ -276,7 +286,7 @@ object GlBattlefieldRenderer:
       quadVao = vao,
       quadVbo = quadVbo,
       quadEbo = quadEbo,
-      instanceVbo = instanceVbo,
+      instanceRing = instanceRing,
       terrainTex = terrainTex,
       fogTex = fogTex,
       terrainMapSizeLoc = glGetUniformLocation(terrainProg, "uMapSize"),

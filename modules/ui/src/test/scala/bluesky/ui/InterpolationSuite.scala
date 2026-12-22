@@ -66,4 +66,32 @@ final class InterpolationSuite extends FunSuite:
     assertEqualsDouble(ix, 9.0, Tolerance)
     assertEqualsDouble(iy, 3.0, Tolerance)
 
+  test("interpolatedProjectilePosition blends between ticks and falls back for new projectiles"):
+    def projectileAt(x: Int, y: Int): Projectile =
+      Projectile(
+        id = EntityId(EntityRawId),
+        owner = owner,
+        position = Vec2.fromInts(x, y),
+        targetPos = Vec2.fromInts(20, 20),
+        targetId = None,
+        speed = Fixed.fromInt(8),
+        damage = Fixed.fromInt(10),
+        splashRadius = Fixed.Zero,
+      )
+    end projectileAt
+    val baseState: GameState = GameState.initial(1L, Vector.empty)
+    val curr: Projectile = projectileAt(10, 4)
+    val currState: GameState = baseState.copy(projectiles = IntMap(EntityRawId -> curr))
+    val prevState: GameState = baseState.copy(projectiles = IntMap(EntityRawId -> projectileAt(6, 4)))
+
+    val (ix, iy) =
+      Interpolation.interpolatedProjectilePosition(EntityRawId, curr, RenderFrame(prevState, currState, 0L), 0.25)
+    assertEqualsDouble(ix, 7.0, Tolerance)
+    assertEqualsDouble(iy, 4.0, Tolerance)
+
+    val (nx, ny) =
+      Interpolation.interpolatedProjectilePosition(EntityRawId, curr, RenderFrame(baseState, currState, 0L), 0.25)
+    assertEqualsDouble(nx, 10.0, Tolerance)
+    assertEqualsDouble(ny, 4.0, Tolerance)
+
 end InterpolationSuite

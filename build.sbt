@@ -173,7 +173,10 @@ lazy val bench = project
     Compile / run / javaOptions += "-XX:+UseCompactObjectHeaders",
   )
 
-lazy val runAll = taskKey[Unit]("Starts the Relay Server and launches two networked clients (Alice & Bob) in a shared room.")
+lazy val runAll = inputKey[Unit](
+  "Starts the Relay Server and two networked clients (Alice & Bob) in a shared room. " +
+    "Extra args go to both clients, e.g. `runAll --renderer gl`.",
+)
 
 lazy val root = project
   .in(file("."))
@@ -182,12 +185,13 @@ lazy val root = project
     name := "blueSky",
     publish / skip := true,
     runAll := Def.uncached {
+      val clientArgs = complete.DefaultParsers.spaceDelimited("<client args>").parsed
       val conv = fileConverter.value
       val srvCp = (server / Compile / fullClasspath).value.map(a => conv.toPath(a.data))
       val srvJvmOpts = (server / Compile / run / javaOptions).value
       val appCp = (app / Compile / fullClasspath).value.map(a => conv.toPath(a.data))
       val appJvmOpts = (app / Compile / run / javaOptions).value
-      bluesky.build.RunAllLauncher.launch(srvCp, srvJvmOpts, appCp, appJvmOpts, streams.value.log)
+      bluesky.build.RunAllLauncher.launch(srvCp, srvJvmOpts, appCp, appJvmOpts, clientArgs, streams.value.log)
     },
   )
 

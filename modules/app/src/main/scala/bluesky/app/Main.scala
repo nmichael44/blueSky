@@ -120,7 +120,7 @@ object Main extends IOApp:
             IO.raiseError(IllegalStateException(s"Unhandled LaunchMode tag: $other"))
 
         program
-          .handleErrorWith(err => IO.consoleForIO.errorln(s"Startup failed: ${err.getMessage}").as(ExitCode.Error))
+          .handleErrorWith(err => IO.consoleForIO.errorln(s"BlueSky stopped: ${err.getMessage}").as(ExitCode.Error))
   end run
 
   private def runLocalSkirmish(scenario: Scenario, replayDir: Option[Path], renderer: RendererKind): IO[Unit] =

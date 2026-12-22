@@ -8,12 +8,11 @@ import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
 import bluesky.ui.*
 import cats.effect.Async
 import cats.effect.std.Dispatcher
-import cats.effect.syntax.monadCancel.*
 import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import fs2.concurrent.SignallingRef
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{ AtomicBoolean, AtomicReference }
 import org.lwjgl.glfw.{ Callbacks, GLFWErrorCallback, GLFWVidMode }
 import org.lwjgl.glfw.GLFW.*
 import org.lwjgl.opengl.GL
@@ -47,6 +46,7 @@ object GlClient:
   private inline val MsaaSamples = 4
   private inline val StencilBits = 8
   private inline val DragBoxOutlinePx = 2.0f
+  private inline val FogToggleDisabledMessage = "Fog toggle is disabled in multiplayer"
 
   private enum ArmedTargetOrder(val tag: Int):
     case AttackMove extends ArmedTargetOrder(ArmedTargetOrder.AttackMoveTag)
@@ -58,7 +58,13 @@ object GlClient:
     inline val PatrolTag = 1
   end ArmedTargetOrder
 
-  /** Launches the GLFW/OpenGL window and completes when the user closes it. */
+  /** Launches the GLFW/OpenGL window and completes when the user closes it.
+    *
+    * The render loop runs on a blocking-pool thread and polls a stop flag every frame, so cancelling this effect
+    * (Ctrl+C, match teardown) closes the window cleanly. If a snapshot/event mirror stream fails, the window is closed
+    * and the error is propagated instead of leaving a frozen frame on screen. Commands go through a sequential
+    * `Dispatcher` so they reach `submitCommand` in exactly the order the player issued them.
+    */
   def run[F[_]: { Async as async }](
     engine: SimulationEngine[F],
     submitCommand: PlayerCommand => F[Unit],
@@ -69,7 +75,7 @@ object GlClient:
     initialCamera: Camera = Camera.Initial,
     windowTitle: String = DefaultWindowTitle,
   ): F[Unit] =
-    Dispatcher.parallel[F].use: dispatcher =>
+    Dispatcher.sequential[F].use: dispatcher =>
       for
         spriteKinds <- async.delay(SpriteKind.resolveAll(rules, SpriteKind.DefaultCatalog))
         initialFrame <- engine.snapshots.get
@@ -77,45 +83,36 @@ object GlClient:
         latestFrameRef = AtomicReference[RenderFrame](initialFrame)
         latestNetRef = AtomicReference[Option[NetworkStatus]](initialNet)
         vfxEvents = new ConcurrentLinkedQueue[GameEvent]()
-        mirrorFiber <- async.start(
-          engine.snapshots.discrete
-            .evalMap(frame => async.delay(latestFrameRef.set(frame)))
-            .compile
-            .drain,
-        )
-        netMirrorFiber <- networkStatus match
-          case None => async.start(async.unit)
-          case Some(netSignal) =>
-            async.start(
-              netSignal.discrete
-                .evalMap(st => async.delay(latestNetRef.set(Some(st))))
-                .compile
-                .drain,
-            )
-        vfxFiber <- async.start(
-          engine.events
-            .subscribe(EventTopicBuffer)
-            .filter(evt => isClientEvent(evt.tag))
-            .evalMap(evt => async.delay(vfxEvents.add(evt)).void)
-            .compile
-            .drain,
-        )
-        _ <- async
-          .blocking(
+        stopRequested = AtomicBoolean(false)
+        frameMirror = engine.snapshots.discrete.evalMap(frame => async.delay(latestFrameRef.set(frame)))
+        netMirror = networkStatus.fold(fs2.Stream.empty.covary[F]): netSignal =>
+          netSignal.discrete.evalMap(st => async.delay(latestNetRef.set(Some(st))))
+        vfxMirror = engine.events
+          .subscribe(EventTopicBuffer)
+          .filter(evt => isClientEvent(evt.tag))
+          .evalMap(evt => async.delay(vfxEvents.add(evt)).void)
+        // Mirrors that end normally (e.g. a closed topic after the match) must not close the window.
+        mirrors = fs2.Stream(frameMirror, netMirror, vfxMirror).parJoinUnbounded.compile.drain >> async.never[Unit]
+        glLoop = async.cancelable(
+          async.blocking(
             runGlLoop(
               latestFrameRef = latestFrameRef,
               latestNetRef = latestNetRef,
               vfxEvents = vfxEvents,
+              stopRequested = stopRequested,
               rules = rules,
               spriteKinds = spriteKinds,
               controlledPlayer = controlledPlayer,
               tickDurationNanos = tickDurationNanos,
               initialCamera = initialCamera,
               baseTitle = windowTitle,
+              allowFogToggle = networkStatus.isEmpty,
               submitCommand = cmd => dispatcher.unsafeRunAndForget(submitCommand(cmd)),
             ),
-          )
-          .guarantee(vfxFiber.cancel >> netMirrorFiber.cancel >> mirrorFiber.cancel)
+          ),
+          async.delay(stopRequested.set(true)),
+        )
+        _ <- async.race(mirrors, glLoop)
       yield ()
   end run
 
@@ -136,12 +133,14 @@ object GlClient:
     latestFrameRef: AtomicReference[RenderFrame],
     latestNetRef: AtomicReference[Option[NetworkStatus]],
     vfxEvents: ConcurrentLinkedQueue[GameEvent],
+    stopRequested: AtomicBoolean,
     rules: GameRules,
     spriteKinds: IntMap[SpriteKind],
     controlledPlayer: PlayerId,
     tickDurationNanos: Long,
     initialCamera: Camera,
     baseTitle: String,
+    allowFogToggle: Boolean,
     submitCommand: PlayerCommand => Unit,
   ): Unit =
     val errCallback: GLFWErrorCallback = GLFWErrorCallback.createPrint(System.err)
@@ -423,7 +422,9 @@ object GlClient:
       glfwSetScrollCallback(
         window,
         (_, _, yoffset) =>
-          val factor: Double = if yoffset > 0.0 then ZoomInFactor else ZoomOutFactor
+          // Scale by the scroll amount: high-resolution wheels and trackpads send many fractional offsets.
+          val factor: Double =
+            if yoffset > 0.0 then math.pow(ZoomInFactor, yoffset) else math.pow(ZoomOutFactor, -yoffset)
           camera = camera.zoomAt(factor, cursorScreen._1, cursorScreen._2),
       )
 
@@ -453,7 +454,8 @@ object GlClient:
                   GlKeys.fromGlfwKey(key).foreach: uiKey =>
                     (uiKey.tag: @switch) match
                       case UiKey.FTag =>
-                        fogEnabled = !fogEnabled
+                        if allowFogToggle then fogEnabled = !fogEnabled
+                        else showToast(FogToggleDisabledMessage)
                       case UiKey.EscapeTag =>
                         armedTargetOrder = None
                         pendingBuildKind = None
@@ -691,7 +693,7 @@ object GlClient:
       var lastTitleNanos: Long = startNanos
       var smoothedFps: Double = InitialFps
 
-      while !glfwWindowShouldClose(window) do
+      while !glfwWindowShouldClose(window) && !stopRequested.get() do
         glfwPollEvents()
 
         val nowNanos: Long = System.nanoTime()
@@ -798,7 +800,6 @@ object GlClient:
             val hw: Float = (math.abs(x1 - x0) * 0.5).toFloat
             val hh: Float = (math.abs(y1 - y0) * 0.5).toFloat
             overlayBatch.push(cx, cy, hw, hh, 0.31f, 1.0f, 0.47f, 0.16f, 0f, InstanceBatch.SolidRectShape, 0f, 0f)
-            val strokeNorm: Float = DragBoxOutlinePx / math.max(1.0f, math.min(hw, hh))
             overlayBatch.push(
               cx,
               cy,
@@ -810,7 +811,7 @@ object GlClient:
               0.92f,
               0f,
               InstanceBatch.HollowRectShape,
-              strokeNorm,
+              DragBoxOutlinePx,
               0f,
             )
           case _ => ()
@@ -910,6 +911,7 @@ object GlClient:
             vsyncEnabled = vsyncEnabled,
             cursorConfined = cursorConfined,
             fps = smoothedFps.toInt,
+            gpuStalls = renderer.gpuStallCount,
             netStatus = netStatusOpt,
           )
           glfwSetWindowTitle(window, title)
@@ -1000,6 +1002,7 @@ object GlClient:
     vsyncEnabled: Boolean,
     cursorConfined: Boolean,
     fps: Int,
+    gpuStalls: Long,
     netStatus: Option[NetworkStatus],
   ): String =
     val econ: String = state.playerOf(controlledPlayer) match
@@ -1022,7 +1025,7 @@ object GlClient:
     val endPrefix: String = state.winner.fold(""): w =>
       if w == controlledPlayer then "[VICTORY!] " else s"[DEFEAT - P${w.value} WINS] "
     s"$endPrefix$baseTitle | $econ | Sel:$selectedCount$modeTag | " +
-      s"Fog:$fogStr | FPS:$fps | VSync:$vsyncStr$lockStr$netStr"
+      s"Fog:$fogStr | FPS:$fps | GPU waits:$gpuStalls | VSync:$vsyncStr$lockStr$netStr"
   end formatWindowTitle
 
 end GlClient
