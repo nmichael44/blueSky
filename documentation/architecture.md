@@ -508,3 +508,65 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **Live Observer / Spectator mode:** Read-only spectators joining a `RelayServer` room to receive live `TurnBundle`s (with optional delay) without participating in lockstep turn barriers.
 - **Automated desync forensics:** On `DesyncDetected`, dump per-subsystem `StateHash` breakdowns (`entities`, `vitals`, `orders`, `combat`, `economy`, `resources`) to pinpoint the exact tick and subsystem that diverged.
 - **JVM GC / frame-pacing tuning & optional UDP:** Benchmark Generational ZGC / Shenandoah vs. G1GC once the LWJGL 3 renderer is active for stutter-free 144 FPS frame pacing; optional redundant-UDP transport behind `modules/protocol` if lower packet-loss recovery latency is needed over lossy Wi-Fi.
+
+### Track 7 — SC2-Style 3D Presentation (`modules/renderer-gl`, `modules/ui`)
+
+**Goal:** Replace today's flat top-down presentation with a real-time 3D battlefield viewed through a tilted perspective camera (the "2.5D" RTS look of StarCraft 2 / Age of Empires IV): height-mapped terrain with cliffs and ramps, lit and shadowed animated 3D models, decals, and particle VFX.
+
+**Why this needs no change to `core`:** The simulation is already a 2D game: `Vec2(Fixed, Fixed)` positions, circular `radius`, `MovementLayer` and discrete `StaticMap.elevations`. SC2 itself works the same way: its 3D is presentation only. Track 7 is therefore confined to `renderer-gl` (GPU code, assets) and `ui` (pure camera / picking math). `core`, `protocol`, `engine`, `server` and `ai` stay unchanged, and determinism, lockstep, replays and `StateHash` are unaffected.
+
+**What is 2D today (and what Track 7 replaces):**
+- `ui.Camera` is an orthographic pan/zoom (`originX`, `originY`, `pixelsPerTile`) with a linear `worldToScreen` / `screenToWorld`.
+- `terrain.vert` / `sprite.vert` emit `z = 0`, and `GlBattlefieldRenderer` disables depth testing.
+- Terrain is one map-sized quad. Elevation is only shading, and units are analytic SDF shapes in `sprite.frag`.
+- `WorldPicking.selectSingleAt` / `selectInBox` and the minimap viewport outline assume screen-to-world is a scale plus an offset.
+
+**Invariants for every Track 7 phase:**
+- **Render-only geometry:** Terrain heights, model transforms, animation time and particles are derived in the renderer from interpolated snapshots, `StaticMap` and `GameEvent`s. They never feed back into the simulation, and `Float` / `Double` math stays out of `core`.
+- **Unchanged command surface:** Picking still resolves to continuous world tile coordinates (`Double` → `WorldPicking.doubleToFixed`), so `CommandCard`, control groups and `PlayerCommand` emission are untouched.
+- **`ui` stays LWJGL-free:** Camera matrices, frustum / ground-footprint math and ray picking live in `ui` as pure, unit-tested `Double` math. Only GPU upload and drawing live in `renderer-gl`.
+- **The HUD stays screen-space:** The NanoVG HUD, command card, selection panel and the minimap's top-down projection keep working as they do today.
+- **Always playable:** Every phase ships a playable client. Placeholder geometry is acceptable until art arrives.
+
+#### 7a — Perspective Camera, Depth & Ray Picking (`ui`, `renderer-gl`)
+- [ ] Replace `ui.Camera` with an RTS camera rig: a ground focus point, a fixed yaw, a configurable pitch (default ~56°), a vertical FOV, and zoom by dolly distance with optional pitch easing at close range. The rig produces view, projection and view-projection matrices (a small pure `Mat4` / `Vec3` in `ui`).
+- [ ] Ray picking: unproject the cursor to a world ray and intersect the ground plane at the terrain height (the flat plane until 7b, then the heightfield). `selectSingleAt`, `findEnemyAt` and `findResourceAt` use the picked ground point. Air units are picked by projected screen distance at their flight altitude.
+- [ ] Box-select: project each candidate entity's interpolated world position to screen space and test it against the drag rectangle, as SC2 does. Today's world-space AABB is wrong under perspective.
+- [ ] Camera clamping, WASD / edge-scroll / middle-drag panning and cursor-anchored zoom operate on the ground plane. The visible ground footprint (the frustum's intersection with the ground) is a trapezoid. It drives the map clamp and the minimap viewport outline.
+- [ ] Enable a depth buffer. Units, buildings and resources stay as today's SDF shapes, drawn as ground-aligned decals or camera-facing billboards with proper depth, so the game stays playable before any models exist.
+- [ ] Tests: matrix round-trips (`project ∘ unproject`), ray / plane and ray / heightfield picking, footprint clamping at every zoom level, and box-select under perspective.
+
+#### 7b — Heightfield Terrain, Cliffs & Projected Fog of War (`renderer-gl`, `ui`)
+- [ ] `TerrainMesh`: a render-only vertex grid generated once per map from `StaticMap.elevations` and ramp tiles. Elevation levels become a constant cliff height, with vertical cliff walls (later beveled or with noise), smoothed ramp slopes, and per-vertex normals.
+- [ ] A shared pure `TerrainHeight.heightAt(x, y)` sampler is the single source of truth for picking, unit / building placement height, decals and the camera focus height.
+- [ ] Terrain shading: texture splatting by tile type (ground / buildable / blocked / cliff), a directional sun light with ambient, and the existing AA grid as an optional overlay.
+- [ ] Fog of War moves into the terrain and model shaders as a projected texture over the same `R8` `VisionGrid` texture (uploaded only when the tick advances, as today). Shroud desaturates and darkens; unexplored is black.
+
+#### 7c — Asset Pipeline & Static 3D Models (`renderer-gl`)
+- [ ] glTF 2.0 loading (LWJGL's bundled Assimp binding, or a small dedicated glTF loader) into a single shared vertex / index arena. A `ModelRegistry` maps `SpriteKind` / `UnitKindId` to mesh, scale, pivot, flight altitude and selection-ring radius, and fails fast on missing assets as `SpriteKind` does today.
+- [ ] Instanced drawing grouped by mesh: per-instance model matrix (interpolated position, terrain height, `HeadingCache` facing) plus team color, with all meshes submitted in one `glMultiDrawElementsIndirect` call per pass through the existing persistently mapped `InstanceRingBuffer`.
+- [ ] Building construction progress (rising from the ground or a scaffold-to-final blend), resource nodes, and in-flight projectiles as models.
+- [ ] Placeholder art: CC0 low-poly packs (for example Kenney or Quaternius) under `renderer-gl` resources, with an `ASSETS.md` license manifest, until bespoke art exists.
+
+#### 7d — Skeletal Animation (`renderer-gl`)
+- [ ] Skinned meshes with GPU skinning: a bone-palette SSBO and per-instance animation state.
+- [ ] A renderer-side animation state machine (`Idle`, `Walk`, `Attack`, `Build` / `Gather`, `Death`) driven by interpolated velocity, current orders and `GameEvent`s (`WeaponFired`, `UnitDied`, `BuildingCompleted`). Animation time is wall-clock render time and never enters `core`.
+- [ ] A renderer-owned remnant list so dying units play their death animation and leave short-lived corpses or wreckage after the entity has left `GameState`.
+
+#### 7e — Lighting, Shadows & Materials (`renderer-gl`)
+- [ ] A single-cascade shadow map fitted to the camera's ground footprint (the RTS camera rarely needs more cascades), with PCF filtering.
+- [ ] Metallic-roughness PBR-lite materials with a team-color mask, HDR rendering with tonemapping, SSAO, bloom, and MSAA (or FXAA / SMAA).
+- [ ] Quality presets (shadow resolution, SSAO, MSAA, render scale) exposed as CLI flags first, then in a settings menu.
+
+#### 7f — Decals, VFX & In-World Overlays (`renderer-gl`)
+- [ ] Projected decals for selection rings, the move / attack-move / patrol order markers, the building placement ghost with per-tile validity (already computed in `ui`), and scorch marks.
+- [ ] GPU particles for muzzle flashes, impacts, AoE splash, explosions, projectile trails and dust, all driven by `GameEvent`s and fog-filtered as today's combat VFX are.
+- [ ] Health / shield / progress bars as screen-space billboards anchored to projected model tops.
+
+#### 7g — Performance Budget & Polish (`renderer-gl`)
+- [ ] Frustum culling (on the CPU over the interpolated snapshot, or GPU-driven), mesh LODs by camera distance, and GPU timer queries in a `--gl-debug` overlay.
+- [ ] Target: a steady 144 FPS at 1440p with 600+ animated units on a mid-range discrete GPU, measured with a renderer benchmark scene built on the existing `bench` `StressScenario`.
+
+**Open decisions:**
+- **Custom renderer vs. engine:** Recommended: keep building on the existing OpenGL 4.6 / LWJGL stack (DSA, persistent-mapped rings, instancing and NanoVG are already in place). Revisit adopting a JVM engine (jMonkeyEngine, libGDX 3D) for rendering only if 7d / 7e cost more than expected. The simulation, networking and `ui` layers would carry over either way.
+- **Art direction & sourcing:** Placeholder packs unblock all engineering phases. Bespoke models, animations and textures are the long pole and should be scheduled in parallel with 7c–7f.
