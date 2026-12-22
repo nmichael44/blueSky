@@ -2,7 +2,7 @@
 in vec2 vLocal;
 in vec4 vColor;
 in vec4 vParams;
-in vec2 vHalfSize;
+flat in vec2 vHalfSize;
 out vec4 FragColor;
 
 float sdBox(vec2 p, vec2 b) {
