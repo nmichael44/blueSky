@@ -1441,5 +1441,44 @@
       "visionGrid": 0.1128,
       "total": 2.3196
     }
+  },
+  {
+    "sha": "85ff1db089bc5bbb2d035d9ef619820460a0a7af",
+    "shortSha": "85ff1db",
+    "date": "2026-12-22T23:38:53+02:00",
+    "message": "refactor(app): remove the JavaFX client; LWJGL 3 is the only renderer (#85)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "4376853544443854325",
+    "sequential": {
+      "avgMs": 1.8918,
+      "p50Ms": 1.5443,
+      "p95Ms": 2.6292,
+      "p99Ms": 11.52,
+      "maxMs": 11.8351
+    },
+    "parallel": {
+      "avgMs": 1.5332,
+      "p50Ms": 1.248,
+      "p95Ms": 2.463,
+      "p99Ms": 6.5082,
+      "maxMs": 6.6707
+    },
+    "phasesMs": {
+      "command": 0.0089,
+      "economy": 0.0398,
+      "flowFields": 0.4162,
+      "movement": 1.2356,
+      "combat": 0.1294,
+      "resolution": 0.0146,
+      "spatialGrid": 0.03,
+      "visionGrid": 0.0951,
+      "total": 1.9696
+    }
   }
 ]
