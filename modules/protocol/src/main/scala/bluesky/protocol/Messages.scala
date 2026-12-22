@@ -5,7 +5,7 @@ import bluesky.core.sim.PlayerCommand
 
 /** Wire protocol version constant checked during client/server handshake. */
 object ProtocolVersion:
-  inline val Current = 1
+  inline val Current = 2
 end ProtocolVersion
 
 /** Identifier for a Relay Server match room. */

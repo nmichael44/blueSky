@@ -394,6 +394,10 @@ object GlClient:
               submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
           case CardAction.CancelBuildModeTag =>
             pendingBuildKind = None
+          case CardAction.CancelProductionTag =>
+            val act: CardAction.CancelProduction = action.asInstanceOf[CardAction.CancelProduction]
+            val payload: CommandPayload = CommandPayload.CancelProduction(act.buildingId, act.queueIndex)
+            submitCommand(PlayerCommand(state.tick, controlledPlayer, payload))
           case other =>
             throw IllegalStateException(s"Unhandled CardAction tag: $other")
         syncCursorShape()
@@ -469,9 +473,17 @@ object GlClient:
                         if allowFogToggle then fogEnabled = !fogEnabled
                         else showToast(FogToggleDisabledMessage)
                       case UiKey.EscapeTag =>
-                        armedTargetOrder = None
-                        pendingBuildKind = None
-                        syncCursorShape()
+                        if armedTargetOrder.isEmpty && pendingBuildKind.isEmpty then
+                          // Nothing to back out of: ESC falls through to the card (e.g. cancel last production).
+                          val (_, cardButtons) =
+                            CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+                          cardButtons
+                            .find(btn => btn.hotkey == UiKey.Escape && btn.enabled)
+                            .foreach(btn => executeCardAction(btn.action, state, queued = shiftDown))
+                        else
+                          armedTargetOrder = None
+                          pendingBuildKind = None
+                          syncCursorShape()
                       case _ =>
                         ControlGroups.slotForKey(uiKey) match
                           case Some(slot) =>

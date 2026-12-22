@@ -266,6 +266,14 @@ object Reducer:
               mutated = true
             case None => ()
 
+        case WorldDelta.RemoveProductionItemTag =>
+          val d: WorldDelta.RemoveProductionItem = delta.asInstanceOf[WorldDelta.RemoveProductionItem]
+          producers.get(d.buildingId.value) match
+            case Some(existing) if d.queueIndex >= 0 && d.queueIndex < existing.items.size =>
+              producers = producers.updated(d.buildingId.value, existing.removeAt(d.queueIndex))
+              mutated = true
+            case _ => ()
+
         case WorldDelta.SetRallyPointTag =>
           val d: WorldDelta.SetRallyPoint = delta.asInstanceOf[WorldDelta.SetRallyPoint]
           producers.get(d.buildingId.value) match
@@ -404,10 +412,12 @@ object Reducer:
                   val resolved: Vector[UnitOrder] = initialOrders.orders.flatMap: order =>
                     (order.tag: @switch) match
                       case UnitOrder.GatherTag =>
+                        // Workers keep the Gather so EconomyPhase starts harvesting once it reaches the queue head;
+                        // other units just walk to the patch.
                         val resId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
                         entities.get(resId.value).map: resBase =>
                           prevPos = resBase.transform.position
-                          UnitOrder.MoveTo(resBase.transform.position)
+                          if spec.isWorker then order else UnitOrder.MoveTo(resBase.transform.position)
                       case UnitOrder.PatrolTag =>
                         val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
                         val origin: Vec2 = patrol.returnPoint.getOrElse(prevPos)

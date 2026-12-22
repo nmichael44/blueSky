@@ -83,6 +83,12 @@ object Simulation:
 end Simulation
 
 object CommandPhase:
+  /** Refund for cancelling an item that has not started training yet (a queued slot behind the head). */
+  private inline val QueuedRefundPercent = 100
+
+  /** Refund for cancelling the item that is currently training (any progress made is partially lost). */
+  private inline val InProgressRefundPercent = 75
+  private inline val PercentDenominator = 100
 
   private val EmptyResult: (Vector[WorldDelta], Vector[GameEvent]) = (Vector.empty, Vector.empty)
 
@@ -113,6 +119,8 @@ object CommandPhase:
     val events = Vector.newBuilder[GameEvent]
     var pendingOrders: IntMap[OrderQueue] = IntMap.empty
     var pendingBalances: IntMap[PendingBalance] = IntMap.empty
+    // Production queues as already modified by earlier commands this tick, so queue indices stay consistent.
+    var pendingQueues: IntMap[ProductionQueue] = IntMap.empty
 
     ordered.foreach: cmd =>
       (cmd.payload.tag: @switch) match
@@ -187,8 +195,49 @@ object CommandPhase:
 
         case CommandPayload.TrainUnitTag =>
           val p: CommandPayload.TrainUnit = cmd.payload.asInstanceOf[CommandPayload.TrainUnit]
-          pendingBalances =
-            handleTrainUnit(state, cmd.playerId, p.buildingId, p.unitKind, rules, pendingBalances, deltas, events)
+          handleTrainUnit(state, cmd.playerId, p.buildingId, p.unitKind, rules, pendingBalances, deltas, events)
+            .foreach: remaining =>
+              pendingBalances = pendingBalances.updated(cmd.playerId.value, remaining)
+              val queue: ProductionQueue = currentQueue(state, pendingQueues, p.buildingId)
+              pendingQueues = pendingQueues.updated(p.buildingId.value, queue.enqueue(trainingItem(p.unitKind, rules)))
+
+        case CommandPayload.CancelProductionTag =>
+          val p: CommandPayload.CancelProduction = cmd.payload.asInstanceOf[CommandPayload.CancelProduction]
+          state.entityOf(p.buildingId) match
+            case Some(building) if building.owner == cmd.playerId =>
+              val queue: ProductionQueue = currentQueue(state, pendingQueues, p.buildingId)
+              if state.producers.contains(p.buildingId.value) && p.queueIndex >= 0 && p.queueIndex < queue.items.size
+              then
+                val item: ProductionItem = queue.items(p.queueIndex)
+                val (refundMinerals, refundGas) = refundFor(item, p.queueIndex, rules)
+                deltas += WorldDelta.RemoveProductionItem(p.buildingId, p.queueIndex)
+                if refundMinerals != 0 || refundGas != 0 then
+                  deltas += WorldDelta.AddResources(cmd.playerId, refundMinerals, refundGas)
+                events += GameEvent.ProductionCancelled(
+                  p.buildingId,
+                  item.unitKind,
+                  cmd.playerId,
+                  refundMinerals,
+                  refundGas,
+                )
+                pendingQueues = pendingQueues.updated(p.buildingId.value, queue.removeAt(p.queueIndex))
+                state.playerOf(cmd.playerId).foreach: player =>
+                  val avail: PendingBalance =
+                    pendingBalances.getOrElse(cmd.playerId.value, PendingBalance(player.minerals, player.gas))
+                  pendingBalances = pendingBalances.updated(
+                    cmd.playerId.value,
+                    PendingBalance(avail.minerals + refundMinerals, avail.gas + refundGas),
+                  )
+              else
+                events += GameEvent.CommandRejected(
+                  cmd.playerId,
+                  s"No production slot ${p.queueIndex} at building ${p.buildingId.value}",
+                )
+            case _ =>
+              events += GameEvent.CommandRejected(
+                cmd.playerId,
+                s"Cannot cancel production at building ${p.buildingId.value}",
+              )
 
         case CommandPayload.PlaceBuildingTag =>
           val p: CommandPayload.PlaceBuilding = cmd.payload.asInstanceOf[CommandPayload.PlaceBuilding]
@@ -244,6 +293,7 @@ object CommandPhase:
       case _ => None
   end rallyTargetPosition
 
+  /** Returns the player's new pending balance when the item was enqueued, or `None` when the command was rejected. */
   private def handleTrainUnit(
     state: GameState,
     playerId: PlayerId,
@@ -253,14 +303,14 @@ object CommandPhase:
     pendingBalances: IntMap[PendingBalance],
     deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
     events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
-  ): IntMap[PendingBalance] =
+  ): Option[PendingBalance] =
     (
       state.entityOf(buildingId),
       state.producers.get(buildingId.value),
       rules.specOf(unitKind),
       state.playerOf(playerId),
     ) match
-      case (Some(building), Some(queue), Some(unitSpec), Some(player))
+      case (Some(building), Some(_), Some(unitSpec), Some(player))
           if building.owner == playerId && !state.underConstruction.contains(buildingId.value) =>
         val buildingAllows: Boolean = building.spec.trainableKinds.contains(unitKind)
         val missingPrereq: Option[UnitKindId] =
@@ -274,35 +324,58 @@ object CommandPhase:
           case None => ()
         if !buildingAllows then
           events += GameEvent.CommandRejected(playerId, s"Building ${buildingId.value} cannot train ${unitSpec.name}")
-          pendingBalances
+          None
         else if missingPrereq.isDefined then
           events += GameEvent.TechPrerequisiteMissing(playerId, missingPrereq.get)
-          pendingBalances
+          None
         else if availMinerals < unitSpec.mineralCost then
           events += GameEvent.InsufficientResources(playerId, ResourceKind.Minerals)
-          pendingBalances
+          None
         else if availGas < unitSpec.gasCost then
           events += GameEvent.InsufficientResources(playerId, ResourceKind.Gas)
-          pendingBalances
+          None
         else
-          val item: ProductionItem = ProductionItem(
-            unitKind = unitKind,
-            ticksRemaining = math.max(1, unitSpec.buildTicks),
-            totalTicks = math.max(1, unitSpec.buildTicks),
-          )
           deltas += WorldDelta.SpendResources(playerId, unitSpec.mineralCost, unitSpec.gasCost)
-          deltas += WorldDelta.EnqueueProduction(buildingId, item)
-          pendingBalances.updated(
-            playerId.value,
-            PendingBalance(availMinerals - unitSpec.mineralCost, availGas - unitSpec.gasCost),
-          )
+          deltas += WorldDelta.EnqueueProduction(buildingId, trainingItem(unitKind, rules))
+          Some(PendingBalance(availMinerals - unitSpec.mineralCost, availGas - unitSpec.gasCost))
       case _ =>
         events += GameEvent.CommandRejected(
           playerId,
           s"Cannot train unit ${unitKind.value} at building ${buildingId.value}",
         )
-        pendingBalances
+        None
   end handleTrainUnit
+
+  /** Fresh `ProductionItem` for `unitKind` with at least one tick of build time. */
+  private def trainingItem(unitKind: UnitKindId, rules: GameRules): ProductionItem =
+    val ticks: Int = math.max(1, rules.specOf(unitKind).fold(1)(_.buildTicks))
+    ProductionItem(unitKind = unitKind, ticksRemaining = ticks, totalTicks = ticks)
+  end trainingItem
+
+  private def currentQueue(
+    state: GameState,
+    pendingQueues: IntMap[ProductionQueue],
+    buildingId: EntityId,
+  ): ProductionQueue =
+    pendingQueues.getOrElse(
+      buildingId.value,
+      state.producers.getOrElse(buildingId.value, ProductionQueue.Empty),
+    )
+  end currentQueue
+
+  /** Refund `(minerals, gas)` for cancelling `item`: in full while still queued, partially once it started training.
+    *
+    * An item counts as started once it sits at the head of the queue and has made progress
+    * (`ticksRemaining < totalTicks`). Uses integer floor division so refunds are deterministic.
+    */
+  private def refundFor(item: ProductionItem, queueIndex: Int, rules: GameRules): (Int, Int) =
+    rules.specOf(item.unitKind) match
+      case None => (0, 0)
+      case Some(spec) =>
+        val started: Boolean = queueIndex == 0 && item.ticksRemaining < item.totalTicks
+        val percent: Int = if started then InProgressRefundPercent else QueuedRefundPercent
+        (spec.mineralCost * percent / PercentDenominator, spec.gasCost * percent / PercentDenominator)
+  end refundFor
 
   private def handlePlaceBuilding(
     state: GameState,

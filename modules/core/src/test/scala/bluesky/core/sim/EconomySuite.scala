@@ -494,4 +494,174 @@ final class EconomySuite extends FunSuite:
     assertEquals(afterTrain.producers(barracksId.value).items.size, 1)
     assert(events.contains(GameEvent.InsufficientResources(player1, ResourceKind.Minerals)))
 
+  // ---------------------------------------------------------------------------------------------
+  // Rally-to-mineral auto-harvest
+  // ---------------------------------------------------------------------------------------------
+
+  private val RallyMineralId: EntityId = EntityId(1)
+  private val RallyBaseId: EntityId = EntityId(2)
+
+  /** Tick 0 spawns a mineral patch (id 1) and a Command Base (id 2); tick 1 applies `rally` then trains a worker. */
+  private def rallyScript(rally: Vector[(UnitOrder, Boolean)]): Map[Tick, Vector[PlayerCommand]] =
+    val rallyCmds: Vector[PlayerCommand] = rally.map: (order, queued) =>
+      PlayerCommand(Tick(1L), player1, CommandPayload.IssueOrder(Vector(RallyBaseId), order, queued))
+    Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(
+          Tick(0L),
+          PlayerId.Neutral,
+          CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(4, 10), MineralPatchAmount),
+        ),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+      ),
+      Tick(1L) -> (rallyCmds :+ PlayerCommand(Tick(1L), player1, CommandPayload.TrainUnit(RallyBaseId, workerKind))),
+    )
+  end rallyScript
+
+  private def spawnedWorker(events: Vector[GameEvent]): EntityId =
+    events
+      .collectFirst:
+        case GameEvent.EntitySpawned(id, kind, owner, _) if kind == workerKind && owner == player1 => id
+      .getOrElse(fail("Expected a trained worker to spawn"))
+  end spawnedWorker
+
+  test("worker trained from a base rallied to a mineral patch is harvesting the tick it spawns"):
+    val script: Map[Tick, Vector[PlayerCommand]] = rallyScript(Vector((UnitOrder.Gather(RallyMineralId), false)))
+    val spawnTicks: Long = 2L + TrainTicks.toLong
+    val (afterSpawn, events) = Simulation.runScript(initialMatch(minerals = WorkerCost), rules, script, spawnTicks)
+    val workerId: EntityId = spawnedWorker(events)
+
+    val harvester: Option[HarvesterState] = afterSpawn.harvesters.get(workerId.value)
+    assertEquals(harvester.map(_.resourceId), Some(RallyMineralId))
+    assert(afterSpawn.orders(workerId.value).current.exists(_.tag == UnitOrder.MoveToTag))
+
+    val (finalState, _) = Simulation.runScript(afterSpawn, rules, Map.empty, HarvestLoopTicks)
+    val deposited: Int = finalState.playerOf(player1).map(_.minerals).getOrElse(0)
+    assert(deposited >= 5, s"Expected the rallied worker to deposit minerals, got $deposited")
+
+  test("shift-queued MoveTo -> Gather rally makes the worker harvest once it reaches the waypoint"):
+    val waypoint: Vec2 = Vec2.fromInts(16, 16)
+    val script: Map[Tick, Vector[PlayerCommand]] = rallyScript(
+      Vector((UnitOrder.MoveTo(waypoint), false), (UnitOrder.Gather(RallyMineralId), true)),
+    )
+    val spawnTicks: Long = 2L + TrainTicks.toLong
+    val (afterSpawn, events) = Simulation.runScript(initialMatch(minerals = WorkerCost), rules, script, spawnTicks)
+    val workerId: EntityId = spawnedWorker(events)
+
+    // The waypoint comes first, so the worker is not harvesting yet and still holds the queued Gather
+    assert(!afterSpawn.harvesters.contains(workerId.value))
+    assertEquals(
+      afterSpawn.orders(workerId.value).orders.map(_.tag),
+      Vector(UnitOrder.MoveToTag, UnitOrder.GatherTag),
+    )
+
+    val (finalState, _) = Simulation.runScript(afterSpawn, rules, Map.empty, 2L * HarvestLoopTicks)
+    assertEquals(finalState.harvesters.get(workerId.value).map(_.resourceId), Some(RallyMineralId))
+    val deposited: Int = finalState.playerOf(player1).map(_.minerals).getOrElse(0)
+    assert(deposited >= 5, s"Expected the worker to harvest after its waypoint, got $deposited")
+
+  test("a queued Gather on a depleted patch is dropped instead of leaving the worker stuck"):
+    val script: Map[Tick, Vector[PlayerCommand]] = rallyScript(
+      Vector((UnitOrder.MoveTo(Vec2.fromInts(16, 16)), false), (UnitOrder.Gather(RallyMineralId), true)),
+    )
+    val spawnTicks: Long = 2L + TrainTicks.toLong
+    val (afterSpawn, events) = Simulation.runScript(initialMatch(minerals = WorkerCost), rules, script, spawnTicks)
+    val workerId: EntityId = spawnedWorker(events)
+    val (depleted, _) =
+      Reducer.applyDeltas(afterSpawn, Vector(WorldDelta.DepleteResource(RallyMineralId, MineralPatchAmount)), rules)
+
+    val (finalState, _) = Simulation.runScript(depleted, rules, Map.empty, HarvestLoopTicks)
+    assert(!finalState.harvesters.contains(workerId.value))
+    val leftover: OrderQueue = finalState.orders(workerId.value)
+    assert(leftover.isEmpty, s"Expected an empty queue, got $leftover")
+
+  // ---------------------------------------------------------------------------------------------
+  // CancelProduction
+  // ---------------------------------------------------------------------------------------------
+
+  private val CancelBarracksId: EntityId = EntityId.First
+  private inline val InProgressMarineRefund = MarineCost * 75 / 100
+
+  /** A completed Barracks (id 1) whose owner has just queued `queued` Marines, spending all of `minerals`. */
+  private def barracksWithQueue(minerals: Int, queued: Int): GameState =
+    val (withBarracks, _) = Simulation.step(
+      initialMatch(minerals = minerals, supplyCap = 10),
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10)))),
+      rules,
+    )
+    val trains: Vector[PlayerCommand] = Vector.fill(queued)(
+      PlayerCommand(withBarracks.tick, player1, CommandPayload.TrainUnit(CancelBarracksId, marineKind)),
+    )
+    val (afterTrain, _) = Simulation.step(withBarracks, trains, rules)
+    assertEquals(afterTrain.producers(CancelBarracksId.value).items.size, queued)
+    afterTrain
+  end barracksWithQueue
+
+  private def cancel(state: GameState, player: PlayerId, slot: Int): PlayerCommand =
+    PlayerCommand(state.tick, player, CommandPayload.CancelProduction(CancelBarracksId, slot))
+  end cancel
+
+  test("cancelling a queued (not yet started) item refunds its full cost"):
+    val queued: GameState = barracksWithQueue(minerals = 2 * MarineCost, queued = 2)
+    assertEquals(queued.playerOf(player1).map(_.minerals), Some(0))
+
+    val (afterCancel, events) = Simulation.step(queued, Vector(cancel(queued, player1, 1)), rules)
+    assertEquals(afterCancel.playerOf(player1).map(_.minerals), Some(MarineCost))
+    assertEquals(afterCancel.producers(CancelBarracksId.value).items.size, 1)
+    assert(events.contains(GameEvent.ProductionCancelled(CancelBarracksId, marineKind, player1, MarineCost, 0)))
+
+  test("cancelling the in-progress item refunds only part of its cost and promotes the next item"):
+    val queued: GameState = barracksWithQueue(minerals = 2 * MarineCost, queued = 2)
+    val head: ProductionItem = queued.producers(CancelBarracksId.value).items.head
+    assert(head.ticksRemaining < head.totalTicks, "Expected the head item to have started training")
+
+    val (afterCancel, events) = Simulation.step(queued, Vector(cancel(queued, player1, 0)), rules)
+    assertEquals(afterCancel.playerOf(player1).map(_.minerals), Some(InProgressMarineRefund))
+    assert(
+      events.contains(GameEvent.ProductionCancelled(CancelBarracksId, marineKind, player1, InProgressMarineRefund, 0)),
+    )
+    val remaining: Vector[ProductionItem] = afterCancel.producers(CancelBarracksId.value).items
+    assertEquals(remaining.size, 1)
+    // The promoted item starts from scratch and begins training this same tick
+    assertEquals(remaining.head.ticksRemaining, remaining.head.totalTicks - 1)
+
+  test("same-tick refunds are spendable and queue indices account for earlier commands that tick"):
+    val queued: GameState = barracksWithQueue(minerals = 2 * MarineCost, queued = 2)
+    val (afterCmds, events) = Simulation.step(
+      queued,
+      Vector(
+        cancel(queued, player1, 1),
+        PlayerCommand(queued.tick, player1, CommandPayload.TrainUnit(CancelBarracksId, marineKind)),
+        cancel(queued, player1, 1), // the Marine enqueued by the TrainUnit above, not yet started
+      ),
+      rules,
+    )
+    assert(!events.exists(_.tag == GameEvent.InsufficientResourcesTag))
+    assertEquals(events.count(_.tag == GameEvent.ProductionCancelledTag), 2)
+    assertEquals(afterCmds.playerOf(player1).map(_.minerals), Some(MarineCost))
+    assertEquals(afterCmds.producers(CancelBarracksId.value).items.size, 1)
+
+  test("CancelProduction rejects out-of-range slots and buildings owned by another player"):
+    val queued: GameState = barracksWithQueue(minerals = MarineCost, queued = 1)
+    val (afterCmds, events) = Simulation.step(
+      queued,
+      Vector(cancel(queued, player1, 1), cancel(queued, player1, -1), cancel(queued, player2, 0)),
+      rules,
+    )
+    assertEquals(events.count(_.tag == GameEvent.CommandRejectedTag), 3)
+    assert(!events.exists(_.tag == GameEvent.ProductionCancelledTag))
+    assertEquals(afterCmds.playerOf(player1).map(_.minerals), Some(0))
+    assertEquals(afterCmds.producers(CancelBarracksId.value).items.size, 1)
+
+  test("CancelProduction replays to a bit-identical state and event stream"):
+    val queued: GameState = barracksWithQueue(minerals = 3 * MarineCost, queued = 3)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      queued.tick -> Vector(cancel(queued, player1, 2), cancel(queued, player1, 0)),
+    )
+    val (stateA, eventsA) = Simulation.runScript(queued, rules, script, 2L * TrainTicks)
+    val (stateB, eventsB) = Simulation.runScript(queued, rules, script, 2L * TrainTicks)
+    assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
+    assertEquals(eventsA, eventsB)
+    assertEquals(stateA.playerOf(player1).map(_.minerals), Some(MarineCost + InProgressMarineRefund))
+
 end EconomySuite

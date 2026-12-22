@@ -103,6 +103,10 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
         target <- genEntityId
         amount <- genFixed
       yield CommandPayload.DebugDealDamage(target, amount),
+      for
+        buildingId <- genEntityId
+        queueIndex <- Arbitrary.arbitrary[Int]
+      yield CommandPayload.CancelProduction(buildingId, queueIndex),
     )
 
   private val genPlayerCommand: Gen[PlayerCommand] =

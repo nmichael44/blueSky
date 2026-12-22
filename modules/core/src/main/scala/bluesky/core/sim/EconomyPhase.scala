@@ -30,6 +30,7 @@ object EconomyPhase:
 
     stepConstruction(state, deltas)
     stepProduction(state, rules, deltas, events)
+    stepQueuedGathers(state, deltas)
     stepHarvesters(state, deltas, events)
 
     (deltas.result(), events.result())
@@ -74,6 +75,38 @@ object EconomyPhase:
               else
                 events += GameEvent.SupplyBlocked(building.owner)
   end stepProduction
+
+  /** Starts harvesting for idle workers whose order queue has advanced to a `Gather` (e.g. a shift-queued
+    * `MoveTo -> Gather` rally). A depleted or vanished patch just drops the `Gather` so the queue keeps advancing.
+    */
+  private def stepQueuedGathers(
+    state: GameState,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+  ): Unit =
+    state.orders.foreach: (rawId, queue) =>
+      if !queue.isEmpty && queue.orders.head.tag == UnitOrder.GatherTag && !state.harvesters.contains(rawId) then
+        state.entities.get(rawId).foreach: worker =>
+          if worker.spec.isWorker then
+            val workerId: EntityId = EntityId(rawId)
+            val resourceId: EntityId = queue.orders.head.asInstanceOf[UnitOrder.Gather].resourceId
+            (state.entityOf(resourceId), state.resources.get(resourceId.value)) match
+              case (Some(resBase), Some(resNode)) if !resNode.isDepleted =>
+                val harvester: HarvesterState = HarvesterState(
+                  resourceId = resourceId,
+                  dropoffId = None,
+                  carryingKind = None,
+                  carryingAmount = ZeroAmount,
+                  stage = HarvestStage.MovingToResource,
+                  dropoffVersion = 0,
+                )
+                deltas += WorldDelta.SetHarvesterState(workerId, Some(harvester))
+                deltas += WorldDelta.SetOrderQueue(
+                  workerId,
+                  OrderQueue(Vector(UnitOrder.MoveTo(resBase.transform.position))),
+                )
+              case _ =>
+                deltas += WorldDelta.SetOrderQueue(workerId, queue.pop)
+  end stepQueuedGathers
 
   private def stepHarvesters(
     state: GameState,

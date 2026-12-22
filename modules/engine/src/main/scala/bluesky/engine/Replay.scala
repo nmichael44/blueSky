@@ -258,6 +258,9 @@ object ReplayFormatter:
       case CommandPayload.DebugDealDamageTag =>
         val p: CommandPayload.DebugDealDamage = payload.asInstanceOf[CommandPayload.DebugDealDamage]
         s"DebugDealDamage(target=${p.target.value}, amount=${formatFixed(p.amount.toDouble)})"
+      case CommandPayload.CancelProductionTag =>
+        val p: CommandPayload.CancelProduction = payload.asInstanceOf[CommandPayload.CancelProduction]
+        s"CancelProduction(building=${p.buildingId.value}, slot=${p.queueIndex})"
       case other =>
         s"UnknownCommand(tag=$other)"
   end formatPayload

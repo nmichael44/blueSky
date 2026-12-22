@@ -227,4 +227,27 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(header, "Squad (3)")
     assert(btns.exists(b => b.hotkey == UiKey.A && b.action == CardAction.ArmAttackMove))
 
+  test("a producer with queued units shows an ESC Cancel button targeting the last queue slot"):
+    val empty: GameState = GameState.initial(
+      1L,
+      Vector(PlayerState(player1, minerals = 100, gas = 0, supplyUsed = 0, supplyCap = 20, buildingCount = 0)),
+    )
+    val (withBarracks, _) = Simulation.step(
+      empty,
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(10, 10)))),
+      rules,
+    )
+    val barracksId: EntityId = EntityId(1)
+    val (_, idleBtns) = CommandCard.buttonsFor(withBarracks, rules, player1, Set(barracksId), None)
+    assert(!idleBtns.exists(_.hotkey == UiKey.Escape), "No Cancel button while the queue is empty")
+
+    val train: PlayerCommand =
+      PlayerCommand(withBarracks.tick, player1, CommandPayload.TrainUnit(barracksId, marineKind))
+    val (training, _) = Simulation.step(withBarracks, Vector(train, train), rules)
+    val (_, btns) = CommandCard.buttonsFor(training, rules, player1, Set(barracksId), None)
+    val cancelBtn: CardButton = btns.find(_.hotkey == UiKey.Escape).getOrElse(fail("Expected a Cancel button"))
+    assertEquals(cancelBtn.title, "Cancel")
+    assert(cancelBtn.enabled)
+    assertEquals(cancelBtn.action, CardAction.CancelProduction(barracksId, 1))
+
 end CommandCardSuite
