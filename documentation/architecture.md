@@ -52,7 +52,7 @@ Instead, we maximize multi-core CPU utilization through **two complementary laye
 | **State Transitions** | **Phase + Delta/Event Reducer** pattern (`Read -> Emit WorldDelta/GameEvent -> Pure Reducer`). | Eliminates nested `state.copy` spaghetti, guarantees fair simultaneous combat (no ID-order bias), handles chained reactions cleanly, and makes systems trivially unit-testable. |
 | **Command Pipeline** | Lockstep-ready `CommandSource[F]` abstraction from Phase 1. | Local play (`inputDelay = 0`), deterministic replay playback, and network lockstep multiplayer all plug into the exact same interface without touching `core` or the sim loop. |
 | **Multiplayer Topology** | **Lightweight Relay Server** (`modules/server`) + deterministic lockstep over `fs2-io` **TCP (`TCP_NODELAY`)** with Room-Code lobbies and periodic `StateHash` desync checks. | Each client runs the full `core` simulation locally; the server only validates `PlayerId`, aggregates tiny `PlayerCommand` turns, checks `StateHash`, and handles NAT/firewalls cleanly (matching SC2 / AoE2:DE). Wire protocol lives in pure `modules/protocol` so transport is swappable later. |
-| **Visual Renderer** | Provisional **JavaFX (OpenJFX)** 2D `Canvas` + HUD in `modules/renderer`; planned migration to **LWJGL 3** (`OpenGL 3.3+ Core` + `GLFW` + `stb` + `NanoVG`/`ImGui` + `OpenAL`) via side-by-side `modules/renderer-gl`. | Decoupled behind `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, allowing a custom GPU-instanced LWJGL 3 renderer (shaders, edge-scrolling, 144 FPS) to reach parity without disrupting `core` or `engine`. |
+| **Visual Renderer** | Two side-by-side clients selected via `--renderer fx\|gl`: provisional **JavaFX (OpenJFX)** 2D `Canvas` + HUD in `modules/renderer`, and the **LWJGL 3** (`OpenGL 3.3 Core` + `GLFW` + `NanoVG`) GPU client in `modules/renderer-gl` (Phases 5a/5b complete; replay viewer and `OpenAL` audio still to come). Shared presentation-agnostic UI logic (camera, picking, command card, minimap, selection panel, control groups) lives in `modules/ui`. | Decoupled behind `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, allowing the GPU-instanced LWJGL 3 renderer (SDF shaders, edge-scrolling, 144 FPS) to reach parity without disrupting `core` or `engine`. |
 | **Multi-Core Parallelism** | **Cats Effect 3 `Parallel[F]` (`parTraverse`)** for intra-tick deterministic fork-join + coarse subsystem fibers. | Exploits multi-core CPUs to the max (parallel flow fields, sharded steering/combat, per-player fog of war, concurrent AI & rendering) while keeping `core` 100% pure and preserving bit-identical determinism via deterministic merge order. |
 | **Testing Stack** | `munit` + `munit-cats-effect` + `cats-effect-testkit` (`TestControl`) + `munit-scalacheck`. | Idiomatic Typelevel/CE3 testing: native `IO` suites, instant virtual-time simulation loop tests via `TestControl`, and property-based tests for math & determinism invariants. |
 
@@ -176,7 +176,7 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 2. **`EconomyPhase`:** Advances worker harvesting state machines, building construction progress, production queues, unit spawning, and resource income.
 3. **`MicroFsmPhase`:** Evaluates each unit's `OrderQueue` (`Idle`, `Move`, `AttackMove`, `Attack`, `Gather`, `Build`, `HoldPosition`, `Patrol`, `Cast`) and handles auto-acquiring enemies within acquisition range and Fog-of-War visibility.
 4. **`MovementPhase`:** Computes/looks up flow fields, blends steering & local separation forces (via `SpatialGrid` inside `ShardRunner`), resolves terrain/building collisions, and emits `BatchUpdateMovement` transform/velocity/order updates.
-5. **`CombatPhase`:** Ticks weapon cooldowns, enforces Fog-of-War target visibility (`VisionGrid.isPositionVisible`), fires hitscan or projectile attacks, advances active projectiles, triggers impacts and AoE splash `DealDamage` deltas, and ticks timed `ActiveBuff` durations.
+5. **`CombatPhase`:** Ticks weapon cooldowns, enforces Fog-of-War target visibility (`VisionGrid.isPositionVisible`), fires hitscan or projectile attacks, advances active projectiles, and triggers impacts and AoE splash `DealDamage` deltas. (Ticking timed `ActiveBuff` durations is planned here; see Track 4.)
 6. **`ResolutionPhase`:** Processes entity deaths (`hp <= 0`) by emitting `DestroyEntity` deltas; `Reducer` updates player supply and `PlayerState.buildingCount` incrementally (masked for opponents in `FogView`), and detects building-elimination victory in `O(players)` with zero extra allocations whenever a building is destroyed.
 7. **`VisionAndSpatialPhase`:** Rebuilds `SpatialGrid` and per-player `VisionGrid` (Fog of War) for the next tick using referentially transparent local mutation (`Array` -> frozen `IArray`).
 
@@ -309,9 +309,14 @@ blueSky/
     │                          # Asynchronous CE3 AI bot fibers reading fog-filtered snapshots.
     ├── bench/                 # Depends on: core, engine. Headless SC2-scale (160x160, 580-entity full match)
     │                          # warm-JIT benchmark runner (SimulationBenchmark --json) & StressScenario verification.
-    ├── renderer/              # Depends on: core, engine. OpenJFX (JavaFX) — provisional visual client.
+    ├── ui/                    # Depends on: core, engine. Presentation-agnostic UI logic shared by both clients:
+    │                          # Camera, Interpolation, WorldPicking, CommandCard, Minimap, SelectionPanel,
+    │                          # ControlGroups, HeadingCache, SpriteKind, UiKey (no JavaFX / LWJGL).
+    ├── renderer/              # Depends on: core, engine, ui. OpenJFX (JavaFX) — provisional visual client.
     │                          # Interpolated 2D Canvas, camera pan/zoom, box-select, HUD, NetworkStatus overlay.
-    └── app/                   # Depends on: core, engine, ai, renderer, protocol.
+    ├── renderer-gl/           # Depends on: core, engine, ui. LWJGL 3 (GLFW + OpenGL 3.3 Core + NanoVG) client:
+    │                          # instanced SDF sprites, procedural terrain & fog shaders, GPU minimap, NanoVG HUD.
+    └── app/                   # Depends on: core, protocol, engine, ai, ui, renderer, renderer-gl.
                                # IOApp entry point: local skirmish, networked multiplayer, opt-in --replay-dir,
                                # and headless --verify / --inspect CLI tools for .bsrep replays.
 ```
@@ -338,7 +343,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   4. **Heavy Artillery** (projectiles + AoE splash damage + chained deaths)
 - **Victory:** Elimination (all opponent buildings destroyed).
 
-### Implementation Phases (Completed: Phases 0–10)
+### Implementation Phases (Completed: Phases 0–11)
 
 - [x] **Phase 0 — Foundation & Build Setup**
   - Multi-module `build.sbt` (`core`, `engine`, `ai`, `renderer`, `app`) with Scala `3.10.1`, Java `25.0.3`, sbt `2.1.2`, Cats Effect `3.7.1`, fs2 `3.12.0`, `munit`, `munit-cats-effect`, `cats-effect-testkit`, `munit-scalacheck`, `-language:strictEquality`, `-Yexplicit-nulls`, and `-XX:+UseCompactObjectHeaders` on `app/run`.
@@ -442,11 +447,32 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - Removed redundant raw literal aliases in `Fixed.scala` and `Ids.scala` (PR #64).
   - Combined `dropoffVersion` caching on `GameState` + `HarvesterState` (`O(1)` steady-state harvest cycles) with a derived per-player `EntityId`-only `dropoffs: IntMap[Vector[EntityId]]` index (`O(player_dropoffs)` on cache misses, filtered in `FogView`, no default args on `GameState`/`HarvesterState`), cutting `Economy` by **-22.1%** (`0.0208 -> 0.0162 ms/tick`, **34 passing test suites**, bit-identical `StateHash = 469744669577161888`, PR #62).
 
+### Completed Roadmap: Phase 11 — Shared `ui` Module, LWJGL 3 Client (5a/5b) & Victory/Movement Fixes (PRs #66–#77)
+
+- [x] **Shared Presentation-Agnostic `modules/ui` (`ui`, `renderer`, `core`, PRs #68, #69)**
+  - Extracted `Camera`, `Interpolation`, `WorldPicking`, `CommandCard`, `Minimap`, `ControlGroups`, `SpriteKind`, and `UiKey` out of the JavaFX client into `modules/ui` so both renderers share one input/selection/command model. `SpriteKind` maps strictly by `UnitKinds` (0-based contiguous IDs) with fail-fast validation.
+  - Renamed ADT tag constants from `TagFoo` to `FooTag` across the codebase (PR #69).
+- [x] **Track 5a — LWJGL 3 GPU Battlefield Renderer (`renderer-gl`, `app`, PRs #70, #71)**
+  - `GLFW` window (VSync toggle `V`, borderless fullscreen `F11`, cursor confinement `C` for edge-scrolling), selectable via `--renderer fx|gl`.
+  - OpenGL 3.3 Core pipeline in `GlBattlefieldRenderer`: procedural terrain shader over an `RGBA8` tile texture (elevation shading, ramps, cliff shadows, AA grid), a single `glDrawElementsInstanced` call per batch for all units/buildings/resources/bars/order lines/VFX drawn as analytic SDF shapes in `sprite.frag`, and a smoothed multi-tap Fog of War shader over an `R8` `VisionGrid` texture uploaded only when the tick advances.
+  - Zero-GC `InstanceBatch` (12 floats/instance), `BattlefieldPacker`, pure `EdgeScroll`, `GlKeys` → `UiKey`, and GLSL sources loaded from classpath resources; shared `HeadingCache` (dead-entity pruning) in `ui`.
+  - Fixed box-selection priority (units before buildings), mixed-selection Attack-Move hotkeys, and the GL crosshair cursor (PR #71).
+- [x] **Track 5b — NanoVG RTS HUD & Interactive GPU Minimap (`renderer-gl`, `ui`, PR #73)**
+  - `GlHudRenderer` (NanoVG GL3, antialiased + stencil strokes): resource/supply/status top bar, command card with hotkeys/costs/disabled notes, toasts, control-group pills, network status overlays, and Victory/Defeat banner.
+  - GPU minimap reusing the terrain and fog textures with a minimap projection plus instanced blips and a camera-viewport outline (`MinimapPacker`); click/drag to jump the camera, minimap-targeted move/Attack-Move/Patrol.
+  - Control groups (`Ctrl+1..9` assign, `Shift+1..9` add, double-tap to center), worker building-placement ghost preview with per-tile validity, and a bottom-center `SelectionPanel` (multi-unit wireframe with click / Shift-remove / Ctrl-same-kind, single-unit detail with training/construction progress, neutral resource inspector).
+- [x] **Elimination Victory & `PlayerState.buildingCount` (`core`, PRs #72, #75)**
+  - Fixed elimination victory to trigger once all of an opponent's buildings are destroyed (PR #72).
+  - Track per-player `buildingCount` incrementally in `Reducer` (masked in `FogView`) for zero-allocation `O(players)` victory checks at the end of `Reducer`; fail fast on negative supply/building counts; prevent same-tick resource overspend; `IntMap` + empty-command fast path in `CommandPhase` (PR #75).
+- [x] **Movement Robustness & Core Cleanups (`core`, `engine`, PRs #66, #76, #77)**
+  - Replaced the perpendicular corner nudge with a tangent `wallSlide` (project the blocked step onto the contact tangent of the deepest-penetrated tile) so units round convex corners, stop against flat walls, and settle in concave corners without jitter; enforce `UnitSpec.MaxGroundUnitRadius = 0.75` for moving ground units (PR #77).
+  - `Vector.patch` for out-of-order dropoff insertion (PR #66) and `Vector.tabulate` instead of `Range.map(...).toVector` (PR #76).
+
 ---
 
-## 10. Next Roadmap & Future Directions (Post-Phase 10)
+## 10. Next Roadmap & Future Directions (Post-Phase 11)
 
-> **Presentation Layer Direction:** JavaFX (`modules/renderer`) remains the **provisional** visual client while we build a custom **LWJGL 3** (`OpenGL 3.3+ Core`, `GLFW`, `stb`, `NanoVG`/`ImGui`, `OpenAL`) client side-by-side (`modules/renderer-gl` -> `modules/renderer`) against `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`. Continue keeping `core`, `protocol`, `engine`, `server`, and `ai` 100% presentation-agnostic.
+> **Presentation Layer Direction:** JavaFX (`modules/renderer`) remains the **provisional** visual client while the **LWJGL 3** client (`modules/renderer-gl`, Phases 5a/5b done) grows to full parity against `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, after which it replaces `modules/renderer`. Shared UI logic belongs in `modules/ui`. Continue keeping `core`, `protocol`, `engine`, `server`, and `ai` 100% presentation-agnostic.
 
 ### Track 3 — Smarter `SkirmishBot` Macro & Micro AI (`modules/ai`)
 - Expand `SkirmishBot.decide` (operating strictly on fog-filtered `FogView.forPlayer` snapshots) beyond basic mineral mining and Marine waves:
@@ -458,7 +484,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **Active abilities & timed buffs (`ActiveBuff`):** Add `abilitySpecs`, `CommandPayload.CastAbility`, and `buffs: IntMap[Vector[ActiveBuff]]` to `GameRules` / `GameState` (e.g., Marine Stimpack speed/cooldown buff, Tank Siege Mode range/splash toggle, shields/armor, cloaking/detection).
 - **Persistent ground/area effects (`ActiveZone`):** First-class timed AoE zone component (`zones: IntMap[ActiveZone]`) for spells like Psionic Storm, Force Fields, and EMP pulses (distinct from units/projectiles).
 - **Armor, damage types & upgrades (`UpgradeSpec`):** Unit tags (`Light`, `Armored`, `Biological`, `Mechanical`), flat armor, bonus-damage weapon modifiers, and researchable Attack/Armor upgrades for SC2-style unit counters.
-- **Rally points & production polish:** Per-building rally points (including worker auto-gather when rallied to mineral patches and attack-move/patrol rallies), cancel-in-progress with partial resource refund, and repair/healing.
+- **Production polish:** Per-building rally points already exist (`WorldDelta.SetRallyPoint`, Shift-queued move / attack-move / patrol / attack / gather rally orders applied to spawned units). Remaining: confirm and test that workers rallied to a mineral patch start harvesting automatically, cancel-in-progress with partial resource refund, and repair/healing.
 - **Optional uphill combat modifiers:** Configurable miss chance or damage reduction for low-ground units firing up at spotted high-ground targets (building on Phase 10 high-ground FoW occlusion).
 - **External data-driven map & scenario format:** Load maps/scenarios from external files rather than hardcoding Scala objects like `Skirmish80x56`, enabling easy map authoring and multi-map pools.
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.
@@ -466,8 +492,8 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 
 ### Track 5 — LWJGL 3 Presentation Layer & Audio (`modules/renderer-gl` -> `modules/renderer`)
 - Build a modern, GPU-instanced **LWJGL 3** client side-by-side with JavaFX until it reaches full parity:
-  - **5a — LWJGL 3 Spike & GPU Battlefield:** `GLFW` window (VSync, borderless fullscreen, cursor confinement for true RTS **edge-scrolling**), camera pan/zoom, `glDrawElementsInstanced` batch rendering for units/buildings/health bars/projectiles, terrain elevation shading, and a smooth GLSL Fog of War shader.
-  - **5b — RTS HUD & Controls (`NanoVG` / `ImGui`):** Interactive minimap, command card, control groups (`Ctrl+1..9`), worker building-placement ghost previews, clickable neutral mineral/gas resource inspector, multi-unit wireframe selection panel, and in-game multiplayer lobby UI.
+  - [x] **5a — LWJGL 3 Spike & GPU Battlefield** (PRs #70, #71; see Phase 11).
+  - [x] **5b — RTS HUD & Controls (`NanoVG`)** (PR #73; see Phase 11). Still open from the original 5b scope: **in-game multiplayer lobby UI** (create/join room, ready-up) instead of CLI flags.
   - **5c — Visual `.bsrep` Replay Viewer:** Play back any `.bsrep` replay visually with play/pause, `0.5×` / `1×` / `2×` / `4×` speed controls, observer vs. per-player Fog of War toggle, and timeline scrubbing backed by periodic `GameState` checkpoints.
   - **5d — Event-Driven Audio (`OpenAL`):** Spatial 2D/3D sound effects driven purely by `fs2.concurrent.Topic[IO, GameEvent]` (weapon fire, explosions, building complete, "not enough minerals", under-attack alerts).
 
