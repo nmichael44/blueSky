@@ -1402,5 +1402,44 @@
       "visionGrid": 0.1047,
       "total": 2.1663
     }
+  },
+  {
+    "sha": "285f7262a54d374132d548789a22fe3ccd85be20",
+    "shortSha": "285f726",
+    "date": "2026-12-22T23:25:06+02:00",
+    "message": "fix(core): cancelling a unit in production always refunds its full cost (#83)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "4376853544443854325",
+    "sequential": {
+      "avgMs": 2.1863,
+      "p50Ms": 1.7438,
+      "p95Ms": 3.0454,
+      "p99Ms": 14.4505,
+      "maxMs": 14.6119
+    },
+    "parallel": {
+      "avgMs": 1.5533,
+      "p50Ms": 1.1707,
+      "p95Ms": 2.5765,
+      "p99Ms": 8.2666,
+      "maxMs": 8.3142
+    },
+    "phasesMs": {
+      "command": 0.0074,
+      "economy": 0.0373,
+      "flowFields": 0.4591,
+      "movement": 1.535,
+      "combat": 0.1229,
+      "resolution": 0.0116,
+      "spatialGrid": 0.0334,
+      "visionGrid": 0.1128,
+      "total": 2.3196
+    }
   }
 ]
