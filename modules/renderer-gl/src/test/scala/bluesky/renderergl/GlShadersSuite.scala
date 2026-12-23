@@ -22,7 +22,8 @@ final class GlShadersSuite extends FunSuite:
     assert(GlShaders.TerrainVert.contains("layout(location = 0) uniform vec2 uMapSize"))
     assert(GlShaders.TerrainFrag.contains("layout(location = 0) uniform vec2 uMapSize"))
     assert(GlShaders.FogFrag.contains("layout(location = 0) uniform vec2 uMapSize"))
-    assert(GlShaders.SpriteVert.contains("layout(location = 3) uniform int uScreenSpace"))
+    assert(GlShaders.TerrainVert.contains("layout(location = 1) uniform mat4 uViewProj"))
+    assert(GlShaders.SpriteVert.contains("layout(location = 1) uniform mat4 uViewProj"))
     assert(GlShaders.TerrainFrag.contains("layout(binding = 0) uniform sampler2D"))
     assert(GlShaders.FogFrag.contains("layout(binding = 0) uniform sampler2D"))
 

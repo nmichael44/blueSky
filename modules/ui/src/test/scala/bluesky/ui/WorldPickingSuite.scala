@@ -22,7 +22,7 @@ final class WorldPickingSuite extends FunSuite:
     MovementLayer.Ground,
     footprintTiles = 3,
   )
-  private val cam: Camera = Camera(originX = 0.0, originY = 0.0, pixelsPerTile = 20.0)
+  private val cam: Camera = Camera(focusX = 9.0, focusY = 5.0, pixelsPerTile = 44.0, Viewport(1280.0, 820.0, 40.0))
 
   private def stateWithEntities(): GameState =
     val entities: IntMap[EntityBase] = IntMap(
@@ -56,7 +56,17 @@ final class WorldPickingSuite extends FunSuite:
     val (bx1, by1) = cam.worldToScreen(5.5, 5.5)
     assertEquals(WorldPicking.selectInBox(bx0, by0, bx1, by1, cam, state, player1), Set(EntityId(5)))
 
-  test("findEnemyAt respects Fog of War visibility and findResourceAt locates neutral resource patches"):
+  test("selectInBox uses the screen rectangle, not the ground trapezoid under it"):
+    val state: GameState = stateWithEntities()
+    val p: ScreenPoint = cam.project(4.0, 4.0, 0.0)
+    val hit: Set[EntityId] =
+      WorldPicking.selectInBox(p.x - 3.0, p.y - 3.0, p.x + 3.0, p.y + 3.0, cam, state, player1)
+    assertEquals(hit, Set(EntityId(1)))
+    val justBeside: Set[EntityId] =
+      WorldPicking.selectInBox(p.x + 1.0, p.y - 3.0, p.x + 7.0, p.y + 3.0, cam, state, player1)
+    assertEquals(justBeside, Set.empty)
+
+  test("enemy picking respects Fog of War visibility, and resource picking finds neutral patches"):
     val state: GameState = stateWithEntities()
     assertEquals(WorldPicking.findEnemyAt(10.0, 4.0, state, player1, None), Some(EntityId(3)))
     assertEquals(WorldPicking.findEnemyAt(4.0, 4.0, state, player1, None), None)
@@ -67,8 +77,13 @@ final class WorldPickingSuite extends FunSuite:
     val darkFog: VisionGrid = VisionGrid.update(None, StaticMap.open(20, 20), player1, IntMap.empty)
     assertEquals(WorldPicking.findEnemyAt(10.0, 4.0, state, player1, Some(darkFog)), None)
 
-    assertEquals(WorldPicking.findResourceAt(14.0, 4.0, state), Some(EntityId(4)))
-    assertEquals(WorldPicking.findResourceAt(4.0, 4.0, state), None)
+    val (ex, ey) = cam.worldToScreen(10.0, 4.0)
+    assertEquals(WorldPicking.findEnemyAtScreen(ex, ey, cam, state, player1, None), Some(EntityId(3)))
+    assertEquals(WorldPicking.findEnemyAtScreen(ex, ey, cam, state, player1, Some(darkFog)), None)
+
+    val (rx, ry) = cam.worldToScreen(14.0, 4.0)
+    assertEquals(WorldPicking.findResourceAtScreen(rx, ry, cam, state), Some(EntityId(4)))
+    assertEquals(WorldPicking.findResourceAtScreen(ex, ey, cam, state), None)
 
   test("doubleToFixed and formatNetBadge produce deterministic conversions and labels"):
     assertEquals(WorldPicking.doubleToFixed(2.5), Fixed.fromInt(2) + Fixed.Half)

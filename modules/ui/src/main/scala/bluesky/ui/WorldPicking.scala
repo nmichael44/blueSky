@@ -1,7 +1,7 @@
 package bluesky.ui
 
 import bluesky.core.math.Fixed
-import bluesky.core.model.{ EntityId, GameState, PlayerId }
+import bluesky.core.model.{ EntityBase, EntityId, GameState, PlayerId }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.NetworkStatus
 import scala.annotation.switch
@@ -19,24 +19,12 @@ object WorldPicking:
     state: GameState,
     player: PlayerId,
   ): Set[EntityId] =
-    val (wx, wy) = camera.screenToWorld(sx, sy)
-    val hit: Option[EntityId] =
-      state.entities.iterator
-        .collect:
-          case (id, base) if base.owner == player =>
-            val dx: Double = base.transform.position.x.toDouble - wx
-            val dy: Double = base.transform.position.y.toDouble - wy
-            val distSq: Double = dx * dx + dy * dy
-            val pickR: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles
-            (id, distSq, pickR * pickR)
-        .filter((_, distSq, rSq) => distSq <= rSq)
-        .minByOption((_, distSq, _) => distSq)
-        .map((id, _, _) => EntityId(id))
-    hit.toSet
+    closest(state.entities.iterator.filter((_, base) => base.owner == player), screenDistance(sx, sy, camera)).toSet
   end selectSingleAt
 
-  /** Selects friendly entities inside screen drag box `(x0, y0)..(x1, y1)`.
+  /** Selects friendly entities whose projected position is inside screen drag box `(x0, y0)..(x1, y1)`.
     *
+    * Testing on screen matters: under perspective, a screen rectangle covers a trapezoid of ground.
     * Follows standard RTS priority: if any mobile units are inside the box, only mobile units are selected;
     * buildings are selected by a drag box only when no mobile units are enclosed.
     */
@@ -49,22 +37,35 @@ object WorldPicking:
     state: GameState,
     player: PlayerId,
   ): Set[EntityId] =
-    val (wx0, wy0) = camera.screenToWorld(math.min(x0, x1), math.min(y0, y1))
-    val (wx1, wy1) = camera.screenToWorld(math.max(x0, x1), math.max(y0, y1))
+    val left: Double = math.min(x0, x1)
+    val right: Double = math.max(x0, x1)
+    val top: Double = math.min(y0, y1)
+    val bottom: Double = math.max(y0, y1)
     val units = Set.newBuilder[EntityId]
     val buildings = Set.newBuilder[EntityId]
     var hasUnits: Boolean = false
     state.entities.foreach: (id, base) =>
       if base.owner == player && !base.spec.isResource then
-        val ex: Double = base.transform.position.x.toDouble
-        val ey: Double = base.transform.position.y.toDouble
-        if ex >= wx0 && ex <= wx1 && ey >= wy0 && ey <= wy1 then
+        val p: ScreenPoint = projectBody(base, camera)
+        if p.x >= left && p.x <= right && p.y >= top && p.y <= bottom then
           if base.spec.isBuilding then buildings += EntityId(id)
           else
             hasUnits = true
             units += EntityId(id)
     if hasUnits then units.result() else buildings.result()
   end selectInBox
+
+  /** Returns the closest visible enemy under screen coordinate `(sx, sy)`, if within its padded radius. */
+  def findEnemyAtScreen(
+    sx: Double,
+    sy: Double,
+    camera: Camera,
+    state: GameState,
+    player: PlayerId,
+    visionOpt: Option[VisionGrid],
+  ): Option[EntityId] =
+    closest(visibleEnemies(state, player, visionOpt), screenDistance(sx, sy, camera))
+  end findEnemyAtScreen
 
   /** Returns the closest visible enemy entity under world coordinate `(wx, wy)`, if within its padded radius. */
   def findEnemyAt(
@@ -74,37 +75,53 @@ object WorldPicking:
     player: PlayerId,
     visionOpt: Option[VisionGrid],
   ): Option[EntityId] =
-    state.entities.iterator
-      .collect:
-        case (id, base)
-            if !base.owner.isNeutral && base.owner != player &&
-              visionOpt.forall(v =>
-                v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt),
-              ) =>
-          val dx: Double = base.transform.position.x.toDouble - wx
-          val dy: Double = base.transform.position.y.toDouble - wy
-          val pickR: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles
-          (id, dx * dx + dy * dy, pickR * pickR)
-      .filter((_, distSq, rSq) => distSq <= rSq)
-      .minByOption((_, distSq, _) => distSq)
-      .map((id, _, _) => EntityId(id))
+    closest(visibleEnemies(state, player, visionOpt), worldDistance(wx, wy))
   end findEnemyAt
 
-  /** Returns the closest resource node under world coordinate `(wx, wy)`, if within its padded radius. */
-  def findResourceAt(wx: Double, wy: Double, state: GameState): Option[EntityId] =
-    state.resources.keysIterator
-      .flatMap(id => state.entities.get(id).map(id -> _))
-      .collect:
-        case (id, base) =>
-          val dx: Double = base.transform.position.x.toDouble - wx
-          val dy: Double = base.transform.position.y.toDouble - wy
-          val pickR: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles
-          (id, dx * dx + dy * dy, pickR * pickR)
-      .filter((_, distSq, rSq) => distSq <= rSq)
-      .minByOption((_, distSq, _) => distSq)
-      .map((id, _, _) => EntityId(id))
-  end findResourceAt
+  /** Returns the closest resource node under screen coordinate `(sx, sy)`, if within its padded radius. */
+  def findResourceAtScreen(sx: Double, sy: Double, camera: Camera, state: GameState): Option[EntityId] =
+    closest(resourceNodes(state), screenDistance(sx, sy, camera))
+  end findResourceAtScreen
 
+  private def visibleEnemies(
+    state: GameState,
+    player: PlayerId,
+    visionOpt: Option[VisionGrid],
+  ): Iterator[(Int, EntityBase)] =
+    state.entities.iterator.filter: (_, base) =>
+      !base.owner.isNeutral && base.owner != player &&
+        visionOpt.forall(_.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
+  end visibleEnemies
+
+  private def resourceNodes(state: GameState): Iterator[(Int, EntityBase)] =
+    state.resources.keysIterator.flatMap(id => state.entities.get(id).map(id -> _))
+  end resourceNodes
+
+  /** The candidate nearest by `distanceTiles`, among those within their own padded radius. */
+  private def closest(
+    candidates: Iterator[(Int, EntityBase)],
+    distanceTiles: EntityBase => Double,
+  ): Option[EntityId] =
+    candidates
+      .map((id, base) => (id, distanceTiles(base), base.transform.radius.toDouble + ClickSelectPaddingTiles))
+      .filter((_, distance, pickRadius) => distance <= pickRadius)
+      .minByOption((_, distance, _) => distance)
+      .map((id, _, _) => EntityId(id))
+  end closest
+
+  private def worldDistance(wx: Double, wy: Double)(base: EntityBase): Double =
+    math.hypot(base.transform.position.x.toDouble - wx, base.transform.position.y.toDouble - wy)
+  end worldDistance
+
+  /** On-screen distance from the cursor to the entity, in tiles at the entity's depth. */
+  private def screenDistance(sx: Double, sy: Double, camera: Camera)(base: EntityBase): Double =
+    val p: ScreenPoint = projectBody(base, camera)
+    math.hypot(p.x - sx, p.y - sy) / p.pixelsPerTile
+  end screenDistance
+
+  private def projectBody(base: EntityBase, camera: Camera): ScreenPoint =
+    camera.project(base.transform.position.x.toDouble, base.transform.position.y.toDouble, 0.0)
+  end projectBody
   /** Converts a continuous world coordinate `Double` to 48.16 `Fixed`. */
   def doubleToFixed(value: Double): Fixed =
     Fixed.fromRaw(math.round(value * FixedScaleDouble))

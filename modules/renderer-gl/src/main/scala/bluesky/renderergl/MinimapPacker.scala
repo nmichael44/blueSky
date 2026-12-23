@@ -9,7 +9,7 @@ object MinimapPacker:
   private inline val UnitBlipHalfPx = 2.0f
   private inline val ResourceBlipHalfPx = 1.4f
   private inline val MinBuildingHalfPx = 1.8f
-  private inline val ViewportStrokePx = 1.6f
+  private inline val ViewportStrokePx = 2.4f
 
   private final case class Rgb(r: Float, g: Float, b: Float)
 
@@ -19,13 +19,10 @@ object MinimapPacker:
   private val MineralColor: Rgb = Rgb(0.33f, 0.91f, 1.0f)
   private val GasColor: Rgb = Rgb(0.37f, 0.96f, 0.57f)
 
-  /** Packs screen-space blips and camera viewport rectangle for `rect` into `batch`. */
+  /** Packs screen-space blips and the camera footprint outline for `rect` into `batch`. */
   def pack(
     batch: InstanceBatch,
     rect: MinimapRect,
-    canvasWidth: Double,
-    canvasHeight: Double,
-    hudTopInsetPx: Double,
     camera: Camera,
     state: GameState,
     rules: GameRules,
@@ -94,29 +91,27 @@ object MinimapPacker:
             0.0f,
           )
 
-    // White camera viewport outline clamped to map bounds
-    val mapW: Double = rules.map.width.toDouble
-    val mapH: Double = rules.map.height.toDouble
-    val (vw0, vh0) = camera.screenToWorld(0.0, hudTopInsetPx)
-    val (vw1, vh1) = camera.screenToWorld(canvasWidth, canvasHeight)
-    val (rx0, ry0) = Minimap.worldToMinimap(Math.clamp(vw0, 0.0, mapW), Math.clamp(vh0, 0.0, mapH), rect)
-    val (rx1, ry1) = Minimap.worldToMinimap(Math.clamp(vw1, 0.0, mapW), Math.clamp(vh1, 0.0, mapH), rect)
-    val hw: Float = math.max(1.0f, ((rx1 - rx0) * 0.5).toFloat)
-    val hh: Float = math.max(1.0f, ((ry1 - ry0) * 0.5).toFloat)
-    batch.push(
-      ((rx0 + rx1) * 0.5).toFloat,
-      ((ry0 + ry1) * 0.5).toFloat,
-      hw,
-      hh,
-      0.96f,
-      0.98f,
-      1.0f,
-      0.94f,
-      0.0f,
-      InstanceBatch.HollowRectShape,
-      ViewportStrokePx,
-      0.0f,
-    )
+    // White outline of the ground the camera sees: a trapezoid, clipped to the map
+    val outline: Vector[(Double, Double)] =
+      Minimap
+        .clipToMap(camera.groundFootprint, rules.map.width, rules.map.height)
+        .map((wx, wy) => Minimap.worldToMinimap(wx, wy, rect))
+    outline.indices.foreach: i =>
+      val (x0, y0) = outline(i)
+      val (x1, y1) = outline((i + 1) % outline.size)
+      batch.pushLine(
+        x0.toFloat,
+        y0.toFloat,
+        x1.toFloat,
+        y1.toFloat,
+        ViewportStrokePx,
+        0.96f,
+        0.98f,
+        1.0f,
+        0.94f,
+        0.0f,
+        0.0f,
+      )
   end pack
 
 end MinimapPacker

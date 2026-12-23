@@ -71,29 +71,35 @@ object Minimap:
     (rect.mapX + wx * rect.pxPerTile, rect.mapY + wy * rect.pxPerTile)
   end worldToMinimap
 
-  /** Returns a new `Camera` centered on the world location clicked/dragged at `(screenX, screenY)` on the minimap. */
+  /** Returns `camera` focused on the world location clicked/dragged at `(screenX, screenY)` on the minimap. */
   def jumpCameraTo(
     screenX: Double,
     screenY: Double,
     rect: MinimapRect,
     mapWidth: Int,
     mapHeight: Int,
-    canvasWidth: Double,
-    canvasHeight: Double,
-    currentCamera: Camera,
-    topInsetPx: Double,
+    camera: Camera,
   ): Camera =
     val (wx, wy) = screenToWorld(screenX, screenY, rect, mapWidth, mapHeight)
-    Camera.centeredOn(
-      focusX = wx,
-      focusY = wy,
-      mapWidth = mapWidth,
-      mapHeight = mapHeight,
-      viewportWidth = canvasWidth,
-      viewportHeight = canvasHeight,
-      topInsetPx = topInsetPx,
-      pixelsPerTile = currentCamera.pixelsPerTile,
-    )
+    camera.copy(focusX = wx, focusY = wy).clampedToMap(mapWidth, mapHeight)
   end jumpCameraTo
+
+  /** Clips a convex world-space polygon (such as the camera's ground footprint) to the map rectangle. */
+  def clipToMap(polygon: Vector[(Double, Double)], mapWidth: Int, mapHeight: Int): Vector[(Double, Double)] =
+    // Each inside-distance is linear along an edge, so its zero crossing is where the edge leaves the map.
+    val insideDistances: Vector[((Double, Double)) => Double] =
+      Vector(p => p._1, p => mapWidth.toDouble - p._1, p => p._2, p => mapHeight.toDouble - p._2)
+    insideDistances.foldLeft(polygon): (points, inside) =>
+      points.indices.toVector.flatMap: i =>
+        val a: (Double, Double) = points(i)
+        val b: (Double, Double) = points((i + 1) % points.size)
+        val da: Double = inside(a)
+        val db: Double = inside(b)
+        val kept: Vector[(Double, Double)] = if da >= 0.0 then Vector(a) else Vector.empty
+        if (da >= 0.0) == (db >= 0.0) then kept
+        else
+          val f: Double = da / (da - db)
+          kept :+ (a._1 + (b._1 - a._1) * f, a._2 + (b._2 - a._2) * f)
+  end clipToMap
 
 end Minimap
