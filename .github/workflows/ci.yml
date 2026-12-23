@@ -18,6 +18,7 @@ jobs:
   test:
     name: Compile & Test (Java 25 / sbt)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
