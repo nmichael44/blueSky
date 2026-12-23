@@ -38,6 +38,7 @@ object Skirmish80x56 extends Scenario:
   private inline val BarracksHp = 350
   private inline val DepotHp = 250
   private inline val FactoryHp = 420
+  private inline val RefineryHp = 300
   private inline val WorkerSpeed = 4
   private inline val MarineSpeed = 4
   private inline val ScoutSpeed = 6
@@ -53,6 +54,7 @@ object Skirmish80x56 extends Scenario:
   private inline val DepotMineralCost = 100
   private inline val FactoryMineralCost = 150
   private inline val FactoryGasCost = 50
+  private inline val RefineryMineralCost = 75
   private inline val WorkerBuildTicks = 60
   private inline val MarineBuildTicks = 80
   private inline val ScoutBuildTicks = 100
@@ -61,12 +63,14 @@ object Skirmish80x56 extends Scenario:
   private inline val BarracksBuildTicks = 120
   private inline val DepotBuildTicks = 80
   private inline val FactoryBuildTicks = 160
+  private inline val RefineryBuildTicks = 80
   private inline val BaseSupplyProvided = 40
   private inline val DepotSupplyProvided = 12
   private inline val BaseFootprint = 4
   private inline val BarracksFootprint = 3
   private inline val DepotFootprint = 2
   private inline val FactoryFootprint = 3
+  private inline val RefineryFootprint = 3
   private inline val MineralPatchAmount = 1500
   private inline val GasGeyserAmount = 2000
   private inline val MineralPatchCount = 5
@@ -98,6 +102,7 @@ object Skirmish80x56 extends Scenario:
   private val barracksKind: UnitKindId = UnitKinds.Barracks
   private val depotKind: UnitKindId = UnitKinds.SupplyDepot
   private val factoryKind: UnitKindId = UnitKinds.Factory
+  private val refineryKind: UnitKindId = UnitKinds.Refinery
 
   override val id: String = ScenarioId
   override val name: String = "Symmetric Skirmish (80x56)"
@@ -259,6 +264,19 @@ object Skirmish80x56 extends Scenario:
         prerequisites = Vector(barracksKind),
         trainableKinds = Vector(tankKind, scoutKind),
       ),
+      UnitSpec(
+        kind = refineryKind,
+        name = "Refinery",
+        maxHp = Fixed.fromInt(RefineryHp),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.fromRatio(3L, 2L),
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        mineralCost = RefineryMineralCost,
+        buildTicks = RefineryBuildTicks,
+        footprintTiles = RefineryFootprint,
+        isRefinery = true,
+      ),
     ),
     map = arenaMap,
   )
@@ -269,21 +287,31 @@ object Skirmish80x56 extends Scenario:
     PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(kind, Vec2.fromInts(x, y), amount))
   end spawnResource
 
+  /** Spawns a geyser in the middle of tile `(tileX, tileY)`, so that a refinery fits exactly on it. */
+  private def spawnGeyser(tileX: Int, tileY: Int): PlayerCommand =
+    val center: Vec2 = Vec2(Fixed.fromInt(tileX) + Fixed.Half, Fixed.fromInt(tileY) + Fixed.Half)
+    PlayerCommand(
+      Tick.Zero,
+      PlayerId.Neutral,
+      CommandPayload.SpawnResourceNode(ResourceKind.Gas, center, GasGeyserAmount),
+    )
+  end spawnGeyser
+
   private val initialSpawns: Vector[PlayerCommand] =
     val p1Minerals: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
       spawnResource(ResourceKind.Minerals, P1MineralX, FirstMineralY + i * MineralSpacing, MineralPatchAmount)
 
     val p1Gas: Vector[PlayerCommand] = Vector(
-      spawnResource(ResourceKind.Gas, 5, 22, GasGeyserAmount),
-      spawnResource(ResourceKind.Gas, 5, 34, GasGeyserAmount),
+      spawnGeyser(5, 22),
+      spawnGeyser(5, 33),
     )
 
     val p2Minerals: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
       spawnResource(ResourceKind.Minerals, P2MineralX, FirstMineralY + i * MineralSpacing, MineralPatchAmount)
 
     val p2Gas: Vector[PlayerCommand] = Vector(
-      spawnResource(ResourceKind.Gas, 75, 22, GasGeyserAmount),
-      spawnResource(ResourceKind.Gas, 75, 34, GasGeyserAmount),
+      spawnGeyser(74, 22),
+      spawnGeyser(74, 33),
     )
 
     val p1Expansions: Vector[PlayerCommand] =
@@ -292,8 +320,8 @@ object Skirmish80x56 extends Scenario:
       val southMin: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
         spawnResource(ResourceKind.Minerals, 11 + i * 2, 52, MineralPatchAmount)
       val expGas: Vector[PlayerCommand] = Vector(
-        spawnResource(ResourceKind.Gas, 8, 5, GasGeyserAmount),
-        spawnResource(ResourceKind.Gas, 8, 50, GasGeyserAmount),
+        spawnGeyser(8, 5),
+        spawnGeyser(8, 49),
       )
       northMin ++ southMin ++ expGas
 
@@ -303,8 +331,8 @@ object Skirmish80x56 extends Scenario:
       val southMin: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
         spawnResource(ResourceKind.Minerals, 61 + i * 2, 52, MineralPatchAmount)
       val expGas: Vector[PlayerCommand] = Vector(
-        spawnResource(ResourceKind.Gas, 72, 5, GasGeyserAmount),
-        spawnResource(ResourceKind.Gas, 72, 50, GasGeyserAmount),
+        spawnGeyser(71, 5),
+        spawnGeyser(71, 49),
       )
       northMin ++ southMin ++ expGas
 

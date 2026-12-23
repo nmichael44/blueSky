@@ -186,16 +186,17 @@ object Reducer:
           val d: WorldDelta.SpawnResource = delta.asInstanceOf[WorldDelta.SpawnResource]
           val entityId: EntityId = nextEntityId
           val key: Int = entityId.value
+          val position: Vec2 = if d.kind == ResourceKind.Gas then Placement.snapGeyser(d.position) else d.position
           val base: EntityBase = EntityBase(
             spec = UnitSpec.Resource,
             owner = PlayerId.Neutral,
-            transform = Transform(position = d.position, facing = Fixed.Zero, radius = UnitSpec.Resource.radius),
+            transform = Transform(position = position, facing = Fixed.Zero, radius = UnitSpec.Resource.radius),
           )
           nextEntityId = entityId.next
           entities = entities.updated(key, base)
-          resources = resources.updated(key, ResourceNode(d.kind, d.amount))
+          resources = resources.updated(key, ResourceNode(d.kind, d.amount, refineryId = None))
           mutated = true
-          emit(GameEvent.EntitySpawned(entityId, UnitSpec.Resource.kind, PlayerId.Neutral, d.position))
+          emit(GameEvent.EntitySpawned(entityId, UnitSpec.Resource.kind, PlayerId.Neutral, position))
 
         case WorldDelta.SetOrderQueueTag =>
           val d: WorldDelta.SetOrderQueue = delta.asInstanceOf[WorldDelta.SetOrderQueue]
@@ -395,6 +396,7 @@ object Reducer:
               dynamicBlocked = markFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
               obstacleVersion += 1
               flowFieldCache = FlowFieldCache.Empty
+              if spec.isRefinery then attachRefinery(entityId, anchor, spec.footprintTiles)
               footprintCenter(anchor, spec.footprintTiles)
             else position
           val base: EntityBase = EntityBase(
@@ -468,7 +470,7 @@ object Reducer:
     ): Unit =
       rules.specOf(kind) match
         case Some(spec) if spec.isBuilding =>
-          if !canPlaceFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles) then
+          if !Placement.canPlace(dynamicBlocked, resources, entities, rules.map, spec, anchor) then
             emit(GameEvent.PlacementBlocked(owner, anchor))
           else
             val entityId: EntityId = nextEntityId
@@ -488,6 +490,7 @@ object Reducer:
             orders = orders.updated(key, OrderQueue.Empty)
             dynamicBlocked = markFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
             flowFieldCache = FlowFieldCache.Empty
+            if spec.isRefinery then attachRefinery(entityId, anchor, spec.footprintTiles)
             mutated = true
             emit(GameEvent.BuildingStarted(entityId, kind, owner, anchor))
             if spec.buildTicks <= 0 then
@@ -503,6 +506,23 @@ object Reducer:
         case _ =>
           emit(GameEvent.CommandRejected(owner, s"Not a building kind: ${kind.value}"))
     end startBuilding
+
+    private def attachRefinery(refineryId: EntityId, anchor: TileCoord, footprint: Int): Unit =
+      Placement
+        .geyserAt(resources, entities, anchor, footprint)
+        .foreach(geyserId => setRefinery(geyserId.value, Some(refineryId)))
+    end attachRefinery
+
+    /** Frees the geyser under a refinery that is gone, so another one can be built there. */
+    private def detachRefinery(refineryId: EntityId): Unit =
+      resources
+        .collectFirst { case (geyserKey, node) if node.refineryId.contains(refineryId) => geyserKey }
+        .foreach(setRefinery(_, None))
+    end detachRefinery
+
+    private def setRefinery(geyserKey: Int, refineryId: Option[EntityId]): Unit =
+      resources = resources.updated(geyserKey, resources(geyserKey).copy(refineryId = refineryId))
+    end setRefinery
 
     private def completeBuilding(buildingId: EntityId): Unit =
       val key: Int = buildingId.value
@@ -544,6 +564,7 @@ object Reducer:
             obstacleVersion += 1
             flowFieldCache = FlowFieldCache.Empty
             buildingDestroyed = true
+          if spec.isRefinery then detachRefinery(entityId)
           if spec.isDropoff && !underConstruction.contains(key) then
             dropoffs = removeDropoff(dropoffs, base.owner, entityId)
             dropoffVersion += 1
@@ -623,7 +644,8 @@ object Reducer:
         if entities.contains(key) then acc.updated(key, value) else acc
   end applyComponentBatch
 
-  def canPlaceFootprint(
+  /** Whether the square is on buildable ground without buildings. `Placement` adds the rules for resource nodes. */
+  private[sim] def canPlaceFootprint(
     dynamicBlocked: BitSet,
     map: StaticMap,
     anchor: TileCoord,
@@ -679,7 +701,7 @@ object Reducer:
       acc
   end setFootprint
 
-  private def footprintCenter(anchor: TileCoord, footprint: Int): Vec2 =
+  private[sim] def footprintCenter(anchor: TileCoord, footprint: Int): Vec2 =
     val halfSpan: Fixed = Fixed.fromRatio(footprint.toLong, 2L)
     Vec2(Fixed.fromInt(anchor.x) + halfSpan, Fixed.fromInt(anchor.y) + halfSpan)
   end footprintCenter

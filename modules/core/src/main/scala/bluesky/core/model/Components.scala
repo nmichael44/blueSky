@@ -122,9 +122,11 @@ object ResourceKind:
   inline val GasTag = 1
 end ResourceKind
 
+/** A mineral patch or geyser. `refineryId` is the refinery standing on a geyser, finished or not. */
 final case class ResourceNode(
   kind: ResourceKind,
   remaining: Int,
+  refineryId: Option[EntityId],
 ):
   private inline val ZeroAmount = 0
 

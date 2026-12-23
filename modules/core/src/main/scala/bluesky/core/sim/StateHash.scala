@@ -111,6 +111,7 @@ object StateHash:
       h.int(id)
       h.resourceKind(r.kind)
       h.int(r.remaining)
+      h.optionInt(r.refineryId.map(_.value))
 
     h.int(SectionHarvesters)
     h.intMap(state.harvesters): (id, hs) =>
@@ -183,6 +184,7 @@ object StateHash:
       h.int(spec.footprintTiles)
       h.bool(spec.isDropoff)
       h.bool(spec.isWorker)
+      h.bool(spec.isRefinery)
       h.int(spec.prerequisites.size)
       spec.prerequisites.foreach(k => h.int(k.value))
       h.int(spec.trainableKinds.size)

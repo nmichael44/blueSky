@@ -2,6 +2,7 @@ package bluesky.renderergl
 
 import bluesky.core.math.Vec2
 import bluesky.core.model.*
+import bluesky.core.sim.Placement
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
 import bluesky.ui.*
@@ -94,7 +95,7 @@ object BattlefieldPacker:
     models.clear()
     val state: GameState = frame.current
 
-    packResources(models, state)
+    packResources(models, state, controlledPlayer, visionOpt)
     packBuildings(
       ground,
       models,
@@ -151,9 +152,21 @@ object BattlefieldPacker:
     DecorativeRotations(Math.floorMod(rawId, DecorativeRotationCount))
   end decorativeRotation
 
-  private def packResources(models: ModelBatches, state: GameState): Unit =
+  private def packResources(
+    models: ModelBatches,
+    state: GameState,
+    controlledPlayer: PlayerId,
+    visionOpt: Option[VisionGrid],
+  ): Unit =
+    // A finished refinery replaces the geyser under it, but one hidden by the fog of war must not give itself away.
+    def isCovered(node: ResourceNode): Boolean =
+      node.refineryId.exists: refineryId =>
+        !state.underConstruction.contains(refineryId.value) &&
+          state.entityOf(refineryId).exists(isVisibleTo(_, controlledPlayer, visionOpt))
+    end isCovered
+
     state.resources.foreach: (rawId, resNode) =>
-      state.entities.get(rawId).foreach: base =>
+      state.entities.get(rawId).filterNot(_ => isCovered(resNode)).foreach: base =>
         val ratio: Float = Math.clamp(resNode.remaining.toFloat / MaxResourceAmount, 0.0f, 1.0f)
         models.push(
           model = ModelLibrary.modelForResource(resNode.kind, rawId),
@@ -250,8 +263,9 @@ object BattlefieldPacker:
     cursorWorld: (Double, Double),
   ): Unit =
     pendingBuildKind.flatMap(rules.specOf).foreach: bSpec =>
-      val anchor: TileCoord = CommandCard.placementAnchorFor(cursorWorld._1, cursorWorld._2, bSpec.footprintTiles)
+      val anchor: TileCoord = CommandCard.placementAnchor(state, bSpec, cursorWorld._1, cursorWorld._2)
       val fp: Int = bSpec.footprintTiles
+      val isOnGeyser: Boolean = bSpec.isRefinery && Placement.canPlace(state, rules.map, bSpec, anchor)
 
       var dy: Int = 0
       while dy < fp do
@@ -259,7 +273,11 @@ object BattlefieldPacker:
         var dx: Int = 0
         while dx < fp do
           val tx: Int = anchor.x + dx
-          val ok: Boolean = rules.map.isBuildable(tx, ty) && !state.dynamicBlocked.contains(rules.map.indexOf(tx, ty))
+          val ok: Boolean =
+            if bSpec.isRefinery then isOnGeyser
+            else
+              rules.map.isBuildable(tx, ty) && !state.dynamicBlocked.contains(rules.map.indexOf(tx, ty)) &&
+              Placement.isTileClearOfResources(state, tx, ty)
           val col: Rgb = if ok then PlacementOkColor else PlacementBlockedColor
           ground.push(
             tx.toFloat + 0.5f,
@@ -291,6 +309,7 @@ object BattlefieldPacker:
         built = FullyBuilt,
       )
   end packPlacementPreview
+
   private def packOrderLines(
     batch: InstanceBatch,
     frame: RenderFrame,

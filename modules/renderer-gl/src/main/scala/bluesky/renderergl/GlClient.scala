@@ -2,7 +2,7 @@ package bluesky.renderergl
 
 import bluesky.core.math.Vec2
 import bluesky.core.model.*
-import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand, Reducer }
+import bluesky.core.sim.{ CommandPayload, GameEvent, Placement, PlayerCommand }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
 import bluesky.ui.*
@@ -49,6 +49,9 @@ object GlClient:
   private inline val ShotAboveCenter = 0.25f
   private inline val DragBoxOutlinePx = 2.0f
   private inline val FogToggleDisabledMessage = "Fog toggle is disabled in multiplayer"
+  private inline val PlacementBlockedMessage = "Placement blocked!"
+  private inline val RefineryPlacementMessage = "Place it on a free geyser"
+  private inline val RefineryRequiredMessage = "Build a Refinery to harvest gas"
 
   private enum ArmedTargetOrder(val tag: Int):
     case AttackMove extends ArmedTargetOrder(ArmedTargetOrder.AttackMoveTag)
@@ -592,15 +595,8 @@ object GlClient:
                                   (workerOpt, rules.specOf(bKind)) match
                                     case (Some(workerId), Some(bSpec)) =>
                                       val (wx, wy) = camera.screenToWorld(cx, cy)
-                                      val anchor: TileCoord =
-                                        CommandCard.placementAnchorFor(wx, wy, bSpec.footprintTiles)
-                                      if Reducer.canPlaceFootprint(
-                                          state.dynamicBlocked,
-                                          rules.map,
-                                          anchor,
-                                          bSpec.footprintTiles,
-                                        )
-                                      then
+                                      val anchor: TileCoord = CommandCard.placementAnchor(state, bSpec, wx, wy)
+                                      if Placement.canPlace(state, rules.map, bSpec, anchor) then
                                         submitCommand(
                                           PlayerCommand(
                                             tick = state.tick,
@@ -609,7 +605,8 @@ object GlClient:
                                           ),
                                         )
                                         if !shiftDown then pendingBuildKind = None
-                                      else showToast("Placement blocked!")
+                                      else if bSpec.isRefinery then showToast(RefineryPlacementMessage)
+                                      else showToast(PlacementBlockedMessage)
                                     case _ =>
                                       pendingBuildKind = None
                                       showToast("Select a Worker to build")
@@ -647,12 +644,21 @@ object GlClient:
                         val (wx, wy) = camera.screenToWorld(cx, cy)
                         val clickedEnemy: Option[EntityId] =
                           WorldPicking.findEnemyAtScreen(cx, cy, camera, state, controlledPlayer, activeVision(state))
-                        val clickedResource: Option[EntityId] =
-                          WorldPicking.findResourceAtScreen(cx, cy, camera, state)
+                        val gatherTarget: Option[EntityId] =
+                          WorldPicking.findGatherTargetAtScreen(cx, cy, camera, state, controlledPlayer)
+                        // Workers can only walk to a geyser without a refinery, so tell the player what is missing.
+                        val isBareGeyser: Boolean =
+                          clickedEnemy.isEmpty && gatherTarget.isEmpty &&
+                            WorldPicking
+                              .findResourceAtScreen(cx, cy, camera, state)
+                              .flatMap(id => state.resources.get(id.value))
+                              .exists(node => node.kind == ResourceKind.Gas && node.refineryId.isEmpty)
+                        if isBareGeyser && CommandCard.ownedWorkers(state, controlledPlayer, selected).nonEmpty then
+                          showToast(RefineryRequiredMessage)
                         val order: UnitOrder =
                           clickedEnemy
                             .map(UnitOrder.Attack(_))
-                            .orElse(clickedResource.map(UnitOrder.Gather(_)))
+                            .orElse(gatherTarget.map(UnitOrder.Gather(_)))
                             .getOrElse(
                               UnitOrder.MoveTo(Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))),
                             )
@@ -994,7 +1000,7 @@ object GlClient:
         case GameEvent.PlacementBlockedTag =>
           val pb: GameEvent.PlacementBlocked = evt.asInstanceOf[GameEvent.PlacementBlocked]
           if pb.playerId == controlledPlayer then
-            toast = Some(("Placement blocked!", nowNanos + ToastLifetimeNanos))
+            toast = Some((PlacementBlockedMessage, nowNanos + ToastLifetimeNanos))
         case _ => ()
       polled = vfxEvents.poll()
     (tracers, splashes, toast)

@@ -14,6 +14,7 @@ final class EconomySuite extends FunSuite:
   private inline val DepotCost = 100
   private inline val BarracksCost = 150
   private inline val FactoryCost = 150
+  private inline val RefineryCost = 75
   private inline val FactoryGasCost = 100
   private inline val BuildTicks = 10
   private inline val TrainTicks = 8
@@ -31,6 +32,7 @@ final class EconomySuite extends FunSuite:
   private val barracksKind: UnitKindId = UnitKindId(12)
   private val factoryKind: UnitKindId = UnitKindId(13)
   private val expansionKind: UnitKindId = UnitKindId(14)
+  private val refineryKind: UnitKindId = UnitKindId(15)
 
   private val rules: GameRules = GameRules.fromSpecs(
     specs = Seq(
@@ -123,6 +125,19 @@ final class EconomySuite extends FunSuite:
         supplyProvided = BaseSupply,
         footprintTiles = 2,
         isDropoff = true,
+      ),
+      UnitSpec(
+        kind = refineryKind,
+        name = "Refinery",
+        maxHp = Fixed.fromInt(500),
+        moveSpeed = Fixed.Zero,
+        radius = Fixed.fromRatio(3L, 2L),
+        supplyCost = 0,
+        layer = MovementLayer.Ground,
+        mineralCost = RefineryCost,
+        buildTicks = BuildTicks,
+        footprintTiles = 3,
+        isRefinery = true,
       ),
     ),
     map = StaticMap.open(MapSize, MapSize),
@@ -784,7 +799,8 @@ final class EconomySuite extends FunSuite:
   private inline val SaturationTicks = 400
 
   /** A Command Base at (12, 10), one node per entry of `nodes` (ids from 1), and `workers` workers all told to gather
-    * from the first node. Returns the state right after the gather order, and the worker ids in ascending order.
+    * from the first node. Every geyser has a refinery, with ids after those of the workers. Returns the state right
+    * after the gather order, and the worker ids in ascending order.
     */
   private def crowdedMine(nodes: Vector[(ResourceKind, Vec2)], workers: Int): (GameState, Vector[EntityId]) =
     val spawnNodes: Vector[PlayerCommand] = nodes.map: (kind, pos) =>
@@ -793,7 +809,11 @@ final class EconomySuite extends FunSuite:
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(12, 10)))
     val spawnWorkers: Vector[PlayerCommand] = Vector.tabulate(workers): i =>
       PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(7, 8 + i)))
-    val (spawned, _) = Simulation.step(initialMatch(minerals = 0), (spawnNodes :+ spawnBase) ++ spawnWorkers, rules)
+    val spawnRefineries: Vector[PlayerCommand] = nodes.collect:
+      case (ResourceKind.Gas, pos) =>
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(refineryKind, pos))
+    val spawns: Vector[PlayerCommand] = (spawnNodes :+ spawnBase) ++ spawnWorkers ++ spawnRefineries
+    val (spawned, _) = Simulation.step(initialMatch(minerals = 0), spawns, rules)
 
     val workerIds: Vector[EntityId] = Vector.tabulate(workers)(i => EntityId(nodes.size + 2 + i))
     val gather: PlayerCommand = PlayerCommand(
@@ -1166,6 +1186,185 @@ final class EconomySuite extends FunSuite:
     val (initial, _) = crowdedMine(patches, workers = 8)
     val (stateA, eventsA) = Simulation.runScript(initial, rules, Map.empty, SaturationTicks.toLong)
     val (stateB, eventsB) = Simulation.runScript(initial, rules, Map.empty, SaturationTicks.toLong)
+    assertEquals(stateA, stateB)
+    assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
+    assertEquals(eventsA, eventsB)
+
+  // ---------------------------------------------------------------------------------------------
+  // Refineries
+  // ---------------------------------------------------------------------------------------------
+
+  private val GeyserId: EntityId = EntityId(1)
+  private val GasWorkerId: EntityId = EntityId(4)
+  private val GasSiteId: EntityId = EntityId(5)
+  private val GeyserAnchor: TileCoord = TileCoord(3, 9)
+
+  /** A geyser (id 1) in the middle of tile (4, 10), a mineral patch (id 2) at (4, 16), a Command Base (id 3) and a
+    * worker (id 4) at `workerAt`, with enough minerals for one refinery.
+    */
+  private def geyserMap(workerAt: Vec2 = Vec2.fromInts(8, 14)): GameState =
+    def node(kind: ResourceKind, at: Vec2): PlayerCommand =
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(kind, at, MineralPatchAmount))
+    end node
+    val initial: GameState = GameState.initial(
+      Seed,
+      Vector(PlayerState(player1, RefineryCost, 0, 0, 10, 0), PlayerState(player2, 0, 0, 0, 10, 0)),
+    )
+    val spawns: Vector[PlayerCommand] = Vector(
+      node(ResourceKind.Gas, Vec2.fromInts(4, 10)),
+      node(ResourceKind.Minerals, Vec2.fromInts(4, 16)),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(12, 10))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, workerAt)),
+    )
+    Simulation.step(initial, spawns, rules)._1
+  end geyserMap
+
+  private def place(state: GameState, kind: UnitKindId, anchor: TileCoord): PlayerCommand =
+    PlayerCommand(state.tick, player1, CommandPayload.PlaceBuilding(GasWorkerId, kind, anchor))
+  end place
+
+  private def gatherGas(state: GameState): PlayerCommand =
+    val order: UnitOrder = UnitOrder.Gather(GeyserId)
+    PlayerCommand(state.tick, player1, CommandPayload.IssueOrder(Vector(GasWorkerId), order, queued = false))
+  end gatherGas
+
+  /** `geyserMap` right after the worker has placed a refinery (id 5) on the geyser. */
+  private def refinerySite(workerAt: Vec2 = Vec2.fromInts(8, 14)): GameState =
+    val bare: GameState = geyserMap(workerAt)
+    val (site, events) = Simulation.step(bare, Vector(place(bare, refineryKind, GeyserAnchor)), rules)
+    assert(events.contains(GameEvent.BuildingStarted(GasSiteId, refineryKind, player1, GeyserAnchor)))
+    site
+  end refinerySite
+
+  /** `refinerySite` with the refinery finished and the worker sent to harvest from it. */
+  private def workingRefinery(workerAt: Vec2 = Vec2.fromInts(8, 14)): GameState =
+    val built: GameState = statesAfter(refinerySite(workerAt), BuildTicks).last
+    assert(built.hasCompletedBuilding(player1, refineryKind))
+    val (ordered, events) = Simulation.step(built, Vector(gatherGas(built)), rules)
+    assert(!events.exists(_.tag == GameEvent.CommandRejectedTag))
+    ordered
+  end workingRefinery
+
+  test("gas can only be harvested through a completed refinery of the worker's owner"):
+    def isRejected(state: GameState): Boolean =
+      val (after, events) = Simulation.step(state, Vector(gatherGas(state)), rules)
+      assertEquals(after.harvesters.contains(GasWorkerId.value), !events.exists(_.tag == GameEvent.CommandRejectedTag))
+      !after.harvesters.contains(GasWorkerId.value)
+    end isRejected
+
+    val bare: GameState = geyserMap()
+    assert(isRejected(bare), "bare geyser")
+    assert(isRejected(refinerySite()), "refinery under construction")
+    val enemy: WorldDelta = WorldDelta.SpawnEntity(refineryKind, player2, Vec2.fromInts(4, 10))
+    val (enemyOwned, _) = Reducer.applyDeltas(bare, Vector(enemy), rules)
+    assert(enemyOwned.isHarvestableBy(player2, GeyserId))
+    assert(isRejected(enemyOwned), "enemy refinery")
+
+    val end: GameState = statesAfter(workingRefinery(), 2 * HarvestLoopTicks.toInt).last
+    val gas: Int = end.playerOf(player1).fold(0)(_.gas)
+    assert(gas >= 10, s"Expected at least 2 gas trips, got $gas gas")
+    assert(end.resources(GeyserId.value).remaining < MineralPatchAmount)
+
+  test("a refinery can only be placed exactly on a free geyser"):
+    val bare: GameState = geyserMap()
+    val isAllowed: Vector[TileCoord] =
+      (for
+        x <- 0 to 20
+        y <- 0 to 20
+        if Placement.canPlace(bare, rules.map, rules.specOf(refineryKind).get, TileCoord(x, y))
+      yield TileCoord(x, y)).toVector
+    assertEquals(isAllowed, Vector(GeyserAnchor))
+
+    val (missed, missedEvents) = Simulation.step(bare, Vector(place(bare, refineryKind, TileCoord(4, 9))), rules)
+    assert(missedEvents.contains(GameEvent.PlacementBlocked(player1, TileCoord(4, 9))))
+    assertEquals(missed.playerOf(player1).map(_.minerals), Some(RefineryCost))
+
+    val site: GameState = refinerySite()
+    assertEquals(site.resources(GeyserId.value).refineryId, Some(GasSiteId))
+    assertEquals(
+      site.entities(GasSiteId.value).transform.position,
+      site.entities(GeyserId.value).transform.position,
+    )
+    assert(!Placement.canPlace(site, rules.map, rules.specOf(refineryKind).get, GeyserAnchor))
+
+  test("other buildings cannot overlap mineral patches or the 3x3 tiles of a geyser, but fit right next to them"):
+    val bare: GameState = geyserMap()
+    def fits(anchorX: Int, anchorY: Int): Boolean =
+      Placement.canPlace(bare, rules.map, rules.specOf(depotKind).get, TileCoord(anchorX, anchorY))
+    end fits
+
+    // The geyser takes up tiles 3 to 5 by 9 to 11, and the patch at (4, 16) reaches into tiles 3 and 4 by 15 and 16.
+    assert(!fits(3, 9) && !fits(5, 11) && !fits(2, 8))
+    assert(fits(6, 9) && fits(1, 9) && fits(3, 7) && fits(3, 12))
+    assert(!fits(3, 15) && !fits(4, 16) && !fits(2, 14))
+    assert(fits(5, 15) && fits(3, 17) && fits(1, 15))
+
+    val (after, events) = Simulation.step(bare, Vector(place(bare, expansionKind, TileCoord(3, 15))), rules)
+    assert(!events.exists(_.tag == GameEvent.BuildingStartedTag))
+    assert(after.underConstruction.isEmpty)
+
+  test("when a refinery is destroyed its workers turn to minerals and the geyser can be built on again"):
+    val working: GameState = workingRefinery()
+    val (razed, _) = Reducer.applyDeltas(working, Vector(WorldDelta.DestroyEntity(GasSiteId)), rules)
+    assertEquals(razed.resources(GeyserId.value).refineryId, None)
+    assertEquals(razed.resources(GeyserId.value).remaining, working.resources(GeyserId.value).remaining)
+
+    val (after, _) = Simulation.step(razed, Vector.empty, rules)
+    assertEquals(after.harvesters(GasWorkerId.value).resourceId, EntityId(2))
+    assert(Placement.canPlace(after, rules.map, rules.specOf(refineryKind).get, GeyserAnchor))
+
+  test("cancelling a refinery frees its geyser"):
+    val site: GameState = refinerySite()
+    val cancel: PlayerCommand = PlayerCommand(site.tick, player1, CommandPayload.CancelConstruction(GasSiteId))
+    val (after, _) = Simulation.step(site, Vector(cancel), rules)
+    assertEquals(after.resources(GeyserId.value).refineryId, None)
+    assert(Placement.canPlace(after, rules.map, rules.specOf(refineryKind).get, GeyserAnchor))
+
+  test("workers turn to minerals when the geyser under their refinery runs out, and the refinery stays"):
+    val (minedOut, _) = Reducer.applyDeltas(
+      workingRefinery(),
+      Vector(WorldDelta.DepleteResource(GeyserId, MineralPatchAmount)),
+      rules,
+    )
+    val (after, _) = Simulation.step(minedOut, Vector.empty, rules)
+    assertEquals(after.harvesters(GasWorkerId.value).resourceId, EntityId(2))
+    assert(after.hasCompletedBuilding(player1, refineryKind))
+
+  test("after returning gas, a worker that was not harvesting skips geysers it cannot use"):
+    def nodeAfterReturn(state: GameState): EntityId =
+      val (loaded, _) =
+        Reducer.applyDeltas(state, Vector(WorldDelta.SetCargo(GasWorkerId, Some(Cargo(ResourceKind.Gas, 5)))), rules)
+      val command: PlayerCommand =
+        PlayerCommand(loaded.tick, player1, CommandPayload.ReturnCargo(Vector(GasWorkerId)))
+      val (returning, _) = Simulation.step(loaded, Vector(command), rules)
+      statesAfter(returning, 150).last.harvesters(GasWorkerId.value).resourceId
+    end nodeAfterReturn
+
+    assertEquals(nodeAfterReturn(geyserMap()), EntityId(2))
+    assertEquals(nodeAfterReturn(statesAfter(refinerySite(), BuildTicks).last), GeyserId)
+
+  test("a worker standing on the geyser when the refinery is placed is not trapped inside it"):
+    val onGeyser: Vec2 = Vec2(Fixed.fromInt(4) + Fixed.Half, Fixed.fromInt(10) + Fixed.Half)
+    val end: GameState = statesAfter(workingRefinery(onGeyser), 2 * HarvestLoopTicks.toInt).last
+    assert(end.playerOf(player1).exists(_.gas >= 10), s"Expected 2 gas trips, got ${end.playerOf(player1)}")
+
+    val site: GameState = refinerySite(onGeyser)
+    val target: Vec2 = Vec2.fromInts(4, 4)
+    val leave: CommandPayload = CommandPayload.IssueOrder(Vector(GasWorkerId), UnitOrder.MoveTo(target), queued = false)
+    val (leaving, _) = Simulation.step(site, Vector(PlayerCommand(site.tick, player1, leave)), rules)
+    val left: Vec2 = statesAfter(leaving, 60).last.entities(GasWorkerId.value).transform.position
+    assert(left.distanceSquaredTo(target) <= Fixed.One.squared, s"Stuck at (${left.x.toDouble}, ${left.y.toDouble})")
+
+  test("building and working a refinery replays to a bit-identical state and event stream"):
+    val bare: GameState = geyserMap()
+    val gatherTick: Tick = Tick(bare.tick.value + BuildTicks + 1L)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      bare.tick -> Vector(place(bare, refineryKind, GeyserAnchor)),
+      gatherTick -> Vector(gatherGas(bare)),
+    )
+    val (stateA, eventsA) = Simulation.runScript(bare, rules, script, SaturationTicks.toLong)
+    val (stateB, eventsB) = Simulation.runScript(bare, rules, script, SaturationTicks.toLong)
+    assert(eventsA.contains(GameEvent.ResourcesDeposited(player1, ResourceKind.Gas, 5)))
     assertEquals(stateA, stateB)
     assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
     assertEquals(eventsA, eventsB)

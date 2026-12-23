@@ -99,12 +99,14 @@ object EconomyPhase:
   end nearestPatchAnywhere
 
   /** Where a worker that was not harvesting goes once it has delivered cargo of `kind`: the node of that kind nearest
-    * to its dropoff. Without one this is an id that no entity has, so the worker looks for a mineral patch after
-    * delivering.
+    * to its dropoff that its owner can harvest. Without one this is an id that no entity has, so the worker looks for a
+    * mineral patch after delivering.
     */
   private[sim] def nodeAfterDelivery(state: GameState, worker: EntityBase, kind: ResourceKind): EntityId =
     findNearestDropoff(worker.owner, worker.transform.position, state)
-      .flatMap((_, dropoff) => nearestNode(state, dropoff.transform.position, kind)((_, _) => true))
+      .flatMap: (_, dropoff) =>
+        nearestNode(state, dropoff.transform.position, kind): (rawId, _) =>
+          state.isHarvestableBy(worker.owner, EntityId(rawId))
       .fold(EntityId(NoEntityId))((nodeId, _) => nodeId)
   end nodeAfterDelivery
 
@@ -161,8 +163,8 @@ object EconomyPhase:
   end stepProduction
 
   /** Starts harvesting for idle workers whose order queue has advanced to a `Gather` (e.g. a shift-queued
-    * `MoveTo -> Gather` rally). If that node has run out, the worker takes the nearest mineral patch instead, and only
-    * drops the `Gather` when no patch is left.
+    * `MoveTo -> Gather` rally). If that node cannot be harvested any more, the worker takes the nearest mineral patch
+    * instead, and only drops the `Gather` when no patch is left.
     */
   private def stepQueuedGathers(
     state: GameState,
@@ -175,7 +177,7 @@ object EconomyPhase:
             val workerId: EntityId = EntityId(rawId)
             val resourceId: EntityId = queue.orders.head.asInstanceOf[UnitOrder.Gather].resourceId
             val target: Option[(EntityId, EntityBase)] =
-              if state.resources.get(resourceId.value).exists(!_.isDepleted) then
+              if state.isHarvestableBy(worker.owner, resourceId) then
                 state.entityOf(resourceId).map((resourceId, _))
               else nearestPatchAnywhere(state, worker.transform.position)
             target match
@@ -211,8 +213,11 @@ object EconomyPhase:
         (harvester.stage.tag: @switch) match
           case HarvestStage.MovingToResourceTag | HarvestStage.WaitingTag =>
             (state.entityOf(harvester.resourceId), state.resources.get(harvester.resourceId.value)) match
-              case (Some(resBase), Some(resNode)) if !resNode.isDepleted =>
-                val reach: Fixed = worker.transform.radius + resBase.transform.radius + HarvestReachMargin
+              case (Some(resBase), Some(resNode)) if state.isHarvestableBy(worker.owner, harvester.resourceId) =>
+                // Gas is collected at the walls of the refinery, which covers the whole geyser.
+                val nodeRadius: Fixed =
+                  resNode.refineryId.flatMap(state.entityOf).getOrElse(resBase).transform.radius
+                val reach: Fixed = worker.transform.radius + nodeRadius + HarvestReachMargin
                 val resourcePos: Vec2 = resBase.transform.position
                 if workerPos.distanceSquaredTo(resourcePos) > reach.squared then
                   // A waiting worker that was pushed out of reach gives up its place in line.
@@ -242,7 +247,7 @@ object EconomyPhase:
           case HarvestStage.GatheringTag =>
             val ticksRemaining: Int = harvester.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining
             state.resources.get(harvester.resourceId.value) match
-              case Some(resNode) if !resNode.isDepleted =>
+              case Some(resNode) if state.isHarvestableBy(worker.owner, harvester.resourceId) =>
                 if ticksRemaining > CompleteThreshold then
                   deltas += WorldDelta.SetHarvesterState(
                     workerId,
@@ -352,8 +357,8 @@ object EconomyPhase:
           deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
   end waitOrSwitchPatch
 
-  /** Finds new work for a worker whose node has run out: a free mineral patch nearby, else the nearest patch anywhere,
-    * even a busy one. The worker only goes idle when no mineral patch is left on the map.
+  /** Finds new work for a worker whose node has run out or whose refinery is gone: a free mineral patch nearby, else
+    * the nearest patch anywhere, even a busy one. The worker only goes idle when no mineral patch is left on the map.
     */
   private def seekPatch(
     workerId: EntityId,

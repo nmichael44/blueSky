@@ -1,7 +1,9 @@
 package bluesky.ui
 
-import bluesky.core.model.{ EntityId, GameState, PlayerId, ResourceKind }
+import bluesky.core.math.Vec2
+import bluesky.core.model.*
 import bluesky.core.scenario.Skirmish80x56
+import bluesky.core.sim.{ CommandPayload, PlayerCommand, Simulation }
 import munit.FunSuite
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
@@ -59,5 +61,29 @@ final class SelectionPanelSuite extends FunSuite:
         assert(res.remaining > 0)
       case other =>
         fail(s"Expected SelectionView.Resource, got tag $other")
+
+  test("a selected refinery shows how much gas is left under it"):
+    val initial: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
+    val (geyserId, geyser) = initial.resources.find((_, node) => node.kind == ResourceKind.Gas).get
+    val at: Vec2 = initial.entities(geyserId).transform.position
+    val refineryId: EntityId = initial.nextEntityId
+    val spawn: PlayerCommand = PlayerCommand(initial.tick, p1, CommandPayload.SpawnUnit(UnitKinds.Refinery, at))
+    val (built, _) = Simulation.step(initial, Vector(spawn), Skirmish80x56.rules)
+    def gasShown(state: GameState): Option[(Option[String], Double)] =
+      SelectionPanel.viewFor(state, Skirmish80x56.rules, spriteKinds, p1, Set(refineryId), None) match
+        case entities: SelectionView.Entities => entities.singleDetail.map(d => (d.progressLabel, d.progressRatio))
+        case _                                => None
+    end gasShown
+
+    val halfEmpty: ResourceNode = built.resources(geyserId).copy(remaining = geyser.remaining / 2)
+    assertEquals(gasShown(built), Some((Some("Gas: 2000"), 1.0)))
+    assertEquals(
+      gasShown(built.copy(resources = built.resources.updated(geyserId, halfEmpty))),
+      Some((Some("Gas: 1000"), 0.5)),
+    )
+    assertEquals(
+      gasShown(built.copy(resources = built.resources - geyserId)),
+      Some((Some("Geyser exhausted"), 0.0)),
+    )
 
 end SelectionPanelSuite

@@ -2,6 +2,7 @@ package bluesky.ui
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.sim.{ CommandPayload, PlayerCommand, Simulation }
 import bluesky.core.world.StaticMap
 import munit.FunSuite
@@ -323,5 +324,29 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(btns.map(_.hotkey), Vector(UiKey.Escape))
     assertEquals(btns.map(_.costLabel), Vector("+120M"))
     assert(btns.forall(_.enabled))
+
+  test("a Skirmish80x56 worker can build every building, each with its own hotkey and a visible button"):
+    val initial: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
+    val workerId: Int = initial.entities
+      .collectFirst { case (id, base) if base.owner == Skirmish80x56.Player1 && base.spec.isWorker => id }
+      .get
+    val loaded: GameState = initial.copy(cargo = initial.cargo.updated(workerId, Cargo(ResourceKind.Gas, 5)))
+    val (_, btns) =
+      CommandCard.buttonsFor(loaded, Skirmish80x56.rules, Skirmish80x56.Player1, Set(EntityId(workerId)), None)
+    val buildable: Set[Int] =
+      btns.map(_.action).collect { case CardAction.EnterBuildMode(kind) => kind.value }.toSet
+    assertEquals(buildable, Skirmish80x56.rules.unitSpecs.filter((_, spec) => spec.isBuilding).keySet.toSet)
+    assert(btns.size <= CommandCard.Columns * CommandCard.Rows)
+    assertEquals(btns.map(_.hotkey.tag).distinct.size, btns.size)
+
+  test("a refinery snaps to a geyser near the cursor, and other buildings follow the cursor"):
+    val state: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
+    val refinery: UnitSpec = Skirmish80x56.rules.specOf(UnitKinds.Refinery).get
+    val barracks: UnitSpec = Skirmish80x56.rules.specOf(UnitKinds.Barracks).get
+    // Player 1's northern geyser is centered on (5.5, 22.5)
+    assertEquals(CommandCard.placementAnchor(state, refinery, 5.5, 22.5), TileCoord(4, 21))
+    assertEquals(CommandCard.placementAnchor(state, refinery, 7.2, 21.1), TileCoord(4, 21))
+    assertEquals(CommandCard.placementAnchor(state, refinery, 15.5, 22.5), TileCoord(14, 21))
+    assertEquals(CommandCard.placementAnchor(state, barracks, 7.2, 21.1), TileCoord(6, 20))
 
 end CommandCardSuite

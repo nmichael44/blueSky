@@ -169,7 +169,8 @@ object SelectionPanel:
                   val pct: Double =
                     if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
                   (Some(s"Training $unitName"), Math.clamp(pct, 0.0, 1.0))
-                case None => (None, 0.0)
+                case None if base.spec.isRefinery => remainingGas(state, id)
+                case None                         => (None, 0.0)
           Some(SingleEntityDetail(base.spec.name, hpInt, maxHpInt, progLabel, progRatio))
         else None
 
@@ -184,6 +185,14 @@ object SelectionPanel:
         case None =>
           SelectionView.Empty
   end viewFor
+
+  /** Label and fill ratio for the gas left under a refinery. A geyser that has run out no longer exists. */
+  private def remainingGas(state: GameState, refineryId: EntityId): (Option[String], Double) =
+    state.resources.valuesIterator.find(_.refineryId.contains(refineryId)) match
+      case Some(node) =>
+        (Some(s"Gas: ${node.remaining}"), node.remaining.toDouble / math.max(DefaultGasCap, node.remaining))
+      case None => (Some("Geyser exhausted"), 0.0)
+  end remainingGas
 
   /** Filters `selected` to only entities sharing the same `UnitKindId` as `clickedId` (Ctrl+click wireframe). */
   def filterSameKind(clickedId: EntityId, state: GameState, selected: Set[EntityId]): Set[EntityId] =
@@ -205,6 +214,7 @@ object SelectionPanel:
       case SpriteKind.BarracksTag      => "BRX"
       case SpriteKind.SupplyDepotTag   => "DEP"
       case SpriteKind.FactoryTag       => "FAC"
+      case SpriteKind.RefineryTag      => "REF"
       case other                       => throw IllegalStateException(s"Unhandled SpriteKind tag: $other")
   end badgeFor
 

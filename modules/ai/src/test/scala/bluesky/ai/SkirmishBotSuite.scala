@@ -112,6 +112,35 @@ final class SkirmishBotSuite extends CatsEffectSuite:
     assertEquals(p1View.playerOf(player1).map(_.buildingCount), Some(1))
     assertEquals(p1View.playerOf(player2).map(_.buildingCount), Some(0))
 
+  test("FogView does not reveal a refinery the player cannot see"):
+    val refinerySpec: UnitSpec = UnitSpec(
+      kind = UnitKindId(12),
+      name = "Refinery",
+      maxHp = Fixed.fromInt(300),
+      moveSpeed = Fixed.Zero,
+      radius = Fixed.fromRatio(3L, 2L),
+      supplyCost = 0,
+      layer = MovementLayer.Ground,
+      footprintTiles = 3,
+      isRefinery = true,
+    )
+    val withRefinery: GameRules = GameRules.fromSpecs(rules.unitSpecs.values.toVector :+ refinerySpec, rules.map)
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(
+        Tick.Zero,
+        PlayerId.Neutral,
+        CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(20, 20), 1000),
+      ),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(refinerySpec.kind, Vec2.fromInts(20, 20))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(4, 4))),
+    )
+    val (state, _) = Simulation.step(freshMatch, spawns, withRefinery)
+    def refineryOnGeyser(view: GameState): Option[EntityId] = view.resources(1).refineryId
+    val builtId: EntityId = refineryOnGeyser(state).getOrElse(fail("Expected a refinery on the geyser"))
+    assertEquals(state.entityOf(builtId).map(_.owner), Some(player2))
+    assertEquals(refineryOnGeyser(FogView.forPlayer(state, player1)), None)
+    assertEquals(refineryOnGeyser(FogView.forPlayer(state, player2)), Some(builtId))
+
   test("SkirmishBot.decide orders idle workers to mine, trains Marines, and launches AttackMove waves"):
     val spawns: Vector[PlayerCommand] = Vector(
       PlayerCommand(
