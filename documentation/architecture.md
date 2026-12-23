@@ -149,6 +149,7 @@ Zero-overhead type safety via Scala 3 `opaque type`:
     projectiles: IntMap[Projectile],
     resources: IntMap[ResourceNode],
     harvesters: IntMap[HarvesterState],
+    cargo: IntMap[Cargo],     // resources carried by workers, kept when harvesting ends
     producers: IntMap[ProductionQueue],
     underConstruction: IntMap[ConstructionState],
 
@@ -272,7 +273,7 @@ sequenceDiagram
 - **Natural Lockstep Stalls:** Because `SimulationEngine[F]` calls `commandSource.commandsForTick(prev.tick)` every tick, if `TurnBundle(T)` has not yet arrived (e.g., due to a TCP retransmit or lagging peer), `NetworkCommandSource[F]` semantically suspends the simulation fiber until `TurnBundle(T)` arrives—never skipping tick `T`—while the client keeps rendering at 60+ FPS and displays the current `NetworkStatus` (`Connected`, `WaitingForTurn`, `Desynced`, `Disconnected`).
 
 ### 7.4 Deterministic `StateHash` (`modules/core`)
-- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (e.g., FNV-1a / SplitMix-mixed) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `outcome`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
+- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (e.g., FNV-1a / SplitMix-mixed) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `outcome`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `cargo`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
 - Clients report `stateHash` every `hashIntervalTicks` (default `20` ticks = 1 second) inside `SubmitTurn`.
 
 ---
@@ -452,7 +453,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - Extracted `Camera`, `Interpolation`, `WorldPicking`, `CommandCard`, `Minimap`, `ControlGroups`, `SpriteKind`, and `UiKey` out of the JavaFX client into `modules/ui` so both renderers share one input/selection/command model. `SpriteKind` maps strictly by `UnitKinds` (0-based contiguous IDs) with fail-fast validation.
   - Renamed ADT tag constants from `TagFoo` to `FooTag` across the codebase (PR #69).
 - [x] **Track 5a — LWJGL 3 GPU Battlefield Renderer (`renderer-gl`, `app`, PRs #70, #71)**
-  - `GLFW` window (VSync toggle `V`, borderless fullscreen `F11`, cursor confinement `C` for edge-scrolling), selectable via `--renderer fx|gl`.
+  - `GLFW` window (VSync toggle `V`, borderless fullscreen `F11`, cursor confinement `L` for edge-scrolling), selectable via `--renderer fx|gl`.
   - OpenGL 3.3 Core pipeline in `GlBattlefieldRenderer`: procedural terrain shader over an `RGBA8` tile texture (elevation shading, ramps, cliff shadows, AA grid), a single `glDrawElementsInstanced` call per batch for all units/buildings/resources/bars/order lines/VFX drawn as analytic SDF shapes in `sprite.frag`, and a smoothed multi-tap Fog of War shader over an `R8` `VisionGrid` texture uploaded only when the tick advances.
   - Zero-GC `InstanceBatch` (12 floats/instance), `BattlefieldPacker`, pure `EdgeScroll`, `GlKeys` → `UiKey`, and GLSL sources loaded from classpath resources; shared `HeadingCache` (dead-entity pruning) in `ui`.
   - Fixed box-selection priority (units before buildings), mixed-selection Attack-Move hotkeys, and the GL crosshair cursor (PR #71).
@@ -488,6 +489,10 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - [x] `CommandPayload.CancelProduction(buildingId, queueIndex)` (wire tag 7) removes a queue slot via `WorldDelta.RemoveProductionItem` and emits `GameEvent.ProductionCancelled` with a full refund, whether the unit is queued or already training (SC2 semantics). Same-tick commands see each other's queue edits and refunds. Both clients expose it as an ESC **Cancel** card button (last slot).
   - [x] `CommandPayload.CancelConstruction(buildingId)` (wire tag 8) cancels a building under construction at a **20% cost**: an **80%** refund of its minerals/gas (rounded down, regardless of progress) via `CommandPhase.constructionRefund`. It removes the building through `WorldDelta.DestroyEntity` (freeing the footprint; the tiles can be built on from the next tick) and emits `GameEvent.ConstructionCancelled`. The builder needs no release because construction never occupies the worker. Cancelling a player's last building counts as elimination. The client exposes it as an ESC **Cancel** card button showing the refund.
   - Remaining: repair/healing.
+- **Economy depth:**
+  - [x] **Worker saturation (SC2 rules):** Extracting takes 40 ticks (2 s, close to SC2 on "faster"), and one worker extracts from a resource node at a time (`EconomyPhase.NodeOccupancy`). A freed node goes to the worker that has waited longest (`HarvestStage.Waiting`), then to the lowest `EntityId`. A worker that reaches a busy mineral patch waits to take over if the extracting worker is more than halfway through. Otherwise it leaves for the nearest free patch within 10 tiles, or waits if there is none, so players can gain income by pairing workers by hand. Workers on gas always wait. When a node runs out, its workers move to a free mineral patch nearby, else to the nearest patch anywhere on the map, and only go idle when no patch is left. Cargo survives every order. A worker ordered to gather the resource it already carries walks to the node, delivers the cargo, then returns to that node under the same rules. One carrying the other resource starts extracting right away and loses the old cargo when it finishes. In `Skirmish80x56` the starting workers head for the middle patch of their mineral line and fan out from there.
+  - [x] `CommandPayload.ReturnCargo(entityIds)` (wire tag 9, hotkey `C` and a card button while a selected worker is loaded): loaded workers deliver first, then go on to the node they were heading for. A worker that was not harvesting takes the node of the delivered kind nearest to its base. Cursor confinement moved from `C` to `L`.
+  - [ ] **Refinery:** a gas building placed on a geyser and required to harvest it. Buildings must also stop overlapping resource nodes (`Reducer.canPlaceFootprint` only checks terrain and other buildings today).
 - **Optional uphill combat modifiers:** Configurable miss chance or damage reduction for low-ground units firing up at spotted high-ground targets (building on Phase 10 high-ground FoW occlusion).
 - **External data-driven map & scenario format:** Load maps/scenarios from external files rather than hardcoding Scala objects like `Skirmish80x56`, enabling easy map authoring and multi-map pools.
 - **Asymmetric 2nd faction & neutral map objectives:** Distinct economy/production mechanics and capturable watchtowers/Vision shrines.

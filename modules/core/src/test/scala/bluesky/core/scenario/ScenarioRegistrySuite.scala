@@ -2,7 +2,7 @@ package bluesky.core.scenario
 
 import bluesky.core.math.Vec2
 import bluesky.core.model.{ GameState, PlayerId }
-import bluesky.core.sim.StateHash
+import bluesky.core.sim.{ Simulation, StateHash }
 import munit.FunSuite
 
 final class ScenarioRegistrySuite extends FunSuite:
@@ -51,5 +51,21 @@ final class ScenarioRegistrySuite extends FunSuite:
     assertEquals(p1Home, Vec2.fromInts(10, 28))
     assertEquals(p2Home, Vec2.fromInts(70, 28))
     assertEquals(fallback, Vec2.fromInts(Skirmish80x56.ArenaWidth / 2, Skirmish80x56.ArenaHeight / 2))
+
+  test("Skirmish80x56 workers start on the middle mineral patch and fan out from there"):
+    val initial: GameState = Skirmish80x56.buildInitialState(SampleSeed)
+    Vector((Skirmish80x56.Player1, Vec2.fromInts(3, 28)), (Skirmish80x56.Player2, Vec2.fromInts(77, 28))).foreach:
+      (player, middlePatch) =>
+        def targets(state: GameState): Vector[Vec2] =
+          state.entities.iterator
+            .collect:
+              case (id, base) if base.owner == player && base.spec.isWorker =>
+                state.entities(state.harvesters(id).resourceId.value).transform.position
+            .toVector
+        end targets
+
+        assertEquals(targets(initial), Vector.fill(4)(middlePatch))
+        val (later, _) = Simulation.runScript(initial, Skirmish80x56.rules, Map.empty, 40L)
+        assert(targets(later).distinct.size > 1, s"Workers did not fan out: ${targets(later)}")
 
 end ScenarioRegistrySuite

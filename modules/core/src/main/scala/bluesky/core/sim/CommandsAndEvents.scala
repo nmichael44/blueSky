@@ -23,6 +23,11 @@ enum CommandPayload(val tag: Int):
 
   /** Cancels a building that is still under construction, removing it for a partial refund. */
   case CancelConstruction(buildingId: EntityId) extends CommandPayload(CommandPayload.CancelConstructionTag)
+
+  /** Sends workers that carry cargo to deliver it now, then on to the node they were working on or heading for.
+    * Workers without cargo ignore it.
+    */
+  case ReturnCargo(entityIds: Vector[EntityId]) extends CommandPayload(CommandPayload.ReturnCargoTag)
 end CommandPayload
 
 object CommandPayload:
@@ -35,6 +40,7 @@ object CommandPayload:
   inline val DebugDealDamageTag = 6
   inline val CancelProductionTag = 7
   inline val CancelConstructionTag = 8
+  inline val ReturnCargoTag = 9
 end CommandPayload
 
 final case class PlayerCommand(
@@ -95,6 +101,8 @@ enum WorldDelta(val tag: Int):
   ) extends WorldDelta(WorldDelta.SetRallyPointTag)
   case SetHarvesterState(workerId: EntityId, state: Option[HarvesterState])
       extends WorldDelta(WorldDelta.SetHarvesterStateTag)
+  case SetCargo(workerId: EntityId, cargo: Option[Cargo])
+      extends WorldDelta(WorldDelta.SetCargoTag)
   case DepleteResource(resourceId: EntityId, amount: Int)
       extends WorldDelta(WorldDelta.DepleteResourceTag)
   case DealDamage(target: EntityId, amount: Fixed)
@@ -138,6 +146,7 @@ object WorldDelta:
   inline val AdvanceTickTag = 21
   inline val SetFlowFieldCacheTag = 22
   inline val RemoveProductionItemTag = 23
+  inline val SetCargoTag = 24
 end WorldDelta
 
 /** External domain notifications emitted during a tick for UI, audio, VFX, and telemetry. */

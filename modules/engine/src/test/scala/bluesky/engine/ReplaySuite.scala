@@ -166,6 +166,9 @@ final class ReplaySuite extends CatsEffectSuite:
         Tick(2L) -> Vector(
           PlayerCommand(Tick(2L), player1, CommandPayload.TrainUnit(EntityId(1), marineKind)),
         ),
+        Tick(12L) -> Vector(
+          PlayerCommand(Tick(12L), player1, CommandPayload.ReturnCargo(Vector(EntityId(3), EntityId(4)))),
+        ),
       ),
     )
 
@@ -173,7 +176,8 @@ final class ReplaySuite extends CatsEffectSuite:
     assert(text.contains("Scenario:        skirmish-80x56"))
     assert(text.contains("TotalTicks:      40 (2.0s @ 20 Hz)"))
     assert(text.contains("FinalStateHash:  123456"))
-    assert(text.contains("NonEmptyTurns:   2 (2 commands)"))
+    assert(text.contains("NonEmptyTurns:   3 (3 commands)"))
+    assert(text.contains("t=00012  P1  ReturnCargo(entities=[3, 4])"))
     val idxEarly: Int = text.indexOf("t=00002  P1  TrainUnit(building=1, unitKind=1)")
     val idxLate: Int = text.indexOf(
       "t=00010  P2  IssueOrder(entities=[5], order=Patrol(target=(12.00, 8.00), return=(4.00, 8.00)), queued=true)",

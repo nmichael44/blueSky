@@ -114,6 +114,18 @@ object CommandPhase:
     val deltas = Vector.newBuilder[WorldDelta]
     val events = Vector.newBuilder[GameEvent]
     var pendingOrders: IntMap[OrderQueue] = IntMap.empty
+    // Harvesting as already changed by earlier commands this tick (`None` = ended), e.g. a gather then a return cargo.
+    var pendingHarvesters: IntMap[Option[HarvesterState]] = IntMap.empty
+
+    def currentHarvester(entityId: EntityId): Option[HarvesterState] =
+      pendingHarvesters.getOrElse(entityId.value, state.harvesters.get(entityId.value))
+    end currentHarvester
+
+    def setHarvester(entityId: EntityId, harvester: Option[HarvesterState]): Unit =
+      pendingHarvesters = pendingHarvesters.updated(entityId.value, harvester)
+      deltas += WorldDelta.SetHarvesterState(entityId, harvester)
+    end setHarvester
+
     var pendingBalances: IntMap[PendingBalance] = IntMap.empty
     // Production queues as already modified by earlier commands this tick, so queue indices stay consistent.
     var pendingQueues: IntMap[ProductionQueue] = IntMap.empty
@@ -152,18 +164,15 @@ object CommandPhase:
                     val harvester: HarvesterState = HarvesterState(
                       resourceId = gather.resourceId,
                       dropoffId = None,
-                      carryingKind = None,
-                      carryingAmount = 0,
                       stage = HarvestStage.MovingToResource,
                       dropoffVersion = 0,
                     )
-                    deltas += WorldDelta.SetHarvesterState(entityId, Some(harvester))
+                    setHarvester(entityId, Some(harvester))
                     events += GameEvent.OrderIssued(entityId, p.order, queued = false)
                   else
                     events += GameEvent.CommandRejected(cmd.playerId, s"Cannot gather with entity ${entityId.value}")
                 else
-                  if !p.queued && state.harvesters.contains(entityId.value) then
-                    deltas += WorldDelta.SetHarvesterState(entityId, None)
+                  if !p.queued && currentHarvester(entityId).isDefined then setHarvester(entityId, None)
                   val existing: OrderQueue =
                     pendingOrders.getOrElse(entityId.value, state.orders.getOrElse(entityId.value, OrderQueue.Empty))
                   val effectiveOrder: UnitOrder =
@@ -183,13 +192,31 @@ object CommandPhase:
               case Some(base) if base.owner == cmd.playerId =>
                 if state.producers.contains(entityId.value) then
                   deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
-                if state.harvesters.contains(entityId.value) then
-                  deltas += WorldDelta.SetHarvesterState(entityId, None)
+                if currentHarvester(entityId).isDefined then setHarvester(entityId, None)
                 pendingOrders = pendingOrders.updated(entityId.value, OrderQueue.Empty)
                 deltas += WorldDelta.SetOrderQueue(entityId, OrderQueue.Empty)
                 events += GameEvent.OrderIssued(entityId, UnitOrder.Stop, queued = false)
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot stop entity ${entityId.value}")
+
+        case CommandPayload.ReturnCargoTag =>
+          val p: CommandPayload.ReturnCargo = cmd.payload.asInstanceOf[CommandPayload.ReturnCargo]
+          p.entityIds.foreach: entityId =>
+            state.entityOf(entityId) match
+              case Some(base) if base.owner == cmd.playerId && state.dropoffs.contains(cmd.playerId.value) =>
+                state.cargo.get(entityId.value).foreach: cargo =>
+                  val resourceId: EntityId = currentHarvester(entityId)
+                    .map(_.resourceId)
+                    .getOrElse(EconomyPhase.nodeAfterDelivery(state, base, cargo.kind))
+                  val returning: HarvesterState = HarvesterState(
+                    resourceId = resourceId,
+                    dropoffId = None,
+                    stage = HarvestStage.ReturningToDropoff,
+                    dropoffVersion = 0,
+                  )
+                  setHarvester(entityId, Some(returning))
+              case _ =>
+                events += GameEvent.CommandRejected(cmd.playerId, s"Cannot return cargo of entity ${entityId.value}")
 
         case CommandPayload.TrainUnitTag =>
           val p: CommandPayload.TrainUnit = cmd.payload.asInstanceOf[CommandPayload.TrainUnit]

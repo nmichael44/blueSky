@@ -140,19 +140,27 @@ enum HarvestStage(val tag: Int):
   case MovingToResource extends HarvestStage(HarvestStage.MovingToResourceTag)
   case Gathering(ticksRemaining: Int) extends HarvestStage(HarvestStage.GatheringTag)
   case ReturningToDropoff extends HarvestStage(HarvestStage.ReturningToDropoffTag)
+
+  /** Standing at a busy node since tick `since`; whoever has waited longest gets the node next. */
+  case Waiting(since: Tick) extends HarvestStage(HarvestStage.WaitingTag)
 end HarvestStage
 
 object HarvestStage:
   inline val MovingToResourceTag = 0
   inline val GatheringTag = 1
   inline val ReturningToDropoffTag = 2
+  inline val WaitingTag = 3
 end HarvestStage
+
+/** Resources a worker carries. Kept apart from `HarvesterState` so cargo survives orders that end harvesting. */
+final case class Cargo(
+  kind: ResourceKind,
+  amount: Int,
+) derives CanEqual
 
 final case class HarvesterState(
   resourceId: EntityId,
   dropoffId: Option[EntityId],
-  carryingKind: Option[ResourceKind],
-  carryingAmount: Int,
   stage: HarvestStage,
   dropoffVersion: Int,
 )

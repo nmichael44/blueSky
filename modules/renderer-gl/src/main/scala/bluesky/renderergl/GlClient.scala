@@ -383,6 +383,12 @@ object GlClient:
             if selected.nonEmpty then
               armedTargetOrder = None
               submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
+          case CardAction.ReturnCargoSelectedTag =>
+            val workers: Vector[EntityId] = CommandCard.ownedWorkers(state, controlledPlayer, selected)
+            if workers.nonEmpty then
+              armedTargetOrder = None
+              pendingBuildKind = None
+              submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.ReturnCargo(workers)))
           case CardAction.CancelBuildModeTag =>
             pendingBuildKind = None
           case CardAction.CancelProductionTag =>
@@ -443,7 +449,7 @@ object GlClient:
                 case GLFW_KEY_V =>
                   vsyncEnabled = !vsyncEnabled
                   glfwSwapInterval(if vsyncEnabled then 1 else 0)
-                case GLFW_KEY_C =>
+                case GLFW_KEY_L =>
                   cursorConfined = !cursorConfined
                   glfwSetInputMode(
                     window,
@@ -488,16 +494,10 @@ object GlClient:
                               case Some(btn) =>
                                 btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
                               case None if selected.nonEmpty =>
-                                (uiKey.tag: @switch) match
-                                  case UiKey.ATag =>
-                                    executeCardAction(CardAction.ArmAttackMove, state, queued = shiftDown)
-                                  case UiKey.PTag =>
-                                    executeCardAction(CardAction.ArmPatrol, state, queued = shiftDown)
-                                  case UiKey.HTag =>
-                                    executeCardAction(CardAction.HoldPositionSelected, state, queued = shiftDown)
-                                  case UiKey.STag =>
-                                    executeCardAction(CardAction.StopSelected, state, queued = shiftDown)
-                                  case UiKey.TTag =>
+                                CommandCard.actionWithoutButton(uiKey) match
+                                  case Some(cardAction) =>
+                                    executeCardAction(cardAction, state, queued = shiftDown)
+                                  case None if uiKey == UiKey.T =>
                                     selected.foreach: id =>
                                       for
                                         base <- state.entityOf(id)
@@ -511,7 +511,7 @@ object GlClient:
                                             CommandPayload.TrainUnit(id, unitKind),
                                           ),
                                         )
-                                  case _ => ()
+                                  case None => ()
                               case None => ()
             case GLFW_RELEASE =>
               pressedKeys -= key

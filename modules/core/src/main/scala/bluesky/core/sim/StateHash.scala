@@ -43,6 +43,7 @@ object StateHash:
   private inline val SectionDynamicBlocked = 12
   private inline val SectionUnitSpecs = 13
   private inline val SectionMap = 14
+  private inline val SectionCargo = 15
 
   /** Computes a deterministic 64-bit hash of all authoritative fields in `GameState`. */
   def compute(state: GameState): Long =
@@ -116,19 +117,21 @@ object StateHash:
       h.int(id)
       h.int(hs.resourceId.value)
       h.optionInt(hs.dropoffId.map(_.value))
-      hs.carryingKind match
-        case None => h.int(NoneTag)
-        case Some(k) =>
-          h.int(SomeTag)
-          h.resourceKind(k)
-      h.int(hs.carryingAmount)
       h.int(hs.stage.tag)
       (hs.stage.tag: @switch) match
         case HarvestStage.MovingToResourceTag => ()
         case HarvestStage.GatheringTag =>
           h.int(hs.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining)
         case HarvestStage.ReturningToDropoffTag => ()
+        case HarvestStage.WaitingTag =>
+          h.long(hs.stage.asInstanceOf[HarvestStage.Waiting].since.value)
         case other => throw IllegalStateException(s"Unhandled HarvestStage tag: $other")
+
+    h.int(SectionCargo)
+    h.intMap(state.cargo): (id, cargo) =>
+      h.int(id)
+      h.resourceKind(cargo.kind)
+      h.int(cargo.amount)
 
     h.int(SectionProducers)
     h.intMap(state.producers): (id, pq) =>

@@ -639,6 +639,10 @@ object BinaryCodec:
       case CommandPayload.CancelConstructionTag =>
         out.writeInt(payload.asInstanceOf[CommandPayload.CancelConstruction].buildingId.value)
 
+      case CommandPayload.ReturnCargoTag =>
+        val p: CommandPayload.ReturnCargo = payload.asInstanceOf[CommandPayload.ReturnCargo]
+        writeVector(out, p.entityIds)((o, eid) => o.writeInt(eid.value))
+
       case other =>
         throw IllegalStateException(s"Unhandled CommandPayload tag: $other")
   end writeCommandPayload
@@ -655,6 +659,7 @@ object BinaryCodec:
         case CommandPayload.DebugDealDamageTag    => readDebugDealDamage(in)
         case CommandPayload.CancelProductionTag   => readCancelProduction(in)
         case CommandPayload.CancelConstructionTag => readCancelConstruction(in)
+        case CommandPayload.ReturnCargoTag        => readReturnCargo(in)
         case other                                => Left(CodecError.UnknownTag("CommandPayload", other))
   end readCommandPayload
 
@@ -718,6 +723,11 @@ object BinaryCodec:
   private def readCancelConstruction(in: ByteReader): Either[CodecError, CommandPayload] =
     in.readInt("CancelConstruction.buildingId").map(id => CommandPayload.CancelConstruction(EntityId(id)))
   end readCancelConstruction
+
+  private def readReturnCargo(in: ByteReader): Either[CodecError, CommandPayload] =
+    in.readVector("ReturnCargo.entityIds", IntBytes)(_.readInt("EntityId").map(EntityId(_)))
+      .map(CommandPayload.ReturnCargo(_))
+  end readReturnCargo
 
   private def writeUnitOrder(out: DataOutputStream, order: UnitOrder): Unit =
     out.writeByte(order.tag)

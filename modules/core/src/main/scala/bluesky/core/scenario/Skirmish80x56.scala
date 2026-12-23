@@ -70,6 +70,10 @@ object Skirmish80x56 extends Scenario:
   private inline val MineralPatchAmount = 1500
   private inline val GasGeyserAmount = 2000
   private inline val MineralPatchCount = 5
+  private inline val P1MineralX = 3
+  private inline val P2MineralX = 77
+  private inline val FirstMineralY = 24
+  private inline val MineralSpacing = 2
   private inline val InitialWorkers = 4
   private inline val InitialMarines = 10
   private inline val InitialScouts = 4
@@ -267,7 +271,7 @@ object Skirmish80x56 extends Scenario:
 
   private val initialSpawns: Vector[PlayerCommand] =
     val p1Minerals: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
-      spawnResource(ResourceKind.Minerals, 3, 24 + i * 2, MineralPatchAmount)
+      spawnResource(ResourceKind.Minerals, P1MineralX, FirstMineralY + i * MineralSpacing, MineralPatchAmount)
 
     val p1Gas: Vector[PlayerCommand] = Vector(
       spawnResource(ResourceKind.Gas, 5, 22, GasGeyserAmount),
@@ -275,7 +279,7 @@ object Skirmish80x56 extends Scenario:
     )
 
     val p2Minerals: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
-      spawnResource(ResourceKind.Minerals, 77, 24 + i * 2, MineralPatchAmount)
+      spawnResource(ResourceKind.Minerals, P2MineralX, FirstMineralY + i * MineralSpacing, MineralPatchAmount)
 
     val p2Gas: Vector[PlayerCommand] = Vector(
       spawnResource(ResourceKind.Gas, 75, 22, GasGeyserAmount),
@@ -346,6 +350,24 @@ object Skirmish80x56 extends Scenario:
       p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++
       p2Buildings ++ p2Workers ++ p2Marines ++ p2Scouts ++ p2Tanks
 
+  /** Sends every starting worker of `player` to the middle patch of its main mineral line, as SC2 does. */
+  private def openingGather(state: GameState, player: PlayerId, mineralX: Int): PlayerCommand =
+    val middle: Vec2 = Vec2.fromInts(mineralX, FirstMineralY + (MineralPatchCount / 2) * MineralSpacing)
+    val patchId: EntityId = state.resources.keysIterator
+      .map(EntityId(_))
+      .find(id => state.entityOf(id).exists(_.transform.position == middle))
+      .getOrElse(throw IllegalStateException(s"No middle mineral patch for player ${player.value}"))
+    val workerIds: Vector[EntityId] = state.entities.iterator
+      .collect:
+        case (rawId, base) if base.owner == player && base.spec.isWorker => EntityId(rawId)
+      .toVector
+    PlayerCommand(
+      Tick.Zero,
+      player,
+      CommandPayload.IssueOrder(workerIds, UnitOrder.Gather(patchId), queued = false),
+    )
+  end openingGather
+
   override def buildInitialState(seed: Long): GameState =
     val empty: GameState = GameState.initial(
       seed = seed,
@@ -356,8 +378,12 @@ object Skirmish80x56 extends Scenario:
     )
     val (spawnDeltas, _) = CommandPhase.run(empty, initialSpawns, rules)
     val (withUnits, _) = Reducer.applyDeltas(empty, spawnDeltas, rules)
-    val (spatialDeltas, _) = SpatialPhase.run(withUnits, rules)
-    val (withSpatial, _) = Reducer.applyDeltas(withUnits, spatialDeltas, rules)
+    val openingOrders: Vector[PlayerCommand] =
+      Vector(openingGather(withUnits, Player1, P1MineralX), openingGather(withUnits, Player2, P2MineralX))
+    val (orderDeltas, _) = CommandPhase.run(withUnits, openingOrders, rules)
+    val (withOrders, _) = Reducer.applyDeltas(withUnits, orderDeltas, rules)
+    val (spatialDeltas, _) = SpatialPhase.run(withOrders, rules)
+    val (withSpatial, _) = Reducer.applyDeltas(withOrders, spatialDeltas, rules)
     val (visionDeltas, _) = VisionPhase.run(withSpatial, rules)
     val (readyState, _) = Reducer.applyDeltas(withSpatial, visionDeltas, rules)
     readyState

@@ -19,6 +19,7 @@ object GlKeys:
       case GLFW_KEY_P                  => Some(UiKey.P)
       case GLFW_KEY_F                  => Some(UiKey.F)
       case GLFW_KEY_T                  => Some(UiKey.T)
+      case GLFW_KEY_C                  => Some(UiKey.C)
       case GLFW_KEY_ESCAPE             => Some(UiKey.Escape)
       case GLFW_KEY_1 | GLFW_KEY_KP_1  => Some(UiKey.Digit1)
       case GLFW_KEY_2 | GLFW_KEY_KP_2  => Some(UiKey.Digit2)

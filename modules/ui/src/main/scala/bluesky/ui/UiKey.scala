@@ -24,6 +24,7 @@ enum UiKey(val tag: Int) derives CanEqual:
   case Digit7 extends UiKey(UiKey.Digit7Tag)
   case Digit8 extends UiKey(UiKey.Digit8Tag)
   case Digit9 extends UiKey(UiKey.Digit9Tag)
+  case C extends UiKey(UiKey.CTag)
 
   def label: String =
     (tag: @switch) match
@@ -47,6 +48,7 @@ enum UiKey(val tag: Int) derives CanEqual:
       case UiKey.Digit7Tag => "7"
       case UiKey.Digit8Tag => "8"
       case UiKey.Digit9Tag => "9"
+      case UiKey.CTag      => "C"
       case other           => throw IllegalStateException(s"Unhandled UiKey tag: $other")
   end label
 
@@ -73,6 +75,7 @@ object UiKey:
   inline val Digit7Tag = 17
   inline val Digit8Tag = 18
   inline val Digit9Tag = 19
+  inline val CTag = 20
 
   /** Maps digit keys `Digit1..Digit9` to control group slot `1..9`. */
   def controlGroupSlot(key: UiKey): Option[Int] =

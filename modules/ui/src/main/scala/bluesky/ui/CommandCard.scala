@@ -2,6 +2,7 @@ package bluesky.ui
 
 import bluesky.core.model.*
 import bluesky.core.sim.CommandPhase
+import scala.annotation.switch
 
 /** Action triggered by clicking a Command Card button or pressing its hotkey. */
 enum CardAction(val tag: Int) derives CanEqual:
@@ -14,6 +15,7 @@ enum CardAction(val tag: Int) derives CanEqual:
   case ArmPatrol extends CardAction(CardAction.ArmPatrolTag)
   case CancelProduction(buildingId: EntityId, queueIndex: Int) extends CardAction(CardAction.CancelProductionTag)
   case CancelConstruction(buildingId: EntityId) extends CardAction(CardAction.CancelConstructionTag)
+  case ReturnCargoSelected extends CardAction(CardAction.ReturnCargoSelectedTag)
 end CardAction
 
 object CardAction:
@@ -26,6 +28,7 @@ object CardAction:
   inline val ArmPatrolTag = 6
   inline val CancelProductionTag = 7
   inline val CancelConstructionTag = 8
+  inline val ReturnCargoSelectedTag = 9
 end CardAction
 
 /** Single button displayed in the bottom-right RTS Command Card HUD. */
@@ -42,7 +45,7 @@ final case class CardButton(
 /** Context-sensitive bottom-right RTS Command Card model, hit-testing, layout, and placement anchoring. */
 object CommandCard:
   inline val Columns = 3
-  inline val Rows = 2
+  inline val Rows = 3
   inline val ButtonWidth = 116.0
   inline val ButtonHeight = 52.0
   inline val ButtonGap = 6.0
@@ -233,7 +236,18 @@ object CommandCard:
                   enabled = true,
                   action = CardAction.StopSelected,
                 )
-                ("Worker (Build)", buildButtons :+ attackMoveBtn :+ stopBtn)
+                val returnCargoBtn: Option[CardButton] =
+                  Option.when(selectedOwned.exists((id, _, _) => state.cargo.contains(id.value))):
+                    CardButton(
+                      hotkey = UiKey.C,
+                      hotkeyLabel = UiKey.C.label,
+                      title = "Return Cargo",
+                      costLabel = "",
+                      statusNote = None,
+                      enabled = true,
+                      action = CardAction.ReturnCargoSelected,
+                    )
+                ("Worker (Build)", (buildButtons :+ attackMoveBtn :+ stopBtn) ++ returnCargoBtn)
 
               case None =>
                 selectedOwned.find((id, _, _) => state.underConstruction.contains(id.value)) match
@@ -252,6 +266,24 @@ object CommandCard:
                   case None =>
                     (selectedOwned.head._3.name, Vector.empty)
   end buttonsFor
+
+  /** The unit order a hotkey gives when the current card has no button for it, e.g. for a mixed selection. */
+  def actionWithoutButton(key: UiKey): Option[CardAction] =
+    (key.tag: @switch) match
+      case UiKey.ATag => Some(CardAction.ArmAttackMove)
+      case UiKey.PTag => Some(CardAction.ArmPatrol)
+      case UiKey.HTag => Some(CardAction.HoldPositionSelected)
+      case UiKey.STag => Some(CardAction.StopSelected)
+      case UiKey.CTag => Some(CardAction.ReturnCargoSelected)
+      case _          => None
+  end actionWithoutButton
+
+  /** The selected workers that `controlledPlayer` owns, in ascending `EntityId` order. */
+  def ownedWorkers(state: GameState, controlledPlayer: PlayerId, selected: Set[EntityId]): Vector[EntityId] =
+    selected.toVector
+      .filter(id => state.entityOf(id).exists(base => base.owner == controlledPlayer && base.spec.isWorker))
+      .sortBy(_.value)
+  end ownedWorkers
 
   /** Returns `true` if `(screenX, screenY)` lies inside the Command Card panel bounds. */
   def containsPoint(screenX: Double, screenY: Double, canvasWidth: Double, canvasHeight: Double): Boolean =

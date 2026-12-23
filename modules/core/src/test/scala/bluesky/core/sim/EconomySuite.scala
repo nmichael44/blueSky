@@ -157,7 +157,7 @@ final class EconomySuite extends FunSuite:
       ),
     )
 
-    val (finalState, events) = Simulation.runScript(initialMatch(minerals = 0), rules, script, HarvestLoopTicks)
+    val (finalState, events) = Simulation.runScript(initialMatch(minerals = 0), rules, script, 2L * HarvestLoopTicks)
     val depositedMinerals: Int = finalState.playerOf(player1).map(_.minerals).getOrElse(0)
     assert(depositedMinerals >= 10, s"Expected at least 2 harvest trips (>=10 minerals), got $depositedMinerals")
     assert(events.exists:
@@ -444,8 +444,8 @@ final class EconomySuite extends FunSuite:
       ),
     )
 
-    // After first gather finishes (~25 ticks), worker caches nearBaseId and current dropoffVersion
-    val (returningState, _) = Simulation.runScript(initial, rules, script, 28L)
+    // After first gather finishes (~45 ticks), worker caches nearBaseId and current dropoffVersion
+    val (returningState, _) = Simulation.runScript(initial, rules, script, 48L)
     val returningHarvester: HarvesterState = returningState.harvesters(workerId.value)
     assertEquals(returningHarvester.dropoffId, Some(nearBaseId))
     assertEquals(returningHarvester.dropoffVersion, returningState.dropoffVersion)
@@ -773,6 +773,399 @@ final class EconomySuite extends FunSuite:
     val script: Map[Tick, Vector[PlayerCommand]] = Map(site.tick -> Vector(cancelSite(site, player1, SiteId)))
     val (stateA, eventsA) = Simulation.runScript(site, rules, script, BuildTicks.toLong)
     val (stateB, eventsB) = Simulation.runScript(site, rules, script, BuildTicks.toLong)
+    assertEquals(stateA, stateB)
+    assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
+    assertEquals(eventsA, eventsB)
+
+  // ---------------------------------------------------------------------------------------------
+  // Worker saturation: one worker extracts from a node at a time
+  // ---------------------------------------------------------------------------------------------
+
+  private inline val SaturationTicks = 400
+
+  /** A Command Base at (12, 10), one node per entry of `nodes` (ids from 1), and `workers` workers all told to gather
+    * from the first node. Returns the state right after the gather order, and the worker ids in ascending order.
+    */
+  private def crowdedMine(nodes: Vector[(ResourceKind, Vec2)], workers: Int): (GameState, Vector[EntityId]) =
+    val spawnNodes: Vector[PlayerCommand] = nodes.map: (kind, pos) =>
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(kind, pos, 10000))
+    val spawnBase: PlayerCommand =
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(12, 10)))
+    val spawnWorkers: Vector[PlayerCommand] = Vector.tabulate(workers): i =>
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(7, 8 + i)))
+    val (spawned, _) = Simulation.step(initialMatch(minerals = 0), (spawnNodes :+ spawnBase) ++ spawnWorkers, rules)
+
+    val workerIds: Vector[EntityId] = Vector.tabulate(workers)(i => EntityId(nodes.size + 2 + i))
+    val gather: PlayerCommand = PlayerCommand(
+      spawned.tick,
+      player1,
+      CommandPayload.IssueOrder(workerIds, UnitOrder.Gather(EntityId(1)), queued = false),
+    )
+    val (ordered, _) = Simulation.step(spawned, Vector(gather), rules)
+    assertEquals(ordered.harvesters.size, workers)
+    (ordered, workerIds)
+  end crowdedMine
+
+  /** The next `ticks` states, one per tick. */
+  private def statesAfter(initial: GameState, ticks: Int): Vector[GameState] =
+    Vector.iterate(initial, ticks + 1)(state => Simulation.step(state, Vector.empty, rules)._1).tail
+  end statesAfter
+
+  private def gatherersPerNode(state: GameState): Map[Int, Int] =
+    state.harvesters.values.toVector
+      .filter(_.stage.tag == HarvestStage.GatheringTag)
+      .groupMapReduce(_.resourceId.value)(_ => 1)(_ + _)
+  end gatherersPerNode
+
+  Vector(ResourceKind.Minerals, ResourceKind.Gas).foreach: kind =>
+    test(s"only one worker at a time extracts from a $kind node, and waiting workers get their turn"):
+      val (initial, workerIds) = crowdedMine(Vector((kind, Vec2.fromInts(4, 10))), workers = 3)
+      val states: Vector[GameState] = statesAfter(initial, SaturationTicks)
+
+      states.foreach: state =>
+        assert(gatherersPerNode(state).values.forall(_ == 1), s"Shared node at tick ${state.tick.value}")
+      val served: Set[Int] = states
+        .flatMap(_.harvesters.toVector)
+        .collect:
+          case (id, h) if h.stage.tag == HarvestStage.GatheringTag => id
+        .toSet
+      assertEquals(served, workerIds.map(_.value).toSet)
+
+  test("extra workers on one node stop adding income once it is saturated"):
+    def income(workers: Int): Int =
+      val (initial, _) = crowdedMine(Vector((ResourceKind.Minerals, Vec2.fromInts(4, 10))), workers)
+      val (end, _) = Simulation.runScript(initial, rules, Map.empty, SaturationTicks.toLong)
+      end.playerOf(player1).fold(0)(_.minerals)
+    end income
+
+    val single: Int = income(1)
+    val crowded: Int = income(6)
+    assert(crowded > single, s"Expected a second worker to help: $single vs $crowded")
+    assert(crowded <= SaturationTicks / 40 * 5, s"Income $crowded exceeds one uninterrupted extractor")
+
+  /** Worker 4 is `ticksRemaining` ticks from finishing at patch 1 when worker 5, sent to the same patch, is already in
+    * reach. Patch 2 is free and nearby.
+    */
+  private def contestedPatch(ticksRemaining: Int): GameState =
+    val (spawned, _) = Simulation.step(
+      initialMatch(minerals = 0),
+      Vector(Vec2.fromInts(4, 10), Vec2.fromInts(4, 13)).map(pos =>
+        PlayerCommand(
+          Tick.Zero,
+          PlayerId.Neutral,
+          CommandPayload.SpawnResourceNode(ResourceKind.Minerals, pos, MineralPatchAmount),
+        ),
+      ) ++ Vector(
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(12, 10))),
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 9))),
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(5, 10))),
+      ),
+      rules,
+    )
+    def harvester(stage: HarvestStage): Option[HarvesterState] =
+      Some(HarvesterState(EntityId(1), None, stage, dropoffVersion = 0))
+    end harvester
+    val (contested, _) = Reducer.applyDeltas(
+      spawned,
+      Vector(
+        WorldDelta.SetHarvesterState(EntityId(4), harvester(HarvestStage.Gathering(ticksRemaining))),
+        WorldDelta.SetHarvesterState(EntityId(5), harvester(HarvestStage.MovingToResource)),
+      ),
+      rules,
+    )
+    contested
+  end contestedPatch
+
+  test("a worker leaves for a free patch when the one extracting is at most halfway through"):
+    Vector(40, 20).foreach: ticksRemaining =>
+      val (after, _) = Simulation.step(contestedPatch(ticksRemaining), Vector.empty, rules)
+      assertEquals(after.harvesters(5).resourceId, EntityId(2), s"ticksRemaining = $ticksRemaining")
+
+  test("a worker waits and takes over when the one extracting is more than halfway through"):
+    val states: Vector[GameState] = statesAfter(contestedPatch(ticksRemaining = 19), 20)
+    assert(states.forall(_.harvesters(5).resourceId == EntityId(1)))
+    assert(states.init.forall(_.harvesters(5).stage.tag == HarvestStage.WaitingTag))
+    assertEquals(states.last.harvesters(5).stage.tag, HarvestStage.GatheringTag)
+
+  private val CarrierId: EntityId = EntityId(5)
+
+  /** `contestedPatch` with worker 5 on its way home carrying 5 of `kind`. */
+  private def carrier(kind: ResourceKind): GameState =
+    val returning: HarvesterState = HarvesterState(EntityId(1), None, HarvestStage.ReturningToDropoff, 0)
+    val (carrying, _) = Reducer.applyDeltas(
+      contestedPatch(ticksRemaining = 40),
+      Vector(
+        WorldDelta.SetHarvesterState(CarrierId, Some(returning)),
+        WorldDelta.SetCargo(CarrierId, Some(Cargo(kind, 5))),
+      ),
+      rules,
+    )
+    carrying
+  end carrier
+
+  /** The state right after the player gives `order` to worker 5. */
+  private def orderCarrier(state: GameState, order: UnitOrder): GameState =
+    val command: PlayerCommand =
+      PlayerCommand(state.tick, player1, CommandPayload.IssueOrder(Vector(CarrierId), order, queued = false))
+    Simulation.step(state, Vector(command), rules)._1
+  end orderCarrier
+
+  test("a loaded worker ordered to a patch walks there, delivers its cargo, then mines from that patch"):
+    val ordered: GameState = orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Gather(EntityId(2)))
+    val states: Vector[(HarvesterState, Option[Cargo])] =
+      (ordered +: statesAfter(ordered, 150)).map(state => (state.harvesters(5), state.cargo.get(5)))
+    def isAt(stageTag: Int)(entry: (HarvesterState, Option[Cargo])): Boolean = entry._1.stage.tag == stageTag
+    val (walkingThere, rest) = states.span(isAt(HarvestStage.MovingToResourceTag))
+    val (delivering, afterDelivery) = rest.span(isAt(HarvestStage.ReturningToDropoffTag))
+    val (walkingBack, mining) = afterDelivery.span(isAt(HarvestStage.MovingToResourceTag))
+
+    assert(walkingThere.nonEmpty && delivering.nonEmpty && walkingBack.nonEmpty && mining.nonEmpty)
+    assert((walkingThere ++ delivering).forall(_._2 == Some(Cargo(ResourceKind.Minerals, 5))))
+    assert(walkingBack.forall(_._2.isEmpty))
+    assertEquals(mining.head._1.stage.tag, HarvestStage.GatheringTag)
+    assert(states.forall(_._1.resourceId == EntityId(2)))
+
+  test("a loaded worker at a busy patch goes to deliver instead of waiting or switching patches"):
+    val after: GameState = orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Gather(EntityId(1)))
+    assertEquals(after.harvesters(5).stage.tag, HarvestStage.ReturningToDropoffTag)
+    assertEquals(after.harvesters(5).resourceId, EntityId(1))
+    assertEquals(after.cargo.get(5), Some(Cargo(ResourceKind.Minerals, 5)))
+
+  test("a worker carrying gas mines minerals right away and loses the gas once it has mined them"):
+    val ordered: GameState = orderCarrier(carrier(ResourceKind.Gas), UnitOrder.Gather(EntityId(2)))
+    val states: Vector[GameState] = ordered +: statesAfter(ordered, 100)
+    val (beforeMined, afterMined) = states.span(_.harvesters(5).stage.tag != HarvestStage.ReturningToDropoffTag)
+
+    assert(beforeMined.exists(_.harvesters(5).stage.tag == HarvestStage.GatheringTag))
+    assert(beforeMined.forall(_.cargo.get(5) == Some(Cargo(ResourceKind.Gas, 5))))
+    assertEquals(afterMined.head.cargo.get(5), Some(Cargo(ResourceKind.Minerals, 5)))
+    assertEquals(states.last.playerOf(player1).map(_.gas), Some(0))
+
+  test("orders other than gather end harvesting but never lose the cargo"):
+    val loaded: GameState = carrier(ResourceKind.Gas)
+    Vector(
+      UnitOrder.MoveTo(Vec2.fromInts(8, 16)),
+      UnitOrder.AttackMove(Vec2.fromInts(8, 16)),
+      UnitOrder.Patrol(Vec2.fromInts(8, 16)),
+      UnitOrder.HoldPosition,
+      UnitOrder.Stop,
+    ).foreach: order =>
+      val after: GameState = orderCarrier(loaded, order)
+      assert(!after.harvesters.contains(5), s"Still harvesting after $order")
+      assertEquals(after.cargo.get(5), Some(Cargo(ResourceKind.Gas, 5)), s"Lost cargo after $order")
+
+    val stop: PlayerCommand = PlayerCommand(loaded.tick, player1, CommandPayload.StopUnits(Vector(CarrierId)))
+    val (stopped, _) = Simulation.step(loaded, Vector(stop), rules)
+    assertEquals(stopped.cargo.get(5), Some(Cargo(ResourceKind.Gas, 5)))
+
+  Vector(ResourceKind.Minerals, ResourceKind.Gas).foreach: kind =>
+    test(s"a worker carrying $kind and sent to a node of that kind reaches it, delivers, then works that node"):
+      val (initial, _) = crowdedMine(Vector((kind, Vec2.fromInts(4, 10))), workers = 1)
+      val workerId: Int = initial.harvesters.firstKey
+      val (loaded, _) =
+        Reducer.applyDeltas(initial, Vector(WorldDelta.SetCargo(EntityId(workerId), Some(Cargo(kind, 5)))), rules)
+      val stages: Vector[Int] = statesAfter(loaded, 150).map(_.harvesters(workerId).stage.tag)
+      val changes: Vector[Int] = stages.zip(stages.drop(1)).collect { case (a, b) if a != b => b }
+      assertEquals(
+        changes.take(3),
+        Vector(HarvestStage.ReturningToDropoffTag, HarvestStage.MovingToResourceTag, HarvestStage.GatheringTag),
+      )
+
+  private def returnCargo(state: GameState, player: PlayerId): PlayerCommand =
+    PlayerCommand(state.tick, player, CommandPayload.ReturnCargo(Vector(CarrierId)))
+  end returnCargo
+
+  private def gatherFrom(state: GameState, node: Int): PlayerCommand =
+    val order: UnitOrder = UnitOrder.Gather(EntityId(node))
+    PlayerCommand(state.tick, player1, CommandPayload.IssueOrder(Vector(CarrierId), order, queued = false))
+  end gatherFrom
+
+  Vector(ResourceKind.Minerals, ResourceKind.Gas).foreach: kind =>
+    test(s"return cargo turns a worker with $kind back to deliver, then it goes on to the patch it was heading for"):
+      val heading: GameState = statesAfter(orderCarrier(carrier(kind), UnitOrder.Gather(EntityId(2))), 3).last
+      assertEquals(heading.harvesters(5).stage.tag, HarvestStage.MovingToResourceTag)
+
+      val turned: GameState = Simulation.step(heading, Vector(returnCargo(heading, player1)), rules)._1
+      assertEquals(turned.orders(5).current, Some(UnitOrder.MoveTo(Vec2.fromInts(12, 10))))
+      val states: Vector[GameState] = turned +: statesAfter(turned, 150)
+      val (delivering, delivered) = states.span(_.harvesters(5).stage.tag == HarvestStage.ReturningToDropoffTag)
+      assert(delivering.forall(_.cargo.get(5) == Some(Cargo(kind, 5))))
+      assertEquals(delivered.head.cargo.get(5), None)
+      assert(states.forall(_.harvesters(5).resourceId == EntityId(2)))
+      assert(delivered.exists(_.harvesters(5).stage.tag == HarvestStage.GatheringTag))
+
+  test("gather then return cargo in the same tick delivers first and keeps the newly chosen patch"):
+    val loaded: GameState = carrier(ResourceKind.Minerals)
+    val (after, _) = Simulation.step(loaded, Vector(gatherFrom(loaded, 2), returnCargo(loaded, player1)), rules)
+    assertEquals(after.harvesters(5).stage.tag, HarvestStage.ReturningToDropoffTag)
+    assertEquals(after.harvesters(5).resourceId, EntityId(2))
+
+  test("return cargo works for a stopped worker, which then harvests near its base"):
+    val stopped: GameState = orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Stop)
+    val (after, _) = Simulation.step(stopped, Vector(returnCargo(stopped, player1)), rules)
+    assertEquals(after.harvesters(5).stage.tag, HarvestStage.ReturningToDropoffTag)
+    assertEquals(after.harvesters(5).resourceId, EntityId(1))
+
+    // There is no geyser on this map, so a gas carrier turns to minerals after delivering.
+    val stoppedGas: GameState = orderCarrier(carrier(ResourceKind.Gas), UnitOrder.Stop)
+    val (returning, _) = Simulation.step(stoppedGas, Vector(returnCargo(stoppedGas, player1)), rules)
+    val end: GameState = statesAfter(returning, 150).last
+    assertEquals(end.playerOf(player1).map(_.gas), Some(5))
+    assert(end.resources.contains(end.harvesters(5).resourceId.value))
+
+  test("a stop in the same tick as a return cargo wins when it comes later"):
+    val stopped: GameState = orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Stop)
+    val stop: PlayerCommand = PlayerCommand(stopped.tick, player1, CommandPayload.StopUnits(Vector(CarrierId)))
+    val (after, _) = Simulation.step(stopped, Vector(returnCargo(stopped, player1), stop), rules)
+    assert(!after.harvesters.contains(5))
+
+  test("a move or stop later in the same tick cancels a gather order"):
+    val stopped: GameState = orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Stop)
+    val target: UnitOrder = UnitOrder.MoveTo(Vec2.fromInts(8, 16))
+    val move: CommandPayload = CommandPayload.IssueOrder(Vector(CarrierId), target, queued = false)
+    val stop: CommandPayload = CommandPayload.StopUnits(Vector(CarrierId))
+    Vector((move, Some(target)), (stop, None)).foreach: (payload, expectedOrder) =>
+      val later: PlayerCommand = PlayerCommand(stopped.tick, player1, payload)
+      val (after, _) = Simulation.step(stopped, Vector(gatherFrom(stopped, 2), later), rules)
+      assert(!after.harvesters.contains(5), s"Still harvesting after $payload")
+      assertEquals(after.orders.get(5).flatMap(_.current), expectedOrder)
+
+  test("return cargo for a mixed group only affects the loaded workers"):
+    val loaded: GameState = orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Gather(EntityId(2)))
+    val both: PlayerCommand =
+      PlayerCommand(loaded.tick, player1, CommandPayload.ReturnCargo(Vector(EntityId(4), CarrierId)))
+    val (after, events) = Simulation.step(loaded, Vector(both), rules)
+    val (untouched, _) = Simulation.step(loaded, Vector.empty, rules)
+    assertEquals(after.harvesters(5).stage.tag, HarvestStage.ReturningToDropoffTag)
+    assertEquals(after.harvesters(4), untouched.harvesters(4))
+    assertEquals(after.harvesters(4).stage.tag, HarvestStage.GatheringTag)
+    assert(!events.exists(_.tag == GameEvent.CommandRejectedTag))
+
+  test("return cargo replays to a bit-identical state and event stream"):
+    val loaded: GameState = carrier(ResourceKind.Gas)
+    val script: Map[Tick, Vector[PlayerCommand]] =
+      Map(loaded.tick -> Vector(gatherFrom(loaded, 2), returnCargo(loaded, player1)))
+    val (stateA, eventsA) = Simulation.runScript(loaded, rules, script, SaturationTicks.toLong)
+    val (stateB, eventsB) = Simulation.runScript(loaded, rules, script, SaturationTicks.toLong)
+    assert(eventsA.contains(GameEvent.ResourcesDeposited(player1, ResourceKind.Gas, 5)))
+    assertEquals(stateA, stateB)
+    assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
+    assertEquals(eventsA, eventsB)
+
+  test("return cargo ignores empty workers and is rejected for other players or without a dropoff"):
+    val empty: GameState = orderCarrier(contestedPatch(ticksRemaining = 40), UnitOrder.Gather(EntityId(2)))
+    val (unchanged, emptyEvents) = Simulation.step(empty, Vector(returnCargo(empty, player1)), rules)
+    assertEquals(unchanged, Simulation.step(empty, Vector.empty, rules)._1)
+    assert(!emptyEvents.exists(_.tag == GameEvent.CommandRejectedTag))
+
+    val loaded: GameState = orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Gather(EntityId(2)))
+    val (noBase, _) = Reducer.applyDeltas(loaded, Vector(WorldDelta.DestroyEntity(EntityId(3))), rules)
+    Vector((loaded, player2), (noBase, player1)).foreach: (state, player) =>
+      val (after, events) = Simulation.step(state, Vector(returnCargo(state, player)), rules)
+      assertEquals(events.count(_.tag == GameEvent.CommandRejectedTag), 1)
+      assertEquals(after.harvesters(5).stage.tag, HarvestStage.MovingToResourceTag)
+
+  test("a loaded worker that dies takes its cargo with it"):
+    val loaded: GameState = carrier(ResourceKind.Minerals)
+    assert(loaded.cargo.contains(5))
+    val kill: PlayerCommand =
+      PlayerCommand(loaded.tick, player1, CommandPayload.DebugDealDamage(CarrierId, Fixed.fromInt(1000)))
+    val (after, _) = Simulation.step(loaded, Vector(kill), rules)
+    assert(after.entityOf(CarrierId).isEmpty)
+    assert(after.cargo.isEmpty, s"Cargo left behind: ${after.cargo}")
+    assert(!after.harvesters.contains(5))
+    assertEquals(after.playerOf(player1).map(_.minerals), Some(0))
+
+  test("a loaded worker still delivers its cargo when the patch it was sent to runs out"):
+    val (minedOut, _) = Reducer.applyDeltas(
+      orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Gather(EntityId(2))),
+      Vector(WorldDelta.DepleteResource(EntityId(2), MineralPatchAmount)),
+      rules,
+    )
+    val after: GameState = Simulation.step(minedOut, Vector.empty, rules)._1
+    assertEquals(after.harvesters(5).stage.tag, HarvestStage.ReturningToDropoffTag)
+    assertEquals(after.cargo.get(5), Some(Cargo(ResourceKind.Minerals, 5)))
+
+  test("workers move on to any remaining patch, however far, and only go idle when none is left"):
+    def exhaust(state: GameState, patch: Int): GameState =
+      val (minedOut, _) = Reducer.applyDeltas(state, Vector(WorldDelta.DepleteResource(EntityId(patch), 10000)), rules)
+      Simulation.step(minedOut, Vector.empty, rules)._1
+    end exhaust
+    val patches: Vector[(ResourceKind, Vec2)] =
+      Vector(4, 20).map(x => (ResourceKind.Minerals, Vec2.fromInts(x, 10)))
+    val (initial, workerIds) = crowdedMine(patches, workers = 3)
+
+    val onLastPatch: GameState = exhaust(initial, patch = 1)
+    assertEquals(onLastPatch.harvesters.size, workerIds.size)
+    assert(onLastPatch.harvesters.values.forall(_.resourceId == EntityId(2)))
+
+    val noneLeft: GameState = exhaust(onLastPatch, patch = 2)
+    assert(noneLeft.harvesters.isEmpty)
+    assert(workerIds.forall(id => noneLeft.orders(id.value).isEmpty))
+
+  test("a worker trained from a base rallied to an exhausted patch harvests another one"):
+    val script: Map[Tick, Vector[PlayerCommand]] = rallyScript(Vector((UnitOrder.Gather(RallyMineralId), false)))
+    val (training, _) = Simulation.runScript(initialMatch(minerals = WorkerCost), rules, script, 3L)
+    val otherPatch: EntityId = training.nextEntityId
+    val (minedOut, _) = Reducer.applyDeltas(
+      training,
+      Vector(
+        WorldDelta.DepleteResource(RallyMineralId, MineralPatchAmount),
+        WorldDelta.SpawnResource(ResourceKind.Minerals, Vec2.fromInts(4, 14), MineralPatchAmount),
+      ),
+      rules,
+    )
+    val (after, _) = Simulation.runScript(minedOut, rules, Map.empty, TrainTicks.toLong + 3L)
+    assertEquals(after.harvesters.values.map(_.resourceId).toVector, Vector(otherPatch))
+
+  test("a freed node goes to the worker that has waited longest, not to the lowest EntityId"):
+    val contested: GameState = contestedPatch(ticksRemaining = 1)
+    def waitingSince(tick: Long): Option[HarvesterState] =
+      Some(HarvesterState(EntityId(1), None, HarvestStage.Waiting(Tick(tick)), dropoffVersion = 0))
+    end waitingSince
+    val (queued, _) = Reducer.applyDeltas(
+      contested,
+      Vector(
+        WorldDelta.SetHarvesterState(EntityId(4), waitingSince(1L)),
+        WorldDelta.SetHarvesterState(EntityId(5), waitingSince(0L)),
+      ),
+      rules,
+    )
+    val (after, _) = Simulation.step(queued, Vector.empty, rules)
+    assertEquals(after.harvesters(5).stage.tag, HarvestStage.GatheringTag)
+    assertNotEquals(after.harvesters(4).stage.tag, HarvestStage.GatheringTag)
+
+  test("workers sent to one mineral patch fan out over nearby patches"):
+    val patches: Vector[(ResourceKind, Vec2)] =
+      Vector(10, 8, 12).map(y => (ResourceKind.Minerals, Vec2.fromInts(4, y)))
+    val (initial, _) = crowdedMine(patches, workers = 6)
+    val states: Vector[GameState] = statesAfter(initial, SaturationTicks)
+    assert(states.forall(gatherersPerNode(_).values.forall(_ == 1)))
+    assertEquals(states.map(gatherersPerNode(_).size).max, 3)
+
+  test("a worker at a busy patch ignores geysers and mineral patches that are too far away"):
+    val nodes: Vector[(ResourceKind, Vec2)] = Vector(
+      (ResourceKind.Minerals, Vec2.fromInts(4, 10)),
+      (ResourceKind.Gas, Vec2.fromInts(4, 13)),
+      (ResourceKind.Minerals, Vec2.fromInts(20, 10)),
+    )
+    val (initial, _) = crowdedMine(nodes, workers = 3)
+    statesAfter(initial, SaturationTicks).foreach: state =>
+      assert(state.harvesters.values.forall(_.resourceId == EntityId(1)))
+
+  test("workers never leave a busy geyser, even with a free one nearby"):
+    val geysers: Vector[(ResourceKind, Vec2)] =
+      Vector(10, 13).map(y => (ResourceKind.Gas, Vec2.fromInts(4, y)))
+    val (initial, _) = crowdedMine(geysers, workers = 3)
+    statesAfter(initial, SaturationTicks).foreach: state =>
+      assert(state.harvesters.values.forall(_.resourceId == EntityId(1)))
+
+  test("crowded mining replays to a bit-identical state and event stream"):
+    val patches: Vector[(ResourceKind, Vec2)] =
+      Vector(10, 8, 12).map(y => (ResourceKind.Minerals, Vec2.fromInts(4, y)))
+    val (initial, _) = crowdedMine(patches, workers = 8)
+    val (stateA, eventsA) = Simulation.runScript(initial, rules, Map.empty, SaturationTicks.toLong)
+    val (stateB, eventsB) = Simulation.runScript(initial, rules, Map.empty, SaturationTicks.toLong)
     assertEquals(stateA, stateB)
     assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
     assertEquals(eventsA, eventsB)
