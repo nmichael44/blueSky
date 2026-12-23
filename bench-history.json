@@ -1480,5 +1480,44 @@
       "visionGrid": 0.0951,
       "total": 1.9696
     }
+  },
+  {
+    "sha": "be4edd2dd77b91656c9cbb73f55f7b982a7b31cf",
+    "shortSha": "be4edd2",
+    "date": "2026-12-23T08:12:47+02:00",
+    "message": "feat(core): cancel buildings under construction with an 80% refund (#87)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 580,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "4376853544443854325",
+    "sequential": {
+      "avgMs": 2.6384,
+      "p50Ms": 2.1312,
+      "p95Ms": 3.4244,
+      "p99Ms": 18.4065,
+      "maxMs": 18.899
+    },
+    "parallel": {
+      "avgMs": 2.6131,
+      "p50Ms": 2.0879,
+      "p95Ms": 5.0318,
+      "p99Ms": 10.8677,
+      "maxMs": 16.5983
+    },
+    "phasesMs": {
+      "command": 0.009,
+      "economy": 0.0378,
+      "flowFields": 0.6048,
+      "movement": 1.6499,
+      "combat": 0.1318,
+      "resolution": 0.0119,
+      "spatialGrid": 0.0398,
+      "visionGrid": 0.1637,
+      "total": 2.6488
+    }
   }
 ]
