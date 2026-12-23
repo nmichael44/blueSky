@@ -1675,5 +1675,44 @@
       "visionGrid": 0.0921,
       "total": 2.5465
     }
+  },
+  {
+    "sha": "01f7b1f579b07dc4f80eb8d73f574bbe2117f81d",
+    "shortSha": "01f7b1f",
+    "date": "2026-12-23T20:10:26+02:00",
+    "message": "perf: check a worker's way to its site only when the flow field has none (#98)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 534,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "3599511551821021028",
+    "sequential": {
+      "avgMs": 2.7454,
+      "p50Ms": 2.2346,
+      "p95Ms": 3.6992,
+      "p99Ms": 20.4026,
+      "maxMs": 21.1779
+    },
+    "parallel": {
+      "avgMs": 2.163,
+      "p50Ms": 1.5802,
+      "p95Ms": 4.2361,
+      "p99Ms": 11.4479,
+      "maxMs": 12.1143
+    },
+    "phasesMs": {
+      "command": 0.0544,
+      "economy": 0.0811,
+      "flowFields": 0.4919,
+      "movement": 1.794,
+      "combat": 0.1437,
+      "resolution": 0.0131,
+      "spatialGrid": 0.0503,
+      "visionGrid": 0.1722,
+      "total": 2.8008
+    }
   }
 ]
