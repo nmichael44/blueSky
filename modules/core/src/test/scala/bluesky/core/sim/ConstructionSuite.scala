@@ -275,15 +275,30 @@ final class ConstructionSuite extends FunSuite:
     assertEquals(minerals(states.last), DepotCost)
     assertEquals(ordersOf(states.last, WorkerId), Vector.empty)
 
-  test("a worker gives up when the way is closed while it walks, and goes on to its queued orders"):
+  test("a worker gives up as soon as the way is closed while it walks, and goes on to its queued orders"):
     val open: GameRules = cliffRules(hasGap = true)
     val (ordered, _) = issueIn(open, start(DepotCost), place())
     val (queued, _) = issueIn(open, ordered, order(move(4, 4), queued = true))
     val closed: GameState = withDepot(queued, player1, GapCenter, open)
-    val (end, events) = Simulation.runScript(closed, open, Map.empty, 10L)
+    val (end, events) = Simulation.step(closed, Vector.empty, open)
     assertEquals(events.count(_.tag == GameEvent.SiteUnreachableTag), 1)
     assertEquals(minerals(end), DepotCost)
     assertEquals(ordersOf(end, WorkerId), Vector(move(4, 4)))
+
+  test("a worker gives up when its site is built over and closed in while it walks"):
+    val (ordered, _) = issue(start(DepotCost), place())
+    // Depots on the site and all around it. The flow field then leads to the nearest free tile, away from the site.
+    val rivals: Vector[WorldDelta] =
+      for
+        x <- Vector(19, 21, 23)
+        y <- Vector(19, 21, 23)
+      yield WorldDelta.SpawnEntity(depotKind, player1, Vec2.fromInts(x, y))
+    val (closed, _) = Reducer.applyDeltas(ordered, rivals, rules)
+    val (end, events) = Simulation.runScript(closed, rules, Map.empty, WalkTicks)
+    val blocked: Vector[GameEvent] = events.filter(_.tag == GameEvent.PlacementBlockedTag)
+    assertEquals(blocked, Vector(GameEvent.PlacementBlocked(player1, FarAnchor)))
+    assertEquals(minerals(end), DepotCost)
+    assertEquals(ordersOf(end, WorkerId), Vector.empty)
 
   test("a paused building without a way to it cannot be resumed"):
     val (halted, _) = issue(depotSite(), CommandPayload.HaltConstruction(Vector(WorkerId)))

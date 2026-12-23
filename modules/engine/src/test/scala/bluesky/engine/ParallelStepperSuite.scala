@@ -102,4 +102,42 @@ final class ParallelStepperSuite extends CatsEffectSuite:
       assertEquals(parallelState, expectedState)
       assertEquals(parallelState.entityCount, UnitsPerGroup * 2)
 
+  test("workers that give up on a building site get the same refund and events in both steppers"):
+    val workerKind: UnitKindId = UnitKindId(2)
+    val depotKind: UnitKindId = UnitKindId(3)
+    val worker: UnitSpec = rules.specOf(marineKind).get.copy(kind = workerKind, weapon = None, isWorker = true)
+    val depot: UnitSpec = worker.copy(
+      kind = depotKind,
+      isWorker = false,
+      moveSpeed = Fixed.Zero,
+      radius = Fixed.One,
+      mineralCost = 25,
+      buildTicks = 60,
+      footprintTiles = 2,
+    )
+    val buildRules: GameRules = GameRules.fromSpecs(Seq(worker, depot), walledMap)
+    val spawns: Vector[PlayerCommand] =
+      Vector(4, 8).map: y =>
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, y)))
+    val spawned: GameState = Simulation.step(initialMatch, spawns, buildRules)._1
+    val places: Vector[PlayerCommand] = Vector((1, 4), (2, 8)).map: (id, y) =>
+      val place: CommandPayload =
+        CommandPayload.PlaceBuilding(EntityId(id), depotKind, TileCoord(22, y), queued = false)
+      PlayerCommand(spawned.tick, player1, place)
+    val ordered: GameState = Simulation.step(spawned, places, buildRules)._1
+    assertEquals(ordered.playerOf(player1).map(_.minerals), Some(0))
+
+    // Closes the gap in the wall.
+    val gapDepot: WorldDelta = WorldDelta.SpawnEntity(depotKind, player1, Vec2.fromInts(WallX + 1, GapY + 1))
+    val closed: GameState = Reducer.applyDeltas(ordered, Vector(gapDepot), buildRules)._1
+    val (expectedState, expectedEvents) = Simulation.step(closed, Vector.empty, buildRules)
+    assertEquals(expectedEvents.count(_.tag == GameEvent.SiteUnreachableTag), 2)
+    assertEquals(expectedState.playerOf(player1).map(_.minerals), Some(50))
+
+    ParallelStepper[IO](shardSize = 1)
+      .step(closed, Vector.empty, buildRules)
+      .map: (parallelState, parallelEvents) =>
+        assertEquals(parallelState, expectedState)
+        assertEquals(parallelEvents, expectedEvents)
+
 end ParallelStepperSuite

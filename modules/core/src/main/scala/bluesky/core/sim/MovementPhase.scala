@@ -11,7 +11,10 @@ final case class MovementShardResult(
   transforms: Vector[(Int, Transform)],
   velocities: Vector[(Int, Vec2)],
   orders: Vector[(Int, OrderQueue)],
-  acquiredTargets: AcquiredTargets = AcquiredTargets.Empty,
+  // Workers that gave up on a building site. Unlike `orders`, `Reducer` refunds the buildings dropped here.
+  abandonedSites: Vector[WorldDelta.SetOrderQueue],
+  events: Vector[GameEvent],
+  acquiredTargets: AcquiredTargets,
 )
 
 /** Pure, shardable movement, flow-field steering, and local boids separation phase.
@@ -152,6 +155,9 @@ object MovementPhase:
     private val velocityUpdates: mutable.Builder[(Int, Vec2), Vector[(Int, Vec2)]] = Vector.newBuilder[(Int, Vec2)]
     private val orderUpdates: mutable.Builder[(Int, OrderQueue), Vector[(Int, OrderQueue)]] =
       Vector.newBuilder[(Int, OrderQueue)]
+    private val abandonedSites: mutable.Builder[WorldDelta.SetOrderQueue, Vector[WorldDelta.SetOrderQueue]] =
+      Vector.newBuilder[WorldDelta.SetOrderQueue]
+    private val events: mutable.Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
     private val acquiredAttackers: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
     private val acquiredEnemyIds: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
 
@@ -196,8 +202,13 @@ object MovementPhase:
                     case Some(site) if ConstructionPhase.isInReach(base, site) =>
                       workAlongWalls(rawId, base, site)
                     case Some(site) =>
-                      val target: Vec2 = siteWaypoint(base, site)
-                      moveToward(rawId, base, target, base.transform.position.distanceSquaredTo(target))
+                      siteWaypoint(base, site) match
+                        case Some(target) =>
+                          moveToward(rawId, base, target, base.transform.position.distanceSquaredTo(target))
+                        case None =>
+                          abandonedSites += WorldDelta.SetOrderQueue(EntityId(rawId), queue.pop)
+                          events += ConstructionPhase.noWayEvent(base.owner, order, site, state, rules)
+                          clearVelocity(rawId)
                     case None =>
                       idleSeparate(rawId, base)
 
@@ -211,6 +222,8 @@ object MovementPhase:
         transforms = transformUpdates.result(),
         velocities = velocityUpdates.result(),
         orders = orderUpdates.result(),
+        abandonedSites = abandonedSites.result(),
+        events = events.result(),
         acquiredTargets = AcquiredTargets.fromSortedArrays(acquiredAttackers.result(), acquiredEnemyIds.result()),
       )
     end result
@@ -294,17 +307,24 @@ object MovementPhase:
     end moveToward
 
     /** Where a worker heads on its way to a site: the site itself, unless the flow field has no way there. It then
-      * follows the way its player knows of, until it sees what is blocking it.
+      * follows a way that its player believes is open. `None` when the player knows that there is none.
+      *
+      * The flow field avoids all buildings, also hidden ones, so while it has a way the player knows of one too.
       */
-    private def siteWaypoint(base: EntityBase, site: ConstructionPhase.Site): Vec2 =
+    private def siteWaypoint(base: EntityBase, site: ConstructionPhase.Site): Option[Vec2] =
       val pos: Vec2 = base.transform.position
       val tile: TileCoord = rules.map.worldToTile(pos)
       val goalTile: TileCoord = rules.map.worldToTile(site.center)
       val hasRoute: Boolean =
         tile == goalTile || flowFields.get(goalTile).exists(_.nextTileFrom(tile).isDefined)
-      if hasRoute then site.center
+      if hasRoute then Some(site.center)
       else
-        PlayerKnowledge.nextTileTo(state, rules.map, base.owner, pos, site).fold(site.center)(rules.map.tileCenter)
+        PlayerKnowledge
+          .nearestSideTile(state, rules.map, base.owner, pos, site)
+          .map: side =>
+            PlayerKnowledge
+              .nextTileTo(state, rules.map, base.owner, pos, side)
+              .fold(site.center)(rules.map.tileCenter)
     end siteWaypoint
 
     /** Walks slowly around the building, without making way for others. */
@@ -350,7 +370,9 @@ object MovementPhase:
 
   end ShardRunner
 
-  /** Merges ordered shard results into a single deterministic `WorldDelta.BatchUpdateMovement`. */
+  /** Merges ordered shard results into a single deterministic `WorldDelta.BatchUpdateMovement`, followed by the workers
+    * that gave up on a building site.
+    */
   def mergeShards(shards: Vector[MovementShardResult]): Vector[WorldDelta] =
     val (transforms, velocities, orders) =
       if shards.size == 1 then
@@ -366,8 +388,9 @@ object MovementPhase:
           oBuilder ++= shard.orders
         (tBuilder.result(), vBuilder.result(), oBuilder.result())
 
-    if transforms.isEmpty && velocities.isEmpty && orders.isEmpty then Vector.empty
-    else Vector(WorldDelta.BatchUpdateMovement(transforms, velocities, orders))
+    val abandonedSites: Vector[WorldDelta] = shards.flatMap(_.abandonedSites)
+    if transforms.isEmpty && velocities.isEmpty && orders.isEmpty then abandonedSites
+    else WorldDelta.BatchUpdateMovement(transforms, velocities, orders) +: abandonedSites
   end mergeShards
 
   /** Merges ordered shard `AttackMove` target scans into a single deterministic lookup table. */
@@ -386,7 +409,7 @@ object MovementPhase:
     val allDeltas: Vector[WorldDelta] = updatedCacheOpt match
       case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
       case None        => moveDeltas
-    (allDeltas, Vector.empty, result.acquiredTargets)
+    (allDeltas, result.events, result.acquiredTargets)
   end runWithTargets
 
   /** Sequential entry point used by standalone callers and tests. */
