@@ -114,7 +114,7 @@ object EconomyPhase:
     val deltas = Vector.newBuilder[WorldDelta]
     val events = Vector.newBuilder[GameEvent]
 
-    ConstructionPhase.step(state, rules, deltas)
+    ConstructionPhase.step(state, rules, deltas, events)
     stepProduction(state, rules, deltas, events)
     stepQueuedGathers(state, deltas)
     stepHarvesters(state, deltas, events)

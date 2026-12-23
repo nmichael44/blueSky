@@ -2,7 +2,7 @@ package bluesky.renderergl
 
 import bluesky.core.math.Vec2
 import bluesky.core.model.*
-import bluesky.core.sim.{ CommandPayload, GameEvent, Placement, PlayerCommand }
+import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand, PlayerKnowledge }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
 import bluesky.ui.*
@@ -50,6 +50,7 @@ object GlClient:
   private inline val DragBoxOutlinePx = 2.0f
   private inline val FogToggleDisabledMessage = "Fog toggle is disabled in multiplayer"
   private inline val PlacementBlockedMessage = "Placement blocked!"
+  private inline val SiteUnreachableMessage = "Can't reach building location"
   private inline val RefineryPlacementMessage = "Place it on a free geyser"
   private inline val RefineryRequiredMessage = "Build a Refinery to harvest gas"
 
@@ -131,7 +132,8 @@ object GlClient:
           GameEvent.InsufficientResourcesTag |
           GameEvent.SupplyBlockedTag |
           GameEvent.TechPrerequisiteMissingTag |
-          GameEvent.PlacementBlockedTag =>
+          GameEvent.PlacementBlockedTag |
+          GameEvent.SiteUnreachableTag =>
         true
       case _ =>
         false
@@ -599,7 +601,9 @@ object GlClient:
                                     case (Some(workerId), Some(bSpec)) =>
                                       val (wx, wy) = camera.screenToWorld(cx, cy)
                                       val anchor: TileCoord = CommandCard.placementAnchor(state, bSpec, wx, wy)
-                                      if Placement.canPlace(state, rules.map, bSpec, anchor) then
+                                      val canPlace: Boolean =
+                                        PlayerKnowledge.canPlace(state, rules.map, bSpec, anchor, controlledPlayer)
+                                      if canPlace then
                                         submitCommand(
                                           PlayerCommand(
                                             tick = state.tick,
@@ -1010,6 +1014,10 @@ object GlClient:
           val pb: GameEvent.PlacementBlocked = evt.asInstanceOf[GameEvent.PlacementBlocked]
           if pb.playerId == controlledPlayer then
             toast = Some((PlacementBlockedMessage, nowNanos + ToastLifetimeNanos))
+        case GameEvent.SiteUnreachableTag =>
+          val su: GameEvent.SiteUnreachable = evt.asInstanceOf[GameEvent.SiteUnreachable]
+          if su.playerId == controlledPlayer then
+            toast = Some((SiteUnreachableMessage, nowNanos + ToastLifetimeNanos))
         case _ => ()
       polled = vfxEvents.poll()
     (tracers, splashes, toast)

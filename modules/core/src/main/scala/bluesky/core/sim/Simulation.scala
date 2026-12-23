@@ -182,6 +182,14 @@ object CommandPhase:
                 else if p.order.tag == UnitOrder.ConstructTag && base.spec.isWorker &&
                   !state.isPausedConstruction(cmd.playerId, p.order.asInstanceOf[UnitOrder.Construct].buildingId)
                 then events += GameEvent.CommandRejected(cmd.playerId, s"Nothing to construct for ${entityId.value}")
+                else if p.order.tag == UnitOrder.ConstructTag && base.spec.isWorker &&
+                  !ConstructionPhase
+                    .siteOf(p.order, state, rules)
+                    .exists(canReachSite(state, rules, base, currentOrders(entityId), p.queued, _))
+                then
+                  state.underConstruction
+                    .get(p.order.asInstanceOf[UnitOrder.Construct].buildingId.value)
+                    .foreach(site => events += GameEvent.SiteUnreachable(cmd.playerId, site.anchor))
                 else if p.order.tag == UnitOrder.GatherTag then
                   val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
                   val canGather: Boolean =
@@ -337,7 +345,7 @@ object CommandPhase:
             events += GameEvent.CommandRejected(cmd.playerId, s"Worker ${p.workerId.value} is constructing")
           else if kept.orders.contains(build) then events += GameEvent.PlacementBlocked(cmd.playerId, p.anchor)
           else
-            affordableBuilding(state, cmd.playerId, p, rules, pendingBalances, refund, events).foreach: spec =>
+            acceptedBuilding(state, cmd.playerId, p, kept, rules, pendingBalances, refund, events).foreach: spec =>
               if isHarvesting then setHarvester(p.workerId, None)
               if !keepsOrders && !before.isEmpty then setOrders(p.workerId, cmd.playerId, kept)
               setOrders(p.workerId, cmd.playerId, kept.enqueue(build))
@@ -506,12 +514,14 @@ object CommandPhase:
   end creditRefund
 
   /** The spec of the building to place, or `None` after reporting why it cannot be placed. `refund` is what the worker
-    * gets back for buildings it will no longer start, which can be spent on this one.
+    * gets back for buildings it will no longer start, which can be spent on this one, and `kept` are the orders it
+    * carries out first.
     */
-  private def affordableBuilding(
+  private def acceptedBuilding(
     state: GameState,
     playerId: PlayerId,
     command: CommandPayload.PlaceBuilding,
+    kept: OrderQueue,
     rules: GameRules,
     pendingBalances: IntMap[PendingBalance],
     refund: (Int, Int),
@@ -530,8 +540,17 @@ object CommandPhase:
             Some(GameEvent.InsufficientResources(playerId, ResourceKind.Minerals))
           else if balance.gas + refund._2 < spec.gasCost then
             Some(GameEvent.InsufficientResources(playerId, ResourceKind.Gas))
-          else if !Placement.canPlace(state, rules.map, spec, command.anchor) then
+          else if !PlayerKnowledge.canPlace(state, rules.map, spec, command.anchor, playerId) then
             Some(GameEvent.PlacementBlocked(playerId, command.anchor))
+          else if !canReachSite(
+              state,
+              rules,
+              worker,
+              kept,
+              command.queued,
+              ConstructionPhase.Site(command.anchor, spec.footprintTiles),
+            )
+          then Some(GameEvent.SiteUnreachable(playerId, command.anchor))
           else None
         problem.foreach(events += _)
         Option.when(problem.isEmpty)(spec)
@@ -541,7 +560,28 @@ object CommandPhase:
           s"Cannot place building ${command.buildingKind.value} with worker ${command.workerId.value}",
         )
         None
-  end affordableBuilding
+  end acceptedBuilding
+
+  /** Whether the worker knows a way to the site, from where its earlier orders leave it when `queued`. */
+  private def canReachSite(
+    state: GameState,
+    rules: GameRules,
+    worker: EntityBase,
+    orders: OrderQueue,
+    queued: Boolean,
+    site: ConstructionPhase.Site,
+  ): Boolean =
+    val lastStop: Option[Vec2] =
+      if !queued then None
+      else
+        orders.orders.lastOption.flatMap: order =>
+          (order.tag: @switch) match
+            case UnitOrder.BuildTag     => ConstructionPhase.siteOf(order, state, rules).map(_.center)
+            case UnitOrder.ConstructTag => None
+            case _                      => rallyTargetPosition(order, state)
+    val from: Vec2 = lastStop.getOrElse(worker.transform.position)
+    PlayerKnowledge.canReach(state, rules.map, worker.owner, from, site)
+  end canReachSite
 
 end CommandPhase
 

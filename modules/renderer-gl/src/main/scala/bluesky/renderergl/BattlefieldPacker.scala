@@ -2,12 +2,12 @@ package bluesky.renderergl
 
 import bluesky.core.math.Vec2
 import bluesky.core.model.*
-import bluesky.core.sim.Placement
+import bluesky.core.sim.{ Placement, PlayerKnowledge }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
 import bluesky.ui.*
 import scala.annotation.switch
-import scala.collection.immutable.IntMap
+import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Transient visual weapon tracer beam tracked in renderer-local state; heights are in tiles above the ground. */
 final case class GlTracer(
@@ -266,7 +266,9 @@ object BattlefieldPacker:
     pendingBuildKind.flatMap(rules.specOf).foreach: bSpec =>
       val anchor: TileCoord = CommandCard.placementAnchor(state, bSpec, cursorWorld._1, cursorWorld._2)
       val fp: Int = bSpec.footprintTiles
-      val isOnGeyser: Boolean = bSpec.isRefinery && Placement.canPlace(state, rules.map, bSpec, anchor)
+      val isOnGeyser: Boolean =
+        bSpec.isRefinery && PlayerKnowledge.canPlace(state, rules.map, bSpec, anchor, controlledPlayer)
+      val blocked: BitSet = PlayerKnowledge.blockedTiles(state, rules.map, controlledPlayer)
 
       var dy: Int = 0
       while dy < fp do
@@ -277,7 +279,7 @@ object BattlefieldPacker:
           val ok: Boolean =
             if bSpec.isRefinery then isOnGeyser
             else
-              rules.map.isBuildable(tx, ty) && !state.dynamicBlocked.contains(rules.map.indexOf(tx, ty)) &&
+              rules.map.isBuildable(tx, ty) && !blocked.contains(rules.map.indexOf(tx, ty)) &&
               Placement.isTileClearOfResources(state, tx, ty)
           val col: Rgb = if ok then PlacementOkColor else PlacementBlockedColor
           ground.push(

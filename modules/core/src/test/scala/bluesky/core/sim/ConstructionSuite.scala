@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.StaticMap
+import bluesky.core.world.{ StaticMap, Tile }
 import munit.FunSuite
 import scala.collection.immutable.IntMap
 
@@ -192,6 +192,104 @@ final class ConstructionSuite extends FunSuite:
     assertEquals(blocked, Vector(GameEvent.PlacementBlocked(player1, FarAnchor)))
     assertEquals(minerals(end), DepotCost)
     assertEquals(ordersOf(end, WorkerId), Vector.empty)
+
+  // A cliff at x = 16 with a gap that a 2x2 building at `GapAnchor` closes. `FarAnchor` is on the other side.
+  private val GapAnchor: TileCoord = TileCoord(16, 20)
+  private val GapCenter: Vec2 = Vec2.fromInts(17, 21)
+
+  private def cliffRules(hasGap: Boolean): GameRules =
+    val map: StaticMap = StaticMap.fromBuilder(MapSize, MapSize): (x, y) =>
+      val isGap: Boolean = hasGap && y >= GapAnchor.y && y < GapAnchor.y + 2
+      if x == GapAnchor.x && !isGap then Tile.wallAt(0) else Tile.openAt(0)
+    rules.copy(map = map)
+  end cliffRules
+
+  private def withDepot(state: GameState, owner: PlayerId, at: Vec2, in: GameRules): GameState =
+    Reducer.applyDeltas(state, Vector(WorldDelta.SpawnEntity(depotKind, owner, at)), in)._1
+  end withDepot
+
+  private def issueIn(in: GameRules, state: GameState, payload: CommandPayload): (GameState, Vector[GameEvent]) =
+    Simulation.step(state, Vector(PlayerCommand(state.tick, player1, payload)), in)
+  end issueIn
+
+  private val Unreachable: GameEvent = GameEvent.SiteUnreachable(player1, FarAnchor)
+
+  test("a building site without a way to it is refused, and nothing is paid"):
+    val closed: GameRules = cliffRules(hasGap = false)
+    val open: GameRules = cliffRules(hasGap = true)
+    val gapClosed: GameState = withDepot(start(DepotCost), player1, GapCenter, open)
+    val walled: GameState = Simulation.step(gapClosed, Vector.empty, open)._1
+    Vector((closed, start(DepotCost)), (open, walled)).foreach: (in, state) =>
+      val (walking, _) = issueIn(in, state, order(move(10, 20)))
+      val (refused, events) = issueIn(in, walking, place())
+      assert(events.contains(Unreachable))
+      assertEquals(minerals(refused), DepotCost)
+      assertEquals(ordersOf(refused, WorkerId), Vector(move(10, 20)))
+    assertEquals(minerals(issueIn(open, start(DepotCost), place())._1), 0)
+
+  test("the way to a queued building starts where the orders before it end"):
+    val closed: GameRules = cliffRules(hasGap = false)
+    val (moving, _) = issueIn(closed, start(DepotCost), order(move(24, 20)))
+    val (queued, _) = issueIn(closed, moving, place(queued = true))
+    assertEquals(ordersOf(queued, WorkerId).size, 2)
+    val (_, events) = issueIn(closed, moving, place(anchor = TileCoord(8, 20), queued = true))
+    assert(events.contains(GameEvent.SiteUnreachable(player1, TileCoord(8, 20))))
+
+  test("a hidden building on the spot does not refuse the command, and the worker ends up idle with a refund"):
+    val hidden: GameState = withDepot(start(DepotCost), player2, Vec2.fromInts(21, 21), rules)
+    val depot: UnitSpec = rules.specOf(depotKind).get
+    assert(!Placement.canPlace(hidden, rules.map, depot, FarAnchor))
+    assert(PlayerKnowledge.canPlace(hidden, rules.map, depot, FarAnchor, player1), "Hidden building was revealed")
+    val (ordered, _) = issue(hidden, place())
+    assertEquals(minerals(ordered), 0)
+    val (end, events) = Simulation.runScript(ordered, rules, Map.empty, WalkTicks)
+    assert(events.contains(GameEvent.PlacementBlocked(player1, FarAnchor)))
+    assertEquals(minerals(end), DepotCost)
+    assertEquals(ordersOf(end, WorkerId), Vector.empty)
+    // Now that the worker sees the building, the same command is refused.
+    assert(issue(end, place())._2.contains(GameEvent.PlacementBlocked(player1, FarAnchor)))
+
+  test("a hidden building in the way is only discovered when the worker sees it"):
+    val open: GameRules = cliffRules(hasGap = true)
+    val hidden: GameState = withDepot(start(DepotCost), player2, GapCenter, open)
+    // Far from the gap, so that it starts out of sight.
+    val worker: EntityBase = hidden.entities(WorkerId.value)
+    val away: EntityBase = worker.copy(transform = worker.transform.copy(position = Vec2.fromInts(4, 4)))
+    val blind: GameState = Simulation
+      .step(
+        hidden.copy(entities = (hidden.entities - HelperId.value).updated(WorkerId.value, away)),
+        Vector.empty,
+        open,
+      )
+      ._1
+    assert(!blind.fogOfWar(player1.value).isPositionVisible(GapCenter), "The gap is in sight from the start")
+    val (ordered, orderEvents) = issueIn(open, blind, place())
+    assert(!orderEvents.contains(Unreachable), "The refusal reveals the building")
+    assertEquals(minerals(ordered), 0)
+
+    val states: Vector[GameState] =
+      Vector.iterate(ordered, 300)(state => Simulation.step(state, Vector.empty, open)._1)
+    val gaveUp: Int = states.indexWhere(state => ordersOf(state, WorkerId).isEmpty)
+    assert(gaveUp > 0, "The worker never gave up")
+    assert(states(gaveUp).fogOfWar(player1.value).isPositionVisible(GapCenter), "Gave up before seeing why")
+    assertEquals(minerals(states.last), DepotCost)
+    assertEquals(ordersOf(states.last, WorkerId), Vector.empty)
+
+  test("a worker gives up when the way is closed while it walks, and goes on to its queued orders"):
+    val open: GameRules = cliffRules(hasGap = true)
+    val (ordered, _) = issueIn(open, start(DepotCost), place())
+    val (queued, _) = issueIn(open, ordered, order(move(4, 4), queued = true))
+    val closed: GameState = withDepot(queued, player1, GapCenter, open)
+    val (end, events) = Simulation.runScript(closed, open, Map.empty, 10L)
+    assertEquals(events.count(_.tag == GameEvent.SiteUnreachableTag), 1)
+    assertEquals(minerals(end), DepotCost)
+    assertEquals(ordersOf(end, WorkerId), Vector(move(4, 4)))
+
+  test("a paused building without a way to it cannot be resumed"):
+    val (halted, _) = issue(depotSite(), CommandPayload.HaltConstruction(Vector(WorkerId)))
+    val resume: CommandPayload = order(UnitOrder.Construct(SiteId), worker = HelperId)
+    val (_, events) = issueIn(cliffRules(hasGap = false), after(halted, 1), resume)
+    assert(events.contains(Unreachable))
 
   test("the money of a replaced building can be spent on the new one, and repeating a command costs nothing extra"):
     val (ordered, _) = issue(start(DepotCost), place())

@@ -702,7 +702,7 @@ object Reducer:
     setFootprint(blocked, map, anchor, footprint, block = true)
   end markFootprint
 
-  private def clearFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
+  private[sim] def clearFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
     setFootprint(blocked, map, anchor, footprint, block = false)
   end clearFootprint
 

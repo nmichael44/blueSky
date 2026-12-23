@@ -196,7 +196,8 @@ object MovementPhase:
                     case Some(site) if ConstructionPhase.isInReach(base, site) =>
                       workAlongWalls(rawId, base, site)
                     case Some(site) =>
-                      moveToward(rawId, base, site.center, base.transform.position.distanceSquaredTo(site.center))
+                      val target: Vec2 = siteWaypoint(base, site)
+                      moveToward(rawId, base, target, base.transform.position.distanceSquaredTo(target))
                     case None =>
                       idleSeparate(rawId, base)
 
@@ -291,6 +292,20 @@ object MovementPhase:
         else toTargetDistSq.sqrt
       applyStep(rawId, base, dir * stepLen)
     end moveToward
+
+    /** Where a worker heads on its way to a site: the site itself, unless the flow field has no way there. It then
+      * follows the way its player knows of, until it sees what is blocking it.
+      */
+    private def siteWaypoint(base: EntityBase, site: ConstructionPhase.Site): Vec2 =
+      val pos: Vec2 = base.transform.position
+      val tile: TileCoord = rules.map.worldToTile(pos)
+      val goalTile: TileCoord = rules.map.worldToTile(site.center)
+      val hasRoute: Boolean =
+        tile == goalTile || flowFields.get(goalTile).exists(_.nextTileFrom(tile).isDefined)
+      if hasRoute then site.center
+      else
+        PlayerKnowledge.nextTileTo(state, rules.map, base.owner, pos, site).fold(site.center)(rules.map.tileCenter)
+    end siteWaypoint
 
     /** Walks slowly around the building, without making way for others. */
     private def workAlongWalls(rawId: Int, base: EntityBase, site: ConstructionPhase.Site): Unit =

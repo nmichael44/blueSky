@@ -201,6 +201,10 @@ enum GameEvent(val tag: Int):
     refundedMinerals: Int,
     refundedGas: Int,
   ) extends GameEvent(GameEvent.ConstructionCancelledTag)
+
+  /** No way leads to the building site at `anchor`, as far as the player knows. */
+  case SiteUnreachable(playerId: PlayerId, anchor: TileCoord)
+      extends GameEvent(GameEvent.SiteUnreachableTag)
 end GameEvent
 
 object GameEvent:
@@ -220,4 +224,5 @@ object GameEvent:
   inline val CommandRejectedTag = 13
   inline val ProductionCancelledTag = 14
   inline val ConstructionCancelledTag = 15
+  inline val SiteUnreachableTag = 16
 end GameEvent
