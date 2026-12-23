@@ -215,13 +215,7 @@ object StateHash:
       int(if value then 1 else 0)
     end bool
 
-    def string(value: String): Unit =
-      int(value.length)
-      var i: Int = 0
-      while i < value.length do
-        int(value.charAt(i).toInt)
-        i += 1
-    end string
+    def string(value: String): Unit = int(value.hashCode)
 
     def fixed(value: Fixed): Unit = long(value.raw)
 
