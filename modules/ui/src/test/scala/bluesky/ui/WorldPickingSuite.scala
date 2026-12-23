@@ -32,7 +32,7 @@ final class WorldPickingSuite extends FunSuite:
       4 -> EntityBase(UnitSpec.Resource, PlayerId.Neutral, Transform(Vec2.fromInts(14, 4), Fixed.Zero, Fixed.Half)),
       5 -> EntityBase(barracksSpec, player1, Transform(Vec2.fromInts(5, 5), Fixed.Zero, Fixed.fromInt(2))),
     )
-    val resources: IntMap[ResourceNode] = IntMap(4 -> ResourceNode(ResourceKind.Minerals, 1500))
+    val resources: IntMap[ResourceNode] = IntMap(4 -> ResourceNode(ResourceKind.Minerals, 1500, refineryId = None))
     GameState.initial(1L, Vector.empty).copy(entities = entities, resources = resources)
   end stateWithEntities
 
@@ -84,6 +84,47 @@ final class WorldPickingSuite extends FunSuite:
     val (rx, ry) = cam.worldToScreen(14.0, 4.0)
     assertEquals(WorldPicking.findResourceAtScreen(rx, ry, cam, state), Some(EntityId(4)))
     assertEquals(WorldPicking.findResourceAtScreen(ex, ey, cam, state), None)
+
+  test("gather targets are minerals, and gas only by clicking the player's own finished refinery"):
+    val refinerySpec: UnitSpec = UnitSpec(
+      UnitKinds.Refinery,
+      "Refinery",
+      Fixed.fromInt(300),
+      Fixed.Zero,
+      Fixed.fromRatio(3L, 2L),
+      0,
+      MovementLayer.Ground,
+      footprintTiles = 3,
+      isRefinery = true,
+    )
+    val geyserAt: Transform = Transform(Vec2.fromInts(10, 8), Fixed.Zero, Fixed.Half)
+    val refinery: EntityBase = EntityBase(refinerySpec, player1, geyserAt.copy(radius = refinerySpec.radius))
+    val base: GameState = stateWithEntities()
+    val bare: GameState = base.copy(
+      entities = base.entities.updated(6, EntityBase(UnitSpec.Resource, PlayerId.Neutral, geyserAt)),
+      resources = base.resources.updated(6, ResourceNode(ResourceKind.Gas, 2000, refineryId = None)),
+    )
+    def withRefinery(owner: PlayerId): GameState = bare.copy(
+      entities = bare.entities.updated(7, refinery.copy(owner = owner)),
+      resources = bare.resources.updated(6, ResourceNode(ResourceKind.Gas, 2000, refineryId = Some(EntityId(7)))),
+    )
+    end withRefinery
+    val built: GameState = withRefinery(player1)
+    val unfinished: GameState =
+      built.copy(underConstruction = IntMap(7 -> ConstructionState(5, 10, TileCoord(9, 7), None)))
+
+    val center: ScreenPoint = cam.project(10.0, 8.0, BodyHeight.center(refinery))
+    // Near the edge of the refinery, well outside the geyser itself
+    val edgeX: Double = center.x + 1.4 * center.pixelsPerTile
+    def gasAt(sx: Double, state: GameState): Option[EntityId] =
+      WorldPicking.findGatherTargetAtScreen(sx, center.y, cam, state, player1)
+    end gasAt
+    assertEquals(gasAt(center.x, built), Some(EntityId(6)))
+    assertEquals(gasAt(edgeX, built), Some(EntityId(6)))
+    Vector(bare, unfinished, withRefinery(player2)).foreach(state => assertEquals(gasAt(center.x, state), None))
+
+    val (mx, my) = cam.worldToScreen(14.0, 4.0)
+    assertEquals(WorldPicking.findGatherTargetAtScreen(mx, my, cam, bare, player1), Some(EntityId(4)))
 
   test("doubleToFixed and formatNetBadge produce deterministic conversions and labels"):
     assertEquals(WorldPicking.doubleToFixed(2.5), Fixed.fromInt(2) + Fixed.Half)

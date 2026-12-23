@@ -1,7 +1,7 @@
 """Renders the style-test scene from the generated .glb files, seen from the planned RTS camera.
 
 Usage: blender --background --python style_preview.py -- <asset-dir> <output.png> <view>
-Views: battle, tank, tank_rear, base, base_rear, resources, roster, marine, rifle.
+Views: battle, tank, tank_rear, base, base_rear, resources, refinery, roster, marine, rifle.
 The terrain here is a quick stand-in; the game generates its own in 7b.
 """
 
@@ -160,6 +160,12 @@ elif view == "resources":
         place(name, "blue", -2.5 + i * 1.65, 0.1 * (i % 2), 0.0, 0.0)
     place("gas_geyser", "blue", 2.55, 0.0, 0.0, 0.0)
     camera((0.05, 0.0, 0.35), 11.5, math.radians(36))
+elif view == "refinery":
+    place("refinery", "blue", -1.8, 0.0, 0.0, 0.0)
+    place("refinery", "red", 1.8, 0.0, 0.0, math.radians(180))
+    place("gas_geyser", "blue", 4.6, 0.0, 0.0, 0.0)
+    place("worker", "blue", -1.2, -2.0, 0.0, math.radians(90))
+    camera((0.9, 0.0, 0.4), 12.0, math.radians(42))
 elif view == "roster":
     for name, x, y, turn in (("barracks", -3.2, 0.6, -35), ("factory", 0.4, 0.6, -35), ("supply_depot", 3.4, 0.9, -35),
                              ("worker", -1.6, -2.1, -40), ("worker", -0.7, -2.2, 140), ("scout", 1.0, -2.1, -40),

@@ -52,12 +52,14 @@ object CommandCard:
   inline val PanelPadding = 10.0
   inline val HeaderHeight = 22.0
   inline val PanelMargin = 12.0
+  private inline val RefinerySnapTiles = 3.0
 
   private val SlotHotkeys: Vector[(UiKey, String)] = Vector(
     (UiKey.Q, UiKey.Q.label),
     (UiKey.W, UiKey.W.label),
     (UiKey.E, UiKey.E.label),
     (UiKey.R, UiKey.R.label),
+    (UiKey.T, UiKey.T.label),
   )
 
   val PanelWidth: Double = PanelPadding * 2.0 + Columns * ButtonWidth + (Columns - 1) * ButtonGap
@@ -84,6 +86,24 @@ object CommandCard:
     val offset: Double = footprintTiles.toDouble * 0.5 - 0.5
     TileCoord(math.floor(worldX - offset).toInt, math.floor(worldY - offset).toInt)
   end placementAnchorFor
+
+  /** The top-left tile where `spec` would be built for a cursor at `(worldX, worldY)`. Refineries snap to the nearest
+    * geyser close to the cursor.
+    */
+  def placementAnchor(state: GameState, spec: UnitSpec, worldX: Double, worldY: Double): TileCoord =
+    val (centerX, centerY) =
+      if !spec.isRefinery then (worldX, worldY)
+      else
+        state.resources.iterator
+          .collect:
+            case (id, node) if node.kind == ResourceKind.Gas => state.entities.get(id).map(_.transform.position)
+          .flatten
+          .map(pos => (pos.x.toDouble, pos.y.toDouble))
+          .filter((x, y) => math.hypot(x - worldX, y - worldY) <= RefinerySnapTiles)
+          .minByOption((x, y) => math.hypot(x - worldX, y - worldY))
+          .getOrElse((worldX, worldY))
+    placementAnchorFor(centerX, centerY, spec.footprintTiles)
+  end placementAnchor
 
   /** Computes context-sensitive Command Card buttons and header label for the current selection. */
   def buttonsFor(

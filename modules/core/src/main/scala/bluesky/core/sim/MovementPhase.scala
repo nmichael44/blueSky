@@ -478,9 +478,14 @@ object MovementPhase:
             val slideY: Vec2 = map.clampToBounds(Vec2(origin.x, origin.y + delta.y), radius)
             if !delta.y.isZero && canOccupy(slideY, radius, map, dynamicBlocked) then slideY
             else if !canOccupy(origin, radius, map, dynamicBlocked) then
+              // A unit standing where a building was placed is inside it, and may walk through it to get out.
+              val originTile: TileCoord = map.worldToTile(origin)
               val targetTile: TileCoord = map.worldToTile(fullTarget)
-              if !isTileBlocked(targetTile.x, targetTile.y, map, dynamicBlocked) then fullTarget
-              else origin
+              val isInsideBuilding: Boolean = dynamicBlocked.contains(map.indexOf(originTile.x, originTile.y))
+              val canStepOut: Boolean =
+                if isInsideBuilding then map.isWalkable(targetTile.x, targetTile.y)
+                else !isTileBlocked(targetTile.x, targetTile.y, map, dynamicBlocked)
+              if canStepOut then fullTarget else origin
             else
               wallSlide(origin, fullTarget, delta, radius, map, dynamicBlocked)
       case other =>

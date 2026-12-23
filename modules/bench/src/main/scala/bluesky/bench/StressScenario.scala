@@ -1,6 +1,6 @@
 package bluesky.bench
 
-import bluesky.core.math.Vec2
+import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.sim.*
@@ -48,9 +48,9 @@ object StressScenario:
   private inline val P1MineralX = 8
   private inline val P2MineralX = 152
   private inline val P1GasX = 10
-  private inline val P2GasX = 150
+  private inline val P2GasX = 149
   private inline val GasTopY = 70
-  private inline val GasBottomY = 90
+  private inline val GasBottomY = 89
   private inline val P1WorkerX = 11
   private inline val P2WorkerX = 148
   private inline val WorkerCols = 2
@@ -92,6 +92,7 @@ object StressScenario:
   private val barracksKind: UnitKindId = UnitKinds.Barracks
   private val depotKind: UnitKindId = UnitKinds.SupplyDepot
   private val factoryKind: UnitKindId = UnitKinds.Factory
+  private val refineryKind: UnitKindId = UnitKinds.Refinery
 
   private val LaneCentersY: IArray[Int] = IArray(24, 60, 100, 136)
   private val BarracksYOffsets: IArray[Int] = IArray(68, 74, 86, 92)
@@ -206,30 +207,19 @@ object StressScenario:
         CommandPayload.SpawnResourceNode(ResourceKind.Minerals, Vec2.fromInts(P2MineralX, y), MineralPatchAmount),
       )
 
-    builder += PlayerCommand(
-      Tick.Zero,
-      PlayerId.Neutral,
-      CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(P1GasX, GasTopY), GasGeyserAmount),
-    )
-    builder += PlayerCommand(
-      Tick.Zero,
-      PlayerId.Neutral,
-      CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(P1GasX, GasBottomY), GasGeyserAmount),
-    )
-    builder += PlayerCommand(
-      Tick.Zero,
-      PlayerId.Neutral,
-      CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(P2GasX, GasTopY), GasGeyserAmount),
-    )
-    builder += PlayerCommand(
-      Tick.Zero,
-      PlayerId.Neutral,
-      CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(P2GasX, GasBottomY), GasGeyserAmount),
-    )
+    for
+      gasX <- Vector(P1GasX, P2GasX)
+      gasY <- Vector(GasTopY, GasBottomY)
+    do
+      builder += PlayerCommand(
+        Tick.Zero,
+        PlayerId.Neutral,
+        CommandPayload.SpawnResourceNode(ResourceKind.Gas, tileCenter(gasX, gasY), GasGeyserAmount),
+      )
 
-    // Base infrastructure (Command Base, 4 Barracks, 2 Factories, 2 Supply Depots per player)
-    appendBaseInfrastructure(builder, Player1, P1BaseX, P1BarracksX, P1FactoryX, P1DepotX)
-    appendBaseInfrastructure(builder, Player2, P2BaseX, P2BarracksX, P2FactoryX, P2DepotX)
+    // Base infrastructure (Command Base, 4 Barracks, 2 Factories, 2 Supply Depots, 2 Refineries per player)
+    appendBaseInfrastructure(builder, Player1, P1BaseX, P1BarracksX, P1FactoryX, P1DepotX, P1GasX)
+    appendBaseInfrastructure(builder, Player2, P2BaseX, P2BarracksX, P2FactoryX, P2DepotX, P2GasX)
 
     // 24 Workers per player positioned between base and mineral/gas line
     appendWorkers(builder, Player1, P1WorkerX)
@@ -241,6 +231,10 @@ object StressScenario:
     builder.result()
   end buildSpawnCommands
 
+  private def tileCenter(tileX: Int, tileY: Int): Vec2 =
+    Vec2(Fixed.fromInt(tileX) + Fixed.Half, Fixed.fromInt(tileY) + Fixed.Half)
+  end tileCenter
+
   private def appendBaseInfrastructure(
     builder: scala.collection.mutable.Builder[PlayerCommand, Vector[PlayerCommand]],
     owner: PlayerId,
@@ -248,6 +242,7 @@ object StressScenario:
     barracksX: Int,
     factoryX: Int,
     depotX: Int,
+    gasX: Int,
   ): Unit =
     builder += PlayerCommand(Tick.Zero, owner, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(baseX, BaseY)))
     for i <- Zero until BarracksYOffsets.length do
@@ -259,6 +254,8 @@ object StressScenario:
     for i <- Zero until DepotYOffsets.length do
       val y: Int = DepotYOffsets(i)
       builder += PlayerCommand(Tick.Zero, owner, CommandPayload.SpawnUnit(depotKind, Vec2.fromInts(depotX, y)))
+    Vector(GasTopY, GasBottomY).foreach: y =>
+      builder += PlayerCommand(Tick.Zero, owner, CommandPayload.SpawnUnit(refineryKind, tileCenter(gasX, y)))
   end appendBaseInfrastructure
 
   private def appendWorkers(
@@ -511,7 +508,7 @@ object StressScenario:
           case (Some(workerId), Some(spec))
               if budgetMinerals >= spec.mineralCost &&
                 budgetGas >= spec.gasCost &&
-                Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, spec.footprintTiles) =>
+                Placement.canPlace(state, rules.map, spec, anchor) =>
             cmds += PlayerCommand(state.tick, owner, CommandPayload.PlaceBuilding(workerId, buildKind, anchor))
           case _ => ()
   end appendPlayerMacroAndMicro

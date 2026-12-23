@@ -1,6 +1,7 @@
 package bluesky.core.world
 
 import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.math.HashCodes.HashPrime
 import bluesky.core.model.{ EntityBase, MovementLayer, PlayerId }
 import scala.collection.immutable.IntMap
 
@@ -55,7 +56,6 @@ object VisionGrid:
   val Unexplored: Byte = 0
   val Shroud: Byte = 1
   val Visible: Byte = 2
-  private inline val HashPrime = 31
   private inline val MaxStandardSightRadius = 16
 
   private val StandardRowHalfWidths: IArray[IArray[Int]] =

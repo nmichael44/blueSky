@@ -19,6 +19,7 @@ final class SpriteKindSuite extends FunSuite:
     assertEquals(SpriteKind.require(resolved, UnitKinds.Barracks), SpriteKind.Barracks)
     assertEquals(SpriteKind.require(resolved, UnitKinds.SupplyDepot), SpriteKind.SupplyDepot)
     assertEquals(SpriteKind.require(resolved, UnitKinds.Factory), SpriteKind.Factory)
+    assertEquals(SpriteKind.require(resolved, UnitKinds.Refinery), SpriteKind.Refinery)
 
   test("SpriteKind resolution ignores display names completely"):
     val renamedTank: UnitSpec = UnitSpec(

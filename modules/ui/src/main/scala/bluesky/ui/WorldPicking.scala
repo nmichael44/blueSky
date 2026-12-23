@@ -83,6 +83,23 @@ object WorldPicking:
     closest(resourceNodes(state), screenDistance(sx, sy, camera))
   end findResourceAtScreen
 
+  /** Returns the closest node under screen coordinate `(sx, sy)` that workers of `player` can harvest. Gas is picked by
+    * clicking anywhere on its refinery.
+    */
+  def findGatherTargetAtScreen(
+    sx: Double,
+    sy: Double,
+    camera: Camera,
+    state: GameState,
+    player: PlayerId,
+  ): Option[EntityId] =
+    val targets: Iterator[(Int, EntityBase)] =
+      state.resources.iterator
+        .filter((id, _) => state.isHarvestableBy(player, EntityId(id)))
+        .flatMap((id, node) => state.entityOf(node.refineryId.getOrElse(EntityId(id))).map(id -> _))
+    closest(targets, screenDistance(sx, sy, camera))
+  end findGatherTargetAtScreen
+
   private def visibleEnemies(
     state: GameState,
     player: PlayerId,

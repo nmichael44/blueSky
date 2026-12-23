@@ -10,4 +10,5 @@ object UnitKinds:
   val Barracks: UnitKindId = UnitKindId(5)
   val SupplyDepot: UnitKindId = UnitKindId(6)
   val Factory: UnitKindId = UnitKindId(7)
+  val Refinery: UnitKindId = UnitKindId(8)
 end UnitKinds

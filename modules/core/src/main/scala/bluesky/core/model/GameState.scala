@@ -39,6 +39,18 @@ final case class GameState(
     entities.exists: (rawId, base) =>
       base.owner == owner && base.kind == kind && !underConstruction.contains(rawId)
   end hasCompletedBuilding
+
+  /** Whether workers of `player` can harvest from this node: it has not run out and, if it is a geyser, a completed
+    * refinery of `player` stands on it.
+    */
+  def isHarvestableBy(player: PlayerId, nodeId: EntityId): Boolean =
+    resources.get(nodeId.value).exists: node =>
+      !node.isDepleted && (
+        node.kind == ResourceKind.Minerals ||
+          node.refineryId.exists: refineryId =>
+            !underConstruction.contains(refineryId.value) && entityOf(refineryId).exists(_.owner == player)
+      )
+  end isHarvestableBy
 end GameState
 
 object GameState:

@@ -1,8 +1,8 @@
 package bluesky.core.scenario
 
 import bluesky.core.math.Vec2
-import bluesky.core.model.{ GameState, PlayerId }
-import bluesky.core.sim.{ Simulation, StateHash }
+import bluesky.core.model.*
+import bluesky.core.sim.{ Placement, Simulation, StateHash }
 import munit.FunSuite
 
 final class ScenarioRegistrySuite extends FunSuite:
@@ -67,5 +67,19 @@ final class ScenarioRegistrySuite extends FunSuite:
         assertEquals(targets(initial), Vector.fill(4)(middlePatch))
         val (later, _) = Simulation.runScript(initial, Skirmish80x56.rules, Map.empty, 40L)
         assert(targets(later).distinct.size > 1, s"Workers did not fan out: ${targets(later)}")
+
+  test("a refinery fits on every Skirmish80x56 geyser"):
+    val initial: GameState = Skirmish80x56.buildInitialState(SampleSeed)
+    val refinery: UnitSpec = Skirmish80x56.rules.specOf(UnitKinds.Refinery).get
+    val geysers: Vector[Vec2] = initial.resources.iterator
+      .collect { case (id, node) if node.kind == ResourceKind.Gas => initial.entities(id).transform.position }
+      .toVector
+    assertEquals(geysers.size, 8)
+    geysers.foreach: at =>
+      val anchor: TileCoord = TileCoord(at.x.floorInt - 1, at.y.floorInt - 1)
+      assert(
+        Placement.canPlace(initial, Skirmish80x56.rules.map, refinery, anchor),
+        s"No room at (${at.x.toDouble}, ${at.y.toDouble})",
+      )
 
 end ScenarioRegistrySuite

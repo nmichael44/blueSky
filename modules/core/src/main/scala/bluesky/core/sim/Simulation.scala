@@ -159,7 +159,7 @@ object CommandPhase:
                 else if p.order.tag == UnitOrder.GatherTag then
                   val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
                   val canGather: Boolean =
-                    base.spec.isWorker && state.resources.contains(gather.resourceId.value)
+                    base.spec.isWorker && state.isHarvestableBy(cmd.playerId, gather.resourceId)
                   if canGather then
                     val harvester: HarvesterState = HarvesterState(
                       resourceId = gather.resourceId,
@@ -472,7 +472,7 @@ object CommandPhase:
         else if availGas < buildingSpec.gasCost then
           events += GameEvent.InsufficientResources(playerId, ResourceKind.Gas)
           pendingBalances
-        else if !Reducer.canPlaceFootprint(state.dynamicBlocked, rules.map, anchor, buildingSpec.footprintTiles) then
+        else if !Placement.canPlace(state, rules.map, buildingSpec, anchor) then
           events += GameEvent.PlacementBlocked(playerId, anchor)
           pendingBalances
         else

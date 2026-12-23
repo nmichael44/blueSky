@@ -139,6 +139,17 @@ final class StateHashSuite extends FunSuite:
     assertNotEquals(StateHash.compute(patrolNoOrigin), StateHash.compute(holdState))
     assertNotEquals(StateHash.compute(patrolWithOrigin), StateHash.compute(patrolNoOrigin))
 
+  test("StateHash and rulesHash cover refineries"):
+    val geyser: ResourceNode = ResourceNode(ResourceKind.Gas, 100, refineryId = None)
+    def hashWith(node: ResourceNode): Long =
+      StateHash.compute(initialPair(Seed).copy(resources = IntMap(1 -> node)))
+    end hashWith
+    assertNotEquals(hashWith(geyser.copy(refineryId = Some(EntityId(2)))), hashWith(geyser))
+
+    val asRefinery: GameRules =
+      GameRules.fromSpecs(Seq(marineSpec.copy(isRefinery = true)), StaticMap.open(MapSize, MapSize))
+    assertNotEquals(StateHash.rulesHash(asRefinery), StateHash.rulesHash(baseRules))
+
   test("StateHash is independent of IntMap construction order"):
     val p1: PlayerState = PlayerState(player1, InitialMinerals, InitialGas, ZeroSupply, SupplyCap, 0)
     val p2: PlayerState = PlayerState(player2, InitialMinerals, InitialGas, ZeroSupply, SupplyCap, 0)

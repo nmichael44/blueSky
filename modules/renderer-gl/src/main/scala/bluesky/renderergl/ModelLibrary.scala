@@ -18,7 +18,8 @@ object ModelLibrary:
   inline val FirstMinerals = 8
   inline val MineralVariants = 3
   inline val GasGeyser = 11
-  inline val Count = 12
+  inline val Refinery = 12
+  inline val Count = 13
 
   private val FileNames: IArray[String] = IArray(
     "worker",
@@ -33,6 +34,7 @@ object ModelLibrary:
     "minerals_b",
     "minerals_c",
     "gas_geyser",
+    "refinery",
   )
 
   def modelFor(kind: SpriteKind): Int =
@@ -45,6 +47,7 @@ object ModelLibrary:
       case SpriteKind.BarracksTag      => Barracks
       case SpriteKind.SupplyDepotTag   => SupplyDepot
       case SpriteKind.FactoryTag       => Factory
+      case SpriteKind.RefineryTag      => Refinery
       case other                       => throw IllegalStateException(s"Unhandled SpriteKind tag: $other")
   end modelFor
 

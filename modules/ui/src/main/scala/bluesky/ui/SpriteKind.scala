@@ -13,6 +13,7 @@ enum SpriteKind(val tag: Int) derives CanEqual:
   case Barracks extends SpriteKind(SpriteKind.BarracksTag)
   case SupplyDepot extends SpriteKind(SpriteKind.SupplyDepotTag)
   case Factory extends SpriteKind(SpriteKind.FactoryTag)
+  case Refinery extends SpriteKind(SpriteKind.RefineryTag)
 end SpriteKind
 
 object SpriteKind:
@@ -24,6 +25,7 @@ object SpriteKind:
   inline val BarracksTag = 5
   inline val SupplyDepotTag = 6
   inline val FactoryTag = 7
+  inline val RefineryTag = 8
 
   /** Explicit `UnitKindId -> SpriteKind` catalog for BlueSky's built-in `UnitKinds`. */
   val DefaultCatalog: IntMap[SpriteKind] = IntMap(
@@ -35,6 +37,7 @@ object SpriteKind:
     UnitKinds.Barracks.value -> SpriteKind.Barracks,
     UnitKinds.SupplyDepot.value -> SpriteKind.SupplyDepot,
     UnitKinds.Factory.value -> SpriteKind.Factory,
+    UnitKinds.Refinery.value -> SpriteKind.Refinery,
   )
 
   /** Looks up the registered `SpriteKind` for `kind`, throwing immediately if unmapped. */

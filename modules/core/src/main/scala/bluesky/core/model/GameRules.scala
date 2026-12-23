@@ -1,6 +1,7 @@
 package bluesky.core.model
 
 import bluesky.core.math.Fixed
+import bluesky.core.math.HashCodes.HashPrime
 import bluesky.core.world.{ StaticMap, VisionGrid }
 import scala.collection.immutable.IntMap
 
@@ -31,6 +32,7 @@ final case class UnitSpec(
   sightRange: Fixed,
   visionElevationBonus: Int,
   isResource: Boolean,
+  isRefinery: Boolean,
   sightMask: IArray[Int],
 ) derives CanEqual:
   val isBuilding: Boolean = footprintTiles > 0
@@ -65,43 +67,44 @@ final case class UnitSpec(
             sightRange == that.sightRange &&
             visionElevationBonus == that.visionElevationBonus &&
             isResource == that.isResource &&
+            isRefinery == that.isRefinery &&
             sightMask.sameElements(that.sightMask)
         )
       case _ => false
   end equals
 
   override def hashCode(): Int =
-    var h: Int = UnitSpec.HashPrime
-    h = h * UnitSpec.HashPrime + kind.value
-    h = h * UnitSpec.HashPrime + name.hashCode()
-    h = h * UnitSpec.HashPrime + java.lang.Long.hashCode(maxHp.raw)
-    h = h * UnitSpec.HashPrime + java.lang.Long.hashCode(moveSpeed.raw)
-    h = h * UnitSpec.HashPrime + java.lang.Long.hashCode(radius.raw)
-    h = h * UnitSpec.HashPrime + supplyCost
-    h = h * UnitSpec.HashPrime + layer.tag
-    h = h * UnitSpec.HashPrime + mineralCost
-    h = h * UnitSpec.HashPrime + gasCost
-    h = h * UnitSpec.HashPrime + buildTicks
-    h = h * UnitSpec.HashPrime + supplyProvided
-    h = h * UnitSpec.HashPrime + footprintTiles
-    h = h * UnitSpec.HashPrime + java.lang.Boolean.hashCode(isDropoff)
-    h = h * UnitSpec.HashPrime + java.lang.Boolean.hashCode(isWorker)
-    h = h * UnitSpec.HashPrime + prerequisites.hashCode()
-    h = h * UnitSpec.HashPrime + trainableKinds.hashCode()
-    h = h * UnitSpec.HashPrime + weapon.hashCode()
-    h = h * UnitSpec.HashPrime + java.lang.Long.hashCode(sightRange.raw)
-    h = h * UnitSpec.HashPrime + visionElevationBonus
-    h = h * UnitSpec.HashPrime + java.lang.Boolean.hashCode(isResource)
+    var h: Int = HashPrime
+    h = h * HashPrime + kind.value
+    h = h * HashPrime + name.hashCode()
+    h = h * HashPrime + java.lang.Long.hashCode(maxHp.raw)
+    h = h * HashPrime + java.lang.Long.hashCode(moveSpeed.raw)
+    h = h * HashPrime + java.lang.Long.hashCode(radius.raw)
+    h = h * HashPrime + supplyCost
+    h = h * HashPrime + layer.tag
+    h = h * HashPrime + mineralCost
+    h = h * HashPrime + gasCost
+    h = h * HashPrime + buildTicks
+    h = h * HashPrime + supplyProvided
+    h = h * HashPrime + footprintTiles
+    h = h * HashPrime + java.lang.Boolean.hashCode(isDropoff)
+    h = h * HashPrime + java.lang.Boolean.hashCode(isWorker)
+    h = h * HashPrime + prerequisites.hashCode()
+    h = h * HashPrime + trainableKinds.hashCode()
+    h = h * HashPrime + weapon.hashCode()
+    h = h * HashPrime + java.lang.Long.hashCode(sightRange.raw)
+    h = h * HashPrime + visionElevationBonus
+    h = h * HashPrime + java.lang.Boolean.hashCode(isResource)
+    h = h * HashPrime + java.lang.Boolean.hashCode(isRefinery)
     var i: Int = 0
     while i < sightMask.length do
-      h = h * UnitSpec.HashPrime + sightMask(i)
+      h = h * HashPrime + sightMask(i)
       i += 1
     h
   end hashCode
 end UnitSpec
 
 object UnitSpec:
-  private inline val HashPrime = 31
   private inline val ResourceUnitKindId = -1
   private inline val ResourceRadiusNum = 3L
   private inline val ResourceRadiusDen = 5L
@@ -143,6 +146,7 @@ object UnitSpec:
     sightRange: Fixed = Fixed.fromInt(8),
     visionElevationBonus: Int = 0,
     isResource: Boolean = false,
+    isRefinery: Boolean = false,
   ): UnitSpec =
     new UnitSpec(
       kind = kind,
@@ -165,6 +169,7 @@ object UnitSpec:
       sightRange = sightRange,
       visionElevationBonus = visionElevationBonus,
       isResource = isResource,
+      isRefinery = isRefinery,
       sightMask = VisionGrid.rowHalfWidthsFor(sightRange),
     )
   end apply

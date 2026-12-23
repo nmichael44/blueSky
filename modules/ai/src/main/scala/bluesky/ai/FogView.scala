@@ -1,6 +1,6 @@
 package bluesky.ai
 
-import bluesky.core.model.{ EntityBase, EntityId, GameState, PlayerId, PlayerState }
+import bluesky.core.model.{ EntityBase, EntityId, GameState, PlayerId, PlayerState, ResourceNode }
 import bluesky.core.world.VisionGrid
 import scala.collection.immutable.IntMap
 
@@ -23,6 +23,10 @@ object FogView:
             else
               val visible: Vector[EntityId] = playerDropoffs.filter(id => visibleEntities.contains(id.value))
               if visible.isEmpty then None else Some(ownerId -> visible)
+        // A geyser must not give away a refinery that the player cannot see.
+        val visibleResources: IntMap[ResourceNode] =
+          state.resources.map: (id, node) =>
+            id -> node.copy(refineryId = node.refineryId.filter(refinery => visibleEntities.contains(refinery.value)))
         val visiblePlayers: IntMap[PlayerState] =
           state.players.map: (ownerId, player) =>
             if ownerId == playerId.value then ownerId -> player
@@ -33,6 +37,7 @@ object FogView:
           vitals = state.vitals.filter((id, _) => visibleEntities.contains(id)),
           velocities = state.velocities.filter((id, _) => visibleEntities.contains(id)),
           orders = state.orders.filter((id, _) => visibleEntities.contains(id)),
+          resources = visibleResources,
           dropoffs = visibleDropoffs,
         )
   end forPlayer
