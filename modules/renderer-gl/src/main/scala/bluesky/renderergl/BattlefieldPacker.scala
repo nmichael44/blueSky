@@ -94,8 +94,10 @@ object BattlefieldPacker:
     ground.clear()
     models.clear()
     val state: GameState = frame.current
+    val inFog: IntMap[RememberedBuilding] =
+      if visionOpt.isDefined then PlayerKnowledge.buildingsInFog(state, controlledPlayer) else IntMap.empty
 
-    packResources(models, state, controlledPlayer, visionOpt)
+    packResources(models, state, controlledPlayer, visionOpt, inFog)
     packBuildings(
       ground,
       models,
@@ -108,6 +110,7 @@ object BattlefieldPacker:
       selected,
       timeSeconds,
     )
+    packRememberedBuildings(models, spriteKinds, inFog)
     packPlacementPreview(ground, models, state, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorWorld)
     packPlannedBuildings(models, state, rules, spriteKinds, controlledPlayer)
     packOrderLines(ground, frame, rules, controlledPlayer, visionOpt, alpha, selected, timeSeconds)
@@ -158,16 +161,18 @@ object BattlefieldPacker:
     state: GameState,
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
+    inFog: IntMap[RememberedBuilding],
   ): Unit =
-    // A finished refinery replaces the geyser under it, but one hidden by the fog of war must not give itself away.
-    def isCovered(node: ResourceNode): Boolean =
+    // A finished refinery replaces the geyser under it, but one in the fog of war only as the player remembers it.
+    def isCovered(node: ResourceNode, geyser: EntityBase): Boolean =
       node.refineryId.exists: refineryId =>
         !state.underConstruction.contains(refineryId.value) &&
           state.entityOf(refineryId).exists(isVisibleTo(_, controlledPlayer, visionOpt))
+      || PlayerKnowledge.refineryAt(inFog, geyser.transform.position).exists((_, seen) => seen.construction.isEmpty)
     end isCovered
 
     state.resources.foreach: (rawId, resNode) =>
-      state.entities.get(rawId).filterNot(_ => isCovered(resNode)).foreach: base =>
+      state.entities.get(rawId).filterNot(isCovered(resNode, _)).foreach: base =>
         val ratio: Float = Math.clamp(resNode.remaining.toFloat / MaxResourceAmount, 0.0f, 1.0f)
         models.push(
           model = ModelLibrary.modelForResource(resNode.kind, rawId),
@@ -205,22 +210,8 @@ object BattlefieldPacker:
         val kind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
         val halfSide: Float = spec.footprintTiles.toFloat * 0.5f
         val isSelected: Boolean = selected.contains(EntityId(rawId))
-        val built: Float = state.underConstruction.get(rawId) match
-          case Some(c) if c.totalTicks > 0 => 1.0f - c.ticksRemaining.toFloat / c.totalTicks.toFloat
-          case _                           => FullyBuilt
-
-        models.push(
-          model = ModelLibrary.modelFor(kind),
-          x = wx,
-          y = wy,
-          z = 0.0f,
-          scale = 1.0f,
-          team = teamColor(base.owner),
-          opacity = 1.0f,
-          heading = buildingHeading(base.owner),
-          partYaw = if built < FullyBuilt then Rotation.Unturned else radarYaw,
-          built = built,
-        )
+        val built: Float = builtShare(state.underConstruction.get(rawId))
+        packBuildingModel(models, kind, base, built, if built < FullyBuilt then Rotation.Unturned else radarYaw)
 
         if isSelected then
           val pad: Float = halfSide + SelectionExpandTiles
@@ -252,6 +243,44 @@ object BattlefieldPacker:
               if item.totalTicks > 0 then 1.0f - (item.ticksRemaining.toFloat / item.totalTicks.toFloat) else 1.0f
             packBar(overlay, barAt, 1, barWidth, done, ProductionColor)
   end packBuildings
+
+  /** Draws enemy buildings in the fog of war as last seen, standing still and without bars, which would be outdated. */
+  private def packRememberedBuildings(
+    models: ModelBatches,
+    spriteKinds: IntMap[SpriteKind],
+    inFog: IntMap[RememberedBuilding],
+  ): Unit =
+    inFog.valuesIterator.foreach: remembered =>
+      val kind: SpriteKind = SpriteKind.require(spriteKinds, remembered.base.kind)
+      packBuildingModel(models, kind, remembered.base, builtShare(remembered.construction), Rotation.Unturned)
+  end packRememberedBuildings
+
+  private def packBuildingModel(
+    models: ModelBatches,
+    kind: SpriteKind,
+    base: EntityBase,
+    built: Float,
+    partYaw: Rotation,
+  ): Unit =
+    models.push(
+      model = ModelLibrary.modelFor(kind),
+      x = base.transform.position.x.toFloat,
+      y = base.transform.position.y.toFloat,
+      z = 0.0f,
+      scale = 1.0f,
+      team = teamColor(base.owner),
+      opacity = 1.0f,
+      heading = buildingHeading(base.owner),
+      partYaw = partYaw,
+      built = built,
+    )
+  end packBuildingModel
+
+  private def builtShare(construction: Option[ConstructionState]): Float =
+    construction match
+      case Some(c) if c.totalTicks > 0 => 1.0f - c.ticksRemaining.toFloat / c.totalTicks.toFloat
+      case _                           => FullyBuilt
+  end builtShare
 
   private def packPlacementPreview(
     ground: InstanceBatch,

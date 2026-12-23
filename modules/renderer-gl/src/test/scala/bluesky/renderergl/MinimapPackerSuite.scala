@@ -1,10 +1,11 @@
 package bluesky.renderergl
 
-import bluesky.core.model.{ GameState, PlayerId }
+import bluesky.core.model.{ GameState, PlayerId, RememberedBuilding }
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.world.VisionGrid
 import bluesky.ui.{ Camera, Minimap, MinimapRect, Viewport }
 import munit.FunSuite
+import scala.collection.immutable.IntMap
 
 final class MinimapPackerSuite extends FunSuite:
 
@@ -42,6 +43,15 @@ final class MinimapPackerSuite extends FunSuite:
     assert(withFog.count > 0)
     // Without Fog of War, P2's units & buildings across the map are also packed as blips
     assert(noFog.count > withFog.count)
+    // A building of P2 that P1 remembers is one more blip
+    val buildingId: Int =
+      state.entities.collectFirst { case (id, b) if b.owner == Skirmish80x56.Player2 && b.spec.isBuilding => id }.get
+    val seen: RememberedBuilding =
+      RememberedBuilding(state.entities(buildingId), state.vitals(buildingId), construction = None)
+    val remembering: GameState = state.copy(rememberedBuildings = IntMap(p1.value -> IntMap(buildingId -> seen)))
+    val withMemory: InstanceBatch = new InstanceBatch()
+    MinimapPacker.pack(withMemory, rect, cam, remembering, Skirmish80x56.rules, p1, visionOpt)
+    assertEquals(withMemory.count, withFog.count + 1)
     // Last packed instance is always an edge of the camera footprint outline
     val lastShapeIdx: Int = (withFog.count - 1) * InstanceBatch.FloatsPerInstance + 10
     assertEquals(withFog.rawFloatAt(lastShapeIdx).toInt, InstanceBatch.LineBeamShape)

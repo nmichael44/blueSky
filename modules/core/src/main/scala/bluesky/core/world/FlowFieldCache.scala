@@ -1,16 +1,15 @@
 package bluesky.core.world
 
-import bluesky.core.model.TileCoord
 import scala.collection.immutable.{ BitSet, IntMap }
 
-/** Pure immutable memoization cache of computed `FlowField`s keyed by packed goal tile index.
+/** Pure immutable memoization cache of one player's computed `FlowField`s, keyed by packed goal tile index.
   *
-  * Automatically invalidated whenever `GameState.obstacleVersion` advances (building placed or destroyed),
-  * and bounded to `MaxEntries` with deterministic eviction of oldest inactive entries.
-  * Excluded from `StateHash` because every cached entry is a pure function of `(StaticMap, dynamicBlocked, goal)`.
+  * All entries avoid the same `blocked` tiles, so they are only valid while the player knows of exactly these
+  * (`forBlocked`). Bounded to `MaxEntries` with deterministic eviction of oldest inactive entries.
+  * Excluded from `StateHash` because every cached entry is a pure function of `(StaticMap, blocked, goal)`.
   */
 final case class FlowFieldCache(
-  obstacleVersion: Int,
+  blocked: BitSet,
   fields: IntMap[FlowField],
   insertedTicks: IntMap[Long],
 ) derives CanEqual:
@@ -19,41 +18,34 @@ final case class FlowFieldCache(
   def size: Int = fields.size
   def isEmpty: Boolean = fields.isEmpty
 
-  def get(goalKey: Int, currentObstacleVersion: Int): Option[FlowField] =
-    if obstacleVersion == currentObstacleVersion then fields.get(goalKey)
-    else None
-  end get
+  def get(goalKey: Int): Option[FlowField] = fields.get(goalKey)
 
-  /** Stores newly computed flow fields for `currentObstacleVersion`, dropping stale versions and excess entries. */
+  /** This cache if its entries avoid exactly the `current` tiles, otherwise an empty one for them. */
+  def forBlocked(current: BitSet): FlowFieldCache =
+    if blocked == current then this else FlowFieldCache(current, IntMap.empty, IntMap.empty)
+  end forBlocked
+
+  /** Stores newly computed flow fields that avoid `blocked`, dropping excess entries. */
   def putAll(
-    currentObstacleVersion: Int,
     currentTick: Long,
-    computed: Vector[(TileCoord, FlowField)],
+    computed: Vector[FlowField],
     activeGoalKeys: Vector[Int],
     map: StaticMap,
   ): FlowFieldCache =
-    if computed.isEmpty && obstacleVersion == currentObstacleVersion then this
+    if computed.isEmpty then this
     else
-      val baseFields: IntMap[FlowField] =
-        if obstacleVersion == currentObstacleVersion then fields else IntMap.empty
-      val baseTicks: IntMap[Long] =
-        if obstacleVersion == currentObstacleVersion then insertedTicks else IntMap.empty
-
-      var updatedFields: IntMap[FlowField] = baseFields
-      var updatedTicks: IntMap[Long] = baseTicks
-      computed.foreach: (goal, field) =>
-        val key: Int = map.indexOf(goal.x, goal.y)
+      var updatedFields: IntMap[FlowField] = fields
+      var updatedTicks: IntMap[Long] = insertedTicks
+      computed.foreach: field =>
+        val key: Int = map.indexOf(field.goal.x, field.goal.y)
         updatedFields = updatedFields.updated(key, field)
         updatedTicks = updatedTicks.updated(key, currentTick)
 
-      if updatedFields.size <= MaxEntries then
-        FlowFieldCache(currentObstacleVersion, updatedFields, updatedTicks)
-      else
-        evictExcess(currentObstacleVersion, updatedFields, updatedTicks, activeGoalKeys)
+      if updatedFields.size <= MaxEntries then FlowFieldCache(blocked, updatedFields, updatedTicks)
+      else evictExcess(updatedFields, updatedTicks, activeGoalKeys)
   end putAll
 
   private def evictExcess(
-    version: Int,
     allFields: IntMap[FlowField],
     allTicks: IntMap[Long],
     activeGoalKeys: Vector[Int],
@@ -73,18 +65,17 @@ final case class FlowFieldCache(
       prunedFields = prunedFields - key
       prunedTicks = prunedTicks - key
 
-    FlowFieldCache(version, prunedFields, prunedTicks)
+    FlowFieldCache(blocked, prunedFields, prunedTicks)
   end evictExcess
 
 end FlowFieldCache
 
 object FlowFieldCache:
   inline val MaxEntries = 64
-  private inline val InitialObstacleVersion = -1
   private inline val DefaultTick = 0L
 
   val Empty: FlowFieldCache = FlowFieldCache(
-    obstacleVersion = InitialObstacleVersion,
+    blocked = BitSet.empty,
     fields = IntMap.empty,
     insertedTicks = IntMap.empty,
   )

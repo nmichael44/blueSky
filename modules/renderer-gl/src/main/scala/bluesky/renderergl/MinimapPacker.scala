@@ -1,10 +1,13 @@
 package bluesky.renderergl
 
-import bluesky.core.model.{ GameRules, GameState, PlayerId, ResourceKind }
+import bluesky.core.model.{ EntityBase, GameRules, GameState, PlayerId, ResourceKind }
+import bluesky.core.sim.PlayerKnowledge
 import bluesky.core.world.VisionGrid
 import bluesky.ui.{ Camera, Minimap, MinimapRect }
 
-/** Packs minimap blips (resources, visible buildings/units) and the camera viewport frame into an `InstanceBatch`. */
+/** Packs minimap blips (resources, visible units, visible or remembered buildings) and the camera viewport frame into
+  * an `InstanceBatch`.
+  */
 object MinimapPacker:
   private inline val UnitBlipHalfPx = 2.0f
   private inline val ResourceBlipHalfPx = 1.4f
@@ -30,8 +33,6 @@ object MinimapPacker:
     visionOpt: Option[VisionGrid],
   ): Unit =
     batch.clear()
-    val cellPx: Float = rect.pxPerTile.toFloat
-
     // Resource blips
     state.resources.foreach: (rawId, resNode) =>
       state.entities.get(rawId).foreach: base =>
@@ -63,33 +64,14 @@ object MinimapPacker:
         val visible: Boolean =
           !isHostile ||
             visionOpt.forall(_.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
-        if visible then
-          val (mx, my) = Minimap.worldToMinimap(
-            base.transform.position.x.toDouble,
-            base.transform.position.y.toDouble,
-            rect,
-          )
-          val col: Rgb = base.owner.value match
-            case 1 => Player1Color
-            case 2 => Player2Color
-            case _ => NeutralColor
-          val halfSize: Float =
-            if base.spec.isBuilding then math.max(MinBuildingHalfPx, base.spec.footprintTiles.toFloat * cellPx * 0.5f)
-            else UnitBlipHalfPx
-          batch.push(
-            mx.toFloat,
-            my.toFloat,
-            halfSize,
-            halfSize,
-            col.r,
-            col.g,
-            col.b,
-            1.0f,
-            0.0f,
-            InstanceBatch.SolidRectShape,
-            0.0f,
-            0.0f,
-          )
+        if visible then packBlip(batch, rect, base)
+
+    // Enemy buildings in the fog of war, as last seen
+    if visionOpt.isDefined then
+      PlayerKnowledge
+        .buildingsInFog(state, controlledPlayer)
+        .valuesIterator
+        .foreach(remembered => packBlip(batch, rect, remembered.base))
 
     // White outline of the ground the camera sees: a trapezoid, clipped to the map
     val outline: Vector[(Double, Double)] =
@@ -113,5 +95,35 @@ object MinimapPacker:
         0.0f,
       )
   end pack
+
+  private def packBlip(batch: InstanceBatch, rect: MinimapRect, base: EntityBase): Unit =
+    val (mx, my) = Minimap.worldToMinimap(
+      base.transform.position.x.toDouble,
+      base.transform.position.y.toDouble,
+      rect,
+    )
+    val col: Rgb = base.owner.value match
+      case 1 => Player1Color
+      case 2 => Player2Color
+      case _ => NeutralColor
+    val halfSize: Float =
+      if base.spec.isBuilding then
+        math.max(MinBuildingHalfPx, base.spec.footprintTiles.toFloat * rect.pxPerTile.toFloat * 0.5f)
+      else UnitBlipHalfPx
+    batch.push(
+      mx.toFloat,
+      my.toFloat,
+      halfSize,
+      halfSize,
+      col.r,
+      col.g,
+      col.b,
+      1.0f,
+      0.0f,
+      InstanceBatch.SolidRectShape,
+      0.0f,
+      0.0f,
+    )
+  end packBlip
 
 end MinimapPacker

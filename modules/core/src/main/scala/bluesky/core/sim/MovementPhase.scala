@@ -4,7 +4,7 @@ import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.world.{ FlowField, FlowFieldCache, StaticMap, VisionGrid }
 import scala.annotation.switch
-import scala.collection.immutable.BitSet
+import scala.collection.immutable.{ BitSet, IntMap }
 import scala.collection.mutable
 
 final case class MovementShardResult(
@@ -17,7 +17,27 @@ final case class MovementShardResult(
   acquiredTargets: AcquiredTargets,
 )
 
+/** How the ground units of one player get around: the tiles their player believes to be blocked, and the flow fields
+  * around them by goal.
+  */
+final case class PlayerRoutes(blocked: BitSet, fields: Map[TileCoord, FlowField])
+
+/** What it takes to get one player's routes: `cache` holds the flow fields that are still valid, `misses` are the goals
+  * without one.
+  */
+final case class RoutePlan(
+  rawPlayerId: Int,
+  goals: Vector[TileCoord],
+  cache: FlowFieldCache,
+  misses: Vector[TileCoord],
+)
+
+/** A flow field to compute. All requests of one player share the `passable` mask. */
+final case class FlowFieldRequest(rawPlayerId: Int, goal: TileCoord, passable: IArray[Boolean])
+
 /** Pure, shardable movement, flow-field steering, and local boids separation phase.
+  *
+  * Units find their way by what their player knows (`PlayerKnowledge`), and are stopped by what is really there.
   *
   * Exposes `collectGoals`, `runShard`, and `mergeShards` so `engine` can execute flow-field
   * generation and entity steering across all CPU cores via Cats Effect `Parallel` (`parTraverse`)
@@ -48,10 +68,9 @@ object MovementPhase:
   private val ClearanceMargin: Fixed = Fixed.fromRatio(ClearanceMarginNum, ClearanceMarginDen)
   private val OverlapNudgeUnit: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
 
-  /** Collects distinct destination tiles required by moving ground units in deterministic `(y, x)` order. */
-  def collectGoals(state: GameState, rules: GameRules): Vector[TileCoord] =
-    val seen = mutable.HashSet.empty[TileCoord]
-    val builder = Vector.newBuilder[TileCoord]
+  /** Collects the distinct destination tiles of each player's moving ground units, in deterministic `(y, x)` order. */
+  def collectGoals(state: GameState, rules: GameRules): IntMap[Vector[TileCoord]] =
+    val goals: mutable.HashMap[Int, mutable.HashSet[TileCoord]] = mutable.HashMap.empty
 
     state.orders.foreach: (rawId, queue) =>
       val targetOpt: Option[Vec2] = queue.current.flatMap: order =>
@@ -79,68 +98,79 @@ object MovementPhase:
           val isMovingGround: Boolean =
             base.spec.moveSpeed.isPositive && base.spec.layer == MovementLayer.Ground
           if isMovingGround then
-            val goalTile: TileCoord = rules.map.worldToTile(target)
-            if seen.add(goalTile) then builder += goalTile
+            goals.getOrElseUpdate(base.owner.value, mutable.HashSet.empty) += rules.map.worldToTile(target)
 
-    builder.result().sortBy(c => (c.y, c.x))
+    IntMap.from(goals.view.mapValues(_.toVector.sortBy(c => (c.y, c.x))))
   end collectGoals
 
-  /** Partitions required `goals` into cached `FlowField` hits and uncached misses for `state.obstacleVersion`. */
-  def partitionCachedGoals(
-    goals: Vector[TileCoord],
-    state: GameState,
-    rules: GameRules,
-  ): (Map[TileCoord, FlowField], Vector[TileCoord]) =
-    val hits = Map.newBuilder[TileCoord, FlowField]
-    val misses = Vector.newBuilder[TileCoord]
-    val cache: FlowFieldCache = state.flowFieldCache
-    val version: Int = state.obstacleVersion
+  /** Looks up each player's goals among the cached flow fields that avoid exactly the tiles the player knows of. */
+  def planRoutes(goals: IntMap[Vector[TileCoord]], state: GameState, rules: GameRules): Vector[RoutePlan] =
     val map: StaticMap = rules.map
+    goals.iterator
+      .map: (rawPlayerId, playerGoals) =>
+        val blocked: BitSet = PlayerKnowledge.blockedTiles(state, map, PlayerId(rawPlayerId))
+        val cache: FlowFieldCache =
+          state.flowFieldCaches.getOrElse(rawPlayerId, FlowFieldCache.Empty).forBlocked(blocked)
+        val misses: Vector[TileCoord] = playerGoals.filter(goal => cache.get(map.indexOf(goal.x, goal.y)).isEmpty)
+        RoutePlan(rawPlayerId, playerGoals, cache, misses)
+      .toVector
+  end planRoutes
 
-    goals.foreach: goal =>
-      val key: Int = map.indexOf(goal.x, goal.y)
-      cache.get(key, version) match
-        case Some(field) => hits += (goal -> field)
-        case None        => misses += goal
+  /** The flow fields that `plans` are missing. They are independent, so they can be computed in parallel. */
+  def flowFieldRequests(plans: Vector[RoutePlan], rules: GameRules): Vector[FlowFieldRequest] =
+    plans
+      .filter(_.misses.nonEmpty)
+      .flatMap: plan =>
+        val passable: IArray[Boolean] = FlowField.buildPassabilityMask(rules.map, plan.cache.blocked)
+        plan.misses.map(goal => FlowFieldRequest(plan.rawPlayerId, goal, passable))
+  end flowFieldRequests
 
-    (hits.result(), misses.result())
-  end partitionCachedGoals
+  def computeFlowField(request: FlowFieldRequest, rules: GameRules): (Int, FlowField) =
+    request.rawPlayerId -> FlowField.computeWithMask(rules.map, request.passable, request.goal)
+  end computeFlowField
 
-  /** Computes uncached flow fields sequentially, reusing valid entries from `state.flowFieldCache`. */
-  def resolveFlowFieldsSequential(
-    goals: Vector[TileCoord],
+  /** Combines cached and newly `computed` flow fields into routes, with the updated caches if there are any changes. */
+  def finishRoutes(
+    plans: Vector[RoutePlan],
+    computed: Vector[(Int, FlowField)],
     state: GameState,
     rules: GameRules,
-  ): (Map[TileCoord, FlowField], Option[FlowFieldCache]) =
-    val (hits, misses) = partitionCachedGoals(goals, state, rules)
-    if misses.isEmpty then (hits, None)
-    else
-      val passable: IArray[Boolean] = FlowField.buildPassabilityMask(rules.map, state.dynamicBlocked)
-      val computed: Vector[(TileCoord, FlowField)] =
-        misses.map(goal => goal -> FlowField.computeWithMask(rules.map, passable, goal))
-      val activeKeys: Vector[Int] = goals.map(g => rules.map.indexOf(g.x, g.y))
-      val updatedCache: FlowFieldCache =
-        state.flowFieldCache.putAll(state.obstacleVersion, state.tick.value, computed, activeKeys, rules.map)
-      (hits ++ computed, Some(updatedCache))
-  end resolveFlowFieldsSequential
+  ): (IntMap[PlayerRoutes], Option[IntMap[FlowFieldCache]]) =
+    val map: StaticMap = rules.map
+    val computedByPlayer: Map[Int, Vector[FlowField]] = computed.groupMap(_._1)(_._2)
+    val caches: Vector[(Int, FlowFieldCache)] = plans.map: plan =>
+      val goalKeys: Vector[Int] = plan.goals.map(goal => map.indexOf(goal.x, goal.y))
+      val added: Vector[FlowField] = computedByPlayer.getOrElse(plan.rawPlayerId, Vector.empty)
+      plan.rawPlayerId -> plan.cache.putAll(state.tick.value, added, goalKeys, map)
+    val routes: Vector[(Int, PlayerRoutes)] =
+      plans
+        .zip(caches)
+        .map: (plan, entry) =>
+          val cache: FlowFieldCache = entry._2
+          val fields: Map[TileCoord, FlowField] =
+            plan.goals.flatMap(goal => cache.get(map.indexOf(goal.x, goal.y)).map(goal -> _)).toMap
+          plan.rawPlayerId -> PlayerRoutes(cache.blocked, fields)
+    (IntMap.from(routes), Option.when(computed.nonEmpty)(state.flowFieldCaches ++ caches))
+  end finishRoutes
 
-  /** Computes all required flow fields sequentially (reusing valid cache entries). */
-  def computeFlowFieldsSequential(
-    goals: Vector[TileCoord],
+  /** Computes the routes of all players on the calling thread, reusing valid cache entries. */
+  def resolveRoutesSequential(
+    goals: IntMap[Vector[TileCoord]],
     state: GameState,
     rules: GameRules,
-  ): Map[TileCoord, FlowField] =
-    resolveFlowFieldsSequential(goals, state, rules)._1
-  end computeFlowFieldsSequential
+  ): (IntMap[PlayerRoutes], Option[IntMap[FlowFieldCache]]) =
+    val plans: Vector[RoutePlan] = planRoutes(goals, state, rules)
+    finishRoutes(plans, flowFieldRequests(plans, rules).map(computeFlowField(_, rules)), state, rules)
+  end resolveRoutesSequential
 
   /** Runs movement and local separation for a deterministic slice of entity IDs. */
   def runShard(
     entityIds: Vector[Int],
     state: GameState,
     rules: GameRules,
-    flowFields: Map[TileCoord, FlowField],
+    routes: IntMap[PlayerRoutes],
   ): MovementShardResult =
-    val runner: ShardRunner = ShardRunner(state, rules, flowFields)
+    val runner: ShardRunner = ShardRunner(state, rules, routes)
     entityIds.foreach(runner.stepEntity)
     runner.result()
   end runShard
@@ -148,7 +178,7 @@ object MovementPhase:
   private final class ShardRunner(
     state: GameState,
     rules: GameRules,
-    flowFields: Map[TileCoord, FlowField],
+    routes: IntMap[PlayerRoutes],
   ):
     private val transformUpdates: mutable.Builder[(Int, Transform), Vector[(Int, Transform)]] =
       Vector.newBuilder[(Int, Transform)]
@@ -294,8 +324,7 @@ object MovementPhase:
           base.transform.radius,
           spec.layer,
           rules.map,
-          state.dynamicBlocked,
-          flowFields,
+          routes.get(base.owner.value),
         )
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
@@ -306,17 +335,19 @@ object MovementPhase:
       applyStep(rawId, base, dir * stepLen)
     end moveToward
 
-    /** Where a worker heads on its way to a site: the site itself, unless the flow field has no way there. It then
-      * follows a way that its player believes is open. `None` when the player knows that there is none.
-      *
-      * The flow field avoids all buildings, also hidden ones, so while it has a way the player knows of one too.
+    /** Where a worker heads on its way to a site: the site itself, unless the flow field ends here, for example because
+      * it leads to another side of a walled-in site, or because the worker stands inside a building. It then heads for
+      * the nearest side of the site it can get to. `None` when its player knows of no way to any side.
       */
     private def siteWaypoint(base: EntityBase, site: ConstructionPhase.Site): Option[Vec2] =
       val pos: Vec2 = base.transform.position
       val tile: TileCoord = rules.map.worldToTile(pos)
       val goalTile: TileCoord = rules.map.worldToTile(site.center)
       val hasRoute: Boolean =
-        tile == goalTile || flowFields.get(goalTile).exists(_.nextTileFrom(tile).isDefined)
+        tile == goalTile || routes
+          .get(base.owner.value)
+          .flatMap(_.fields.get(goalTile))
+          .exists(_.nextTileFrom(tile).isDefined)
       if hasRoute then Some(site.center)
       else
         PlayerKnowledge
@@ -401,14 +432,11 @@ object MovementPhase:
 
   /** Sequential entry point returning deltas, events, and pre-acquired `AttackMove` targets for `CombatPhase`. */
   def runWithTargets(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent], AcquiredTargets) =
-    val goals: Vector[TileCoord] = collectGoals(state, rules)
-    val (flowFields, updatedCacheOpt) = resolveFlowFieldsSequential(goals, state, rules)
+    val (routes, updatedCachesOpt) = resolveRoutesSequential(collectGoals(state, rules), state, rules)
     val allIds: Vector[Int] = state.entities.keysIterator.toVector
-    val result: MovementShardResult = runShard(allIds, state, rules, flowFields)
+    val result: MovementShardResult = runShard(allIds, state, rules, routes)
     val moveDeltas: Vector[WorldDelta] = mergeShards(Vector(result))
-    val allDeltas: Vector[WorldDelta] = updatedCacheOpt match
-      case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
-      case None        => moveDeltas
+    val allDeltas: Vector[WorldDelta] = moveDeltas ++ updatedCachesOpt.map(WorldDelta.SetFlowFieldCaches(_))
     (allDeltas, result.events, result.acquiredTargets)
   end runWithTargets
 
@@ -424,8 +452,7 @@ object MovementPhase:
     radius: Fixed,
     layer: MovementLayer,
     map: StaticMap,
-    dynamicBlocked: BitSet,
-    flowFields: Map[TileCoord, FlowField],
+    routes: Option[PlayerRoutes],
   ): Vec2 =
     (layer.tag: @switch) match
       case MovementLayer.AirTag =>
@@ -435,15 +462,13 @@ object MovementPhase:
         val goalTile: TileCoord = map.worldToTile(target)
         if currentTile == goalTile then (target - pos).normalized
         else
-          flowFields.get(goalTile) match
-            case Some(field) =>
-              field.nextTileFrom(currentTile) match
-                case Some(nextTile) =>
-                  val waypoint: Vec2 = adjustedTileCenter(nextTile, radius, map, dynamicBlocked)
-                  (waypoint - pos).normalized
-                case None => (target - pos).normalized
-            case None =>
-              (target - pos).normalized
+          val waypoint: Option[Vec2] =
+            for
+              known <- routes
+              field <- known.fields.get(goalTile)
+              nextTile <- field.nextTileFrom(currentTile)
+            yield adjustedTileCenter(nextTile, radius, map, known.blocked)
+          (waypoint.getOrElse(target) - pos).normalized
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end computeMoveDirection

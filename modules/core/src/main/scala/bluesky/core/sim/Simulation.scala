@@ -621,22 +621,33 @@ object SpatialPhase:
 
 end SpatialPhase
 
+/** What one player sees, and the enemy buildings they have seen so far. */
+final case class PlayerVision(grid: VisionGrid, rememberedBuildings: IntMap[RememberedBuilding])
+
 object VisionPhase:
 
-  def runForPlayer(playerId: PlayerId, state: GameState, rules: GameRules): VisionGrid =
-    VisionGrid.update(
+  def runForPlayer(playerId: PlayerId, state: GameState, rules: GameRules): PlayerVision =
+    val grid: VisionGrid = VisionGrid.update(
       previous = state.fogOfWar.get(playerId.value),
       map = rules.map,
       owner = playerId,
       entities = state.entities,
     )
+    PlayerVision(grid, PlayerKnowledge.updateMemory(state, playerId, grid))
   end runForPlayer
 
+  /** Combines the results of `runForPlayer`, keyed by player. */
+  def merge(visions: Vector[(Int, PlayerVision)]): WorldDelta =
+    WorldDelta.SetFogOfWar(
+      grids = IntMap.from(visions.map((id, vision) => id -> vision.grid)),
+      rememberedBuildings = IntMap.from(visions.map((id, vision) => id -> vision.rememberedBuildings)),
+    )
+  end merge
+
   def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
-    val updatedGrids: IntMap[VisionGrid] =
-      state.players.keysIterator.foldLeft(IntMap.empty[VisionGrid]): (acc, rawPlayerId) =>
-        acc.updated(rawPlayerId, runForPlayer(PlayerId(rawPlayerId), state, rules))
-    (Vector(WorldDelta.SetFogOfWar(updatedGrids)), Vector.empty)
+    val visions: Vector[(Int, PlayerVision)] =
+      state.players.keysIterator.map(rawId => rawId -> runForPlayer(PlayerId(rawId), state, rules)).toVector
+    (Vector(merge(visions)), Vector.empty)
   end run
 
 end VisionPhase
