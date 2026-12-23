@@ -15,8 +15,6 @@ import scala.collection.mutable
 object ConstructionPhase:
   private inline val CompleteThreshold = 1
   private inline val DirectionChangeTicks = 40L
-  // How often a walking worker checks that the way to its site is still open.
-  private inline val RouteCheckTicks = 10L
 
   // Less than a tile, so a worker cannot build across a wall.
   private val ReachMargin: Fixed = Fixed.fromRatio(1L, 4L)
@@ -97,9 +95,8 @@ object ConstructionPhase:
     state: GameState,
     rules: GameRules,
     deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
-    events: mutable.Builder[GameEvent, Vector[GameEvent]],
   ): Unit =
-    val builders: IntMap[EntityId] = stepWorkers(state, rules, deltas, events)
+    val builders: IntMap[EntityId] = stepWorkers(state, rules, deltas)
     state.underConstruction.foreach: (rawId, construction) =>
       state.entities.get(rawId).foreach: building =>
         val buildingId: EntityId = EntityId(rawId)
@@ -127,7 +124,6 @@ object ConstructionPhase:
     state: GameState,
     rules: GameRules,
     deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
-    events: mutable.Builder[GameEvent, Vector[GameEvent]],
   ): IntMap[EntityId] =
     var builders: IntMap[EntityId] = IntMap.empty
     state.orders.foreach: (rawId, queue) =>
@@ -136,14 +132,7 @@ object ConstructionPhase:
           val workerId: EntityId = EntityId(rawId)
           val siteOpt: Option[Site] = siteOf(order, state, rules)
           val isAtSite: Boolean = siteOpt.exists(site => state.entities.get(rawId).exists(isInReach(_, site)))
-          val problem: Option[GameEvent] =
-            if isAtSite || (state.tick.value + rawId) % RouteCheckTicks != 0L then None
-            else siteOpt.flatMap(site => state.entities.get(rawId).flatMap(routeProblem(_, order, site, state, rules)))
-          if problem.isDefined then
-            // `Reducer` refunds a building that was not started.
-            deltas += WorldDelta.SetOrderQueue(workerId, queue.pop)
-            events ++= problem
-          else if order.tag == UnitOrder.BuildTag then
+          if order.tag == UnitOrder.BuildTag then
             if isAtSite then
               val build: UnitOrder.Build = order.asInstanceOf[UnitOrder.Build]
               val owner: PlayerId = state.entities(rawId).owner
@@ -157,26 +146,21 @@ object ConstructionPhase:
     builders
   end stepWorkers
 
-  /** Why a walking worker has to give up: it now sees that there is no way to the site. */
-  private def routeProblem(
-    worker: EntityBase,
+  /** What to tell the owner of a worker that gives up because it now sees that there is no way to the site. */
+  private[sim] def noWayEvent(
+    owner: PlayerId,
     order: UnitOrder,
     site: Site,
     state: GameState,
     rules: GameRules,
-  ): Option[GameEvent] =
-    val owner: PlayerId = worker.owner
-    if PlayerKnowledge.canReach(state, rules.map, owner, worker.transform.position, site) then None
-    else
-      val isSpotTaken: Boolean = order match
-        case UnitOrder.Build(kind, anchor) =>
-          rules.specOf(kind).exists(!PlayerKnowledge.canPlace(state, rules.map, _, anchor, owner))
-        case _ => false
-      Some(
-        if isSpotTaken then GameEvent.PlacementBlocked(owner, site.anchor)
-        else GameEvent.SiteUnreachable(owner, site.anchor),
-      )
-  end routeProblem
+  ): GameEvent =
+    val isSpotTaken: Boolean = order match
+      case UnitOrder.Build(kind, anchor) =>
+        rules.specOf(kind).exists(!PlayerKnowledge.canPlace(state, rules.map, _, anchor, owner))
+      case _ => false
+    if isSpotTaken then GameEvent.PlacementBlocked(owner, site.anchor)
+    else GameEvent.SiteUnreachable(owner, site.anchor)
+  end noWayEvent
 
   private def isTakenByOther(buildingId: EntityId, workerId: EntityId, state: GameState): Boolean =
     state.underConstruction

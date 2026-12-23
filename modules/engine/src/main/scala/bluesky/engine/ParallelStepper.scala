@@ -73,8 +73,8 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
           case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
           case None        => moveDeltas
         val acquiredTargets: AcquiredTargets = MovementPhase.mergeAcquiredTargets(moveShardResults)
-        val (afterMove, moveEvents) = Reducer.applyDeltas(afterEconomy, allMoveDeltas, rules)
-        (afterMove, moveEvents, acquiredTargets)
+        val (afterMove, moveReduceEvents) = Reducer.applyDeltas(afterEconomy, allMoveDeltas, rules)
+        (afterMove, moveShardResults.flatMap(_.events) ++ moveReduceEvents, acquiredTargets)
       (afterMove, moveEvents, acquiredTargets) = afterMoveResult
 
       combatEntityIds: Vector[Int] = afterMove.entities.keysIterator.toVector

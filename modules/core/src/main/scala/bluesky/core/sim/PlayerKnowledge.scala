@@ -33,30 +33,31 @@ object PlayerKnowledge:
     from: Vec2,
     site: ConstructionPhase.Site,
   ): Boolean =
-    nearestSideTile(map, blockedTiles(state, map, player), from, site).isDefined
+    nearestSideTile(state, map, player, from, site).isDefined
   end canReach
 
-  /** The next tile on the shortest way to the walls of `site` that `player` knows of. */
+  /** The next tile on the shortest way to the tile `to` that `player` knows of. */
   private[sim] def nextTileTo(
+    state: GameState,
+    map: StaticMap,
+    player: PlayerId,
+    from: Vec2,
+    to: TileCoord,
+  ): Option[TileCoord] =
+    FlowField.compute(map, blockedTiles(state, map, player), to).nextTileFrom(map.worldToTile(from))
+  end nextTileTo
+
+  /** The tile next to `site` with the shortest way from `from`, or `None` when `player` knows of no way. A start inside
+    * a building counts as just outside it.
+    */
+  private[sim] def nearestSideTile(
     state: GameState,
     map: StaticMap,
     player: PlayerId,
     from: Vec2,
     site: ConstructionPhase.Site,
   ): Option[TileCoord] =
-    val blocked: BitSet = blockedTiles(state, map, player)
-    nearestSideTile(map, blocked, from, site)
-      .flatMap(side => FlowField.compute(map, blocked, side).nextTileFrom(map.worldToTile(from)))
-  end nextTileTo
-
-  /** The tile next to `site` with the shortest way from `from`. A start inside a building counts as just outside it. */
-  private def nearestSideTile(
-    map: StaticMap,
-    blocked: BitSet,
-    from: Vec2,
-    site: ConstructionPhase.Site,
-  ): Option[TileCoord] =
-    val distances: FlowField = FlowField.compute(map, blocked, map.worldToTile(from))
+    val distances: FlowField = FlowField.compute(map, blockedTiles(state, map, player), map.worldToTile(from))
     val offsets: Range = -1 to site.footprint
     val sides: Seq[TileCoord] =
       for
