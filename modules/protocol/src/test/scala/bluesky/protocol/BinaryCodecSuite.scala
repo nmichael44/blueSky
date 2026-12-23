@@ -139,9 +139,9 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
       Arbitrary.arbitrary[Boolean].map(ClientMessage.SetReady(_)),
       for
         tick <- genTick
-        cmds <- genSmallVector(genPlayerCommand)
+        commands <- genSmallVector(genPlayerCommand)
         hash <- Gen.option(Arbitrary.arbitrary[Long])
-      yield ClientMessage.SubmitTurn(tick, cmds, hash),
+      yield ClientMessage.SubmitTurn(tick, commands, hash),
       Arbitrary.arbitrary[Long].map(ClientMessage.Ping(_)),
     )
 
@@ -179,8 +179,8 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
       ),
       for
         tick <- genTick
-        cmds <- genSmallVector(genPlayerCommand)
-      yield ServerMessage.TurnBundle(tick, cmds),
+        commands <- genSmallVector(genPlayerCommand)
+      yield ServerMessage.TurnBundle(tick, commands),
       for
         tick <- genTick
         hashes <- genSmallVector(for pid <- genPlayerId; h <- Arbitrary.arbitrary[Long] yield (pid, h))
