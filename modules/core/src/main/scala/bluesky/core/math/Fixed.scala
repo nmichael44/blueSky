@@ -28,11 +28,11 @@ object Fixed:
   val MaxValue: Fixed = Long.MaxValue
   val MinValue: Fixed = Long.MinValue
 
-  def fromRaw(raw: Long): Fixed = raw
+  inline def fromRaw(raw: Long): Fixed = raw
 
-  def fromInt(value: Int): Fixed = value.toLong << FractionalBits
+  inline def fromInt(value: Int): Fixed = value.toLong << FractionalBits
 
-  def fromLong(value: Long): Fixed = value << FractionalBits
+  inline def fromLong(value: Long): Fixed = value << FractionalBits
 
   def fromRatio(numerator: Long, denominator: Long): Fixed =
     if denominator == 0L then throw ArithmeticException("Fixed.fromRatio: division by zero")
@@ -62,7 +62,7 @@ object Fixed:
 
     inline def /(b: Fixed): Fixed = div(a, b)
 
-    def divOption(b: Fixed): Option[Fixed] =
+    inline def divOption(b: Fixed): Option[Fixed] =
       if b == 0L then None else Some(div(a, b))
     end divOption
 
@@ -99,7 +99,7 @@ object Fixed:
     inline def toInt: Int = (a / Scale).toInt
 
     /** Truncates toward negative infinity (floor). */
-    def floorInt: Int = (a >> FractionalBits).toInt
+    inline def floorInt: Int = (a >> FractionalBits).toInt
 
     /** Rounds toward positive infinity (ceil). */
     def ceilInt: Int =
@@ -118,7 +118,7 @@ object Fixed:
     inline def toFloat: Float = a.toFloat / ScaleFloat
   end extension
 
-  private inline def mul(a: Long, b: Long): Long =
+  private def mul(a: Long, b: Long): Long =
     val hi: Long = java.lang.Math.multiplyHigh(a, b)
     val lo: Long = a * b
     (hi << IntegerBits) | (lo >>> FractionalBits)
