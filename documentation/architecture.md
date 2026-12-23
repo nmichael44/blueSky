@@ -539,12 +539,12 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - **Optional later step:** Once gameplay is fun, commission a freelance artist for a few hero units and buildings, reusing the same import pipeline.
 
 #### 7a — Perspective Camera, Depth & Ray Picking (`ui`, `renderer-gl`)
-- [ ] Replace `ui.Camera` with an RTS camera rig: a ground focus point, a fixed yaw, a configurable pitch (default ~56°), a vertical FOV, and zoom by dolly distance with optional pitch easing at close range. The rig produces view, projection and view-projection matrices (a small pure `Mat4` / `Vec3` in `ui`).
-- [ ] Ray picking: unproject the cursor to a world ray and intersect the ground plane at the terrain height (the flat plane until 7b, then the heightfield). `selectSingleAt`, `findEnemyAt` and `findResourceAt` use the picked ground point. Air units are picked by projected screen distance at their flight altitude.
-- [ ] Box-select: project each candidate entity's interpolated world position to screen space and test it against the drag rectangle, as SC2 does. Today's world-space AABB is wrong under perspective.
-- [ ] Camera clamping, WASD / edge-scroll / middle-drag panning and cursor-anchored zoom operate on the ground plane. The visible ground footprint (the frustum's intersection with the ground) is a trapezoid. It drives the map clamp and the minimap viewport outline.
-- [ ] Enable a depth buffer. Units, buildings and resources stay as today's SDF shapes, drawn as ground-aligned decals or camera-facing billboards with proper depth, so the game stays playable before any models exist.
-- [ ] Tests: matrix round-trips (`project ∘ unproject`), ray / plane and ray / heightfield picking, footprint clamping at every zoom level, and box-select under perspective.
+- [x] Replace `ui.Camera` with an RTS camera rig: a ground focus point, a fixed yaw, a configurable pitch (default ~56°), a vertical FOV, and zoom by dolly distance with optional pitch easing at close range. The rig produces view, projection and view-projection matrices (a small pure `Mat4` / `Vec3` in `ui`).
+- [x] Ray picking: unproject the cursor to a world ray and intersect the ground plane at the terrain height (the flat plane until 7b, then the heightfield). `selectSingleAt`, `findEnemyAt` and `findResourceAt` use the picked ground point. Air units are picked by projected screen distance at their flight altitude.
+- [x] Box-select: project each candidate entity's interpolated world position to screen space and test it against the drag rectangle, as SC2 does. Today's world-space AABB is wrong under perspective.
+- [x] Camera clamping, WASD / edge-scroll / middle-drag panning and cursor-anchored zoom operate on the ground plane. The visible ground footprint (the frustum's intersection with the ground) is a trapezoid. It drives the map clamp and the minimap viewport outline.
+- [ ] Enable a depth buffer (comes with the 3D models in 7c: until then every sprite lies flat on the ground, so painter's order is enough). Units, buildings and resources stay as today's SDF shapes, drawn as ground-aligned decals or camera-facing billboards with proper depth, so the game stays playable before any models exist.
+- [x] Tests: matrix round-trips (`project ∘ unproject`), ray / plane and ray / heightfield picking, footprint clamping at every zoom level, and box-select under perspective.
 
 #### 7b — Heightfield Terrain, Cliffs & Projected Fog of War (`renderer-gl`, `ui`)
 - [ ] `TerrainMesh`: a render-only vertex grid generated once per map from `StaticMap.elevations` and ramp tiles. Elevation levels become a constant cliff height, with vertical cliff walls (later beveled or with noise), smoothed ramp slopes, and per-vertex normals.

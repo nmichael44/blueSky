@@ -1,7 +1,7 @@
 package bluesky.renderergl
 
 import bluesky.core.world.{ StaticMap, VisionGrid }
-import bluesky.ui.{ Camera, MinimapRect }
+import bluesky.ui.{ Camera, MinimapRect, Viewport }
 import java.nio.ByteBuffer
 import org.lwjgl.opengl.GL46C.*
 import org.lwjgl.system.MemoryUtil
@@ -55,8 +55,6 @@ final class GlBattlefieldRenderer private (
   def renderFrame(
     fbWidth: Int,
     fbHeight: Int,
-    viewportWidth: Double,
-    viewportHeight: Double,
     camera: Camera,
     worldBatch: InstanceBatch,
     overlayBatch: InstanceBatch,
@@ -73,11 +71,10 @@ final class GlBattlefieldRenderer private (
     glClearColor(0.04f, 0.05f, 0.07f, 1.0f)
     glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
 
-    val vw: Float = viewportWidth.toFloat
-    val vh: Float = viewportHeight.toFloat
-    val camX: Float = camera.originX.toFloat
-    val camY: Float = camera.originY.toFloat
-    val camScale: Float = camera.pixelsPerTile.toFloat
+    val worldMatrix: Array[Float] = camera.viewProjection
+    val screenMatrix: Array[Float] = flatProjection(0.0, 0.0, 1.0, camera.viewport)
+    val minimapMatrix: Array[Float] =
+      flatProjection(minimapRect.mapX, minimapRect.mapY, minimapRect.pxPerTile, camera.viewport)
 
     // Stream every batch of this frame into its ring region (waits only if the GPU is behind), then attach the
     // ring's current buffer: it changes when the ring grows, and re-attaching costs one call.
@@ -91,70 +88,46 @@ final class GlBattlefieldRenderer private (
 
     // Pass 1: Procedural terrain with high-ground elevation shadows & ramps (1 quad)
     glDisable(GL_BLEND)
-    drawMapQuad(terrainProgram, terrainTex, camX, camY, camScale, vw, vh)
+    drawMapQuad(terrainProgram, terrainTex, worldMatrix)
 
     // Pass 2: Single-draw-call GPU-instanced SDF resources, buildings, units, bars, order lines & VFX
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    drawInstancedBatch(worldBatch, WorldBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 0)
+    drawInstancedBatch(worldBatch, WorldBatchIndex, worldMatrix)
 
     // Pass 3: Smooth multi-tap GPU Fog of War shader
-    if fogEnabled then drawMapQuad(fogProgram, fogTex, camX, camY, camScale, vw, vh)
+    if fogEnabled then drawMapQuad(fogProgram, fogTex, worldMatrix)
 
     // Pass 4: Screen-space overlays (drag selection box & minimap dark backing)
-    drawInstancedBatch(overlayBatch, OverlayBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 1)
+    drawInstancedBatch(overlayBatch, OverlayBatchIndex, screenMatrix)
 
     // Pass 5: GPU Minimap (reuses terrainTex + fogTex with minimap projection + instanced blips)
-    val mmScale: Float = minimapRect.pxPerTile.toFloat
-    val mmOriginX: Float = (-minimapRect.mapX / minimapRect.pxPerTile).toFloat
-    val mmOriginY: Float = (-minimapRect.mapY / minimapRect.pxPerTile).toFloat
-
     glDisable(GL_BLEND)
-    drawMapQuad(terrainProgram, terrainTex, mmOriginX, mmOriginY, mmScale, vw, vh)
+    drawMapQuad(terrainProgram, terrainTex, minimapMatrix)
 
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    if fogEnabled then drawMapQuad(fogProgram, fogTex, mmOriginX, mmOriginY, mmScale, vw, vh)
+    if fogEnabled then drawMapQuad(fogProgram, fogTex, minimapMatrix)
 
-    drawInstancedBatch(minimapBatch, MinimapBatchIndex, camX, camY, camScale, vw, vh, screenSpace = 1)
+    drawInstancedBatch(minimapBatch, MinimapBatchIndex, screenMatrix)
 
     glBindVertexArray(0)
     // Fence after the last draw reading this frame's region, so the ring knows when it may be rewritten.
     instanceRing.endFrame()
   end renderFrame
 
-  /** Draws one map-sized quad (terrain or fog program) sampling `texture` with the given camera projection. */
-  private def drawMapQuad(
-    program: Int,
-    texture: Int,
-    camX: Float,
-    camY: Float,
-    camScale: Float,
-    vw: Float,
-    vh: Float,
-  ): Unit =
+  /** Draws one map-sized quad (terrain or fog program) sampling `texture` with the given projection matrix. */
+  private def drawMapQuad(program: Int, texture: Int, matrix: Array[Float]): Unit =
     glProgramUniform2f(program, MapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
-    glProgramUniform4f(program, CameraLoc, camX, camY, camScale, 0.0f)
-    glProgramUniform2f(program, ViewportLoc, vw, vh)
+    glProgramUniformMatrix4fv(program, ViewProjLoc, false, matrix)
     glBindTextureUnit(MapTextureUnit, texture)
     glUseProgram(program)
     glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
   end drawMapQuad
 
-  private def drawInstancedBatch(
-    batch: InstanceBatch,
-    batchIndex: Int,
-    camX: Float,
-    camY: Float,
-    camScale: Float,
-    vw: Float,
-    vh: Float,
-    screenSpace: Int,
-  ): Unit =
+  private def drawInstancedBatch(batch: InstanceBatch, batchIndex: Int, matrix: Array[Float]): Unit =
     if batch.count > 0 then
-      glProgramUniform4f(spriteProgram, CameraLoc, camX, camY, camScale, 0.0f)
-      glProgramUniform2f(spriteProgram, ViewportLoc, vw, vh)
-      glProgramUniform1i(spriteProgram, ScreenSpaceLoc, screenSpace)
+      glProgramUniformMatrix4fv(spriteProgram, ViewProjLoc, false, matrix)
       glUseProgram(spriteProgram)
       // `baseinstance` offsets only the per-instance (divisor 1) attributes: this batch's slice of the ring.
       val baseInstance: Int = instanceRing.baseInstanceOf(batchIndex)
@@ -188,9 +161,7 @@ object GlBattlefieldRenderer:
   private inline val InstanceBinding = 1
   // Explicit uniform locations / sampler bindings (match `layout(location|binding = N) uniform` in the shaders)
   private inline val MapSizeLoc = 0
-  private inline val CameraLoc = 1
-  private inline val ViewportLoc = 2
-  private inline val ScreenSpaceLoc = 3
+  private inline val ViewProjLoc = 1
   private inline val MapTextureUnit = 0
 
   private inline val CornerComponents = 2
@@ -261,6 +232,30 @@ object GlBattlefieldRenderer:
       fogTex = fogTex,
     )
   end create
+
+  /** Column-major matrix for flat drawing: scales by `scale`, offsets to `(leftPx, topPx)`, then to clip space. */
+  private def flatProjection(leftPx: Double, topPx: Double, scale: Double, viewport: Viewport): Array[Float] =
+    val sx: Double = 2.0 / viewport.width
+    val sy: Double = -2.0 / viewport.height
+    Array(
+      (sx * scale).toFloat,
+      0.0f,
+      0.0f,
+      0.0f,
+      0.0f,
+      (sy * scale).toFloat,
+      0.0f,
+      0.0f,
+      0.0f,
+      0.0f,
+      1.0f,
+      0.0f,
+      (sx * leftPx - 1.0).toFloat,
+      (sy * topPx + 1.0).toFloat,
+      0.0f,
+      1.0f,
+    )
+  end flatProjection
 
   /** Declares per-instance `vec4` attribute `attrib` as the `vec4Index`-th vec4 of each 48-byte instance record. */
   private def defineInstanceAttrib(vao: Int, attrib: Int, vec4Index: Int): Unit =

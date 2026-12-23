@@ -29,11 +29,22 @@ final class MinimapSuite extends FunSuite:
     assertEqualsDouble(clampedHighX, 64.0, Tolerance)
     assertEqualsDouble(clampedHighY, 64.0, Tolerance)
 
-  test("jumpCameraTo centers viewport on the clicked world position on large maps"):
-    val rect: MinimapRect = Minimap.layoutFor(1200.0, 820.0, mapWidth = 100, mapHeight = 100)
-    val (mx, my) = Minimap.worldToMinimap(50.0, 50.0, rect)
-    val jumped: Camera = Minimap.jumpCameraTo(mx, my, rect, 100, 100, 1200.0, 820.0, Camera.Initial, topInsetPx = 40.0)
-    val (centerWx, _) = jumped.screenToWorld(600.0, 410.0)
-    assertEqualsDouble(centerWx, 50.0, 1e-3)
+  test("jumpCameraTo focuses the clicked world position on large maps"):
+    val rect: MinimapRect = Minimap.layoutFor(1280.0, 820.0, mapWidth = 100, mapHeight = 100)
+    val (mx, my) = Minimap.worldToMinimap(50.0, 48.0, rect)
+    val jumped: Camera = Minimap.jumpCameraTo(mx, my, rect, 100, 100, Camera.Initial)
+    assertEqualsDouble(jumped.focusX, 50.0, Tolerance)
+    assertEqualsDouble(jumped.focusY, 48.0, Tolerance)
+
+  test("clipToMap leaves inner polygons alone and trims outer ones to the map"):
+    val inner: Vector[(Double, Double)] = Vector((2.0, 2.0), (8.0, 2.0), (6.0, 7.0), (4.0, 7.0))
+    assertEquals(Minimap.clipToMap(inner, 10, 10), inner)
+
+    val clipped: Vector[(Double, Double)] =
+      Minimap.clipToMap(Vector((-5.0, 2.0), (15.0, 2.0), (8.0, 14.0), (2.0, 14.0)), 10, 10)
+    assert(clipped.size >= 4)
+    assert(clipped.forall((x, y) => x >= -Tolerance && x <= 10.0 + Tolerance && y >= 2.0 && y <= 10.0 + Tolerance))
+
+    assertEquals(Minimap.clipToMap(inner.map((x, y) => (x + 50.0, y)), 10, 10), Vector.empty)
 
 end MinimapSuite

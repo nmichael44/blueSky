@@ -294,18 +294,8 @@ object GlClient:
           val isDoubleTap: Boolean = lastGroupTap.exists: (prevSlot, prevNs) =>
             prevSlot == slot && (nowNs - prevNs) <= ControlGroups.DoubleTapWindowNanos
           if isDoubleTap then
-            val (vw, vh) = viewportSize()
             controlGroups.centroidOf(slot, state).foreach: (cx, cy) =>
-              camera = Camera.centeredOn(
-                focusX = cx,
-                focusY = cy,
-                mapWidth = rules.map.width,
-                mapHeight = rules.map.height,
-                viewportWidth = vw,
-                viewportHeight = vh,
-                topInsetPx = GlHudRenderer.HudBarHeight,
-                pixelsPerTile = camera.pixelsPerTile,
-              )
+              camera = camera.copy(focusX = cx, focusY = cy).clampedToMap(rules.map.width, rules.map.height)
           lastGroupTap = Some((slot, nowNs))
       end recallControlGroup
 
@@ -327,15 +317,13 @@ object GlClient:
         state: GameState,
         wx: Double,
         wy: Double,
+        enemyUnderCursor: Option[EntityId],
         queued: Boolean,
       ): Unit =
         val target: Vec2 = Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))
         val order: UnitOrder = (mode.tag: @switch) match
           case ArmedTargetOrder.AttackMoveTag =>
-            WorldPicking
-              .findEnemyAt(wx, wy, state, controlledPlayer, activeVision(state))
-              .map(UnitOrder.Attack(_))
-              .getOrElse(UnitOrder.AttackMove(target))
+            enemyUnderCursor.fold(UnitOrder.AttackMove(target))(UnitOrder.Attack(_))
           case ArmedTargetOrder.PatrolTag =>
             UnitOrder.Patrol(target, None)
           case other =>
@@ -417,21 +405,11 @@ object GlClient:
           if minimapDragging then
             val (vw, vh) = viewportSize()
             val mmRect: MinimapRect = Minimap.layoutFor(vw, vh, rules.map.width, rules.map.height)
-            camera = Minimap.jumpCameraTo(
-              xpos,
-              ypos,
-              mmRect,
-              rules.map.width,
-              rules.map.height,
-              vw,
-              vh,
-              camera,
-              GlHudRenderer.HudBarHeight,
-            )
+            camera = Minimap.jumpCameraTo(xpos, ypos, mmRect, rules.map.width, rules.map.height, camera)
           else
             panLastScreen match
               case Some((lastX, lastY)) =>
-                camera = camera.panByPixels(xpos - lastX, ypos - lastY)
+                camera = camera.dragGround(lastX, lastY, xpos, ypos)
                 panLastScreen = Some((xpos, ypos))
               case None => ()
             if dragStartScreen.isDefined then dragCurrentScreen = Some((xpos, ypos))
@@ -558,20 +536,12 @@ object GlClient:
                     armedTargetOrder match
                       case Some(mode) if selected.nonEmpty =>
                         val (wx, wy) = Minimap.screenToWorld(cx, cy, mmRect, rules.map.width, rules.map.height)
-                        issueArmedTargetOrder(mode, state, wx, wy, shiftDown)
+                        val enemy: Option[EntityId] =
+                          WorldPicking.findEnemyAt(wx, wy, state, controlledPlayer, activeVision(state))
+                        issueArmedTargetOrder(mode, state, wx, wy, enemy, shiftDown)
                       case _ =>
                         minimapDragging = true
-                        camera = Minimap.jumpCameraTo(
-                          cx,
-                          cy,
-                          mmRect,
-                          rules.map.width,
-                          rules.map.height,
-                          vw,
-                          vh,
-                          camera,
-                          GlHudRenderer.HudBarHeight,
-                        )
+                        camera = Minimap.jumpCameraTo(cx, cy, mmRect, rules.map.width, rules.map.height, camera)
                   else
                     ControlGroups.hitTestBar(cx, cy, vh, mmRect.panelRight, controlGroups) match
                       case Some(slot) =>
@@ -642,7 +612,10 @@ object GlClient:
                                       showToast("Select a Worker to build")
                                 case None if armedTargetOrder.isDefined && selected.nonEmpty =>
                                   val (wx, wy) = camera.screenToWorld(cx, cy)
-                                  issueArmedTargetOrder(armedTargetOrder.get, state, wx, wy, shiftDown)
+                                  val enemy: Option[EntityId] =
+                                    WorldPicking
+                                      .findEnemyAtScreen(cx, cy, camera, state, controlledPlayer, activeVision(state))
+                                  issueArmedTargetOrder(armedTargetOrder.get, state, wx, wy, enemy, shiftDown)
                                 case None =>
                                   dragStartScreen = Some(cursorScreen)
                                   dragCurrentScreen = Some(cursorScreen)
@@ -670,8 +643,9 @@ object GlClient:
                       else
                         val (wx, wy) = camera.screenToWorld(cx, cy)
                         val clickedEnemy: Option[EntityId] =
-                          WorldPicking.findEnemyAt(wx, wy, state, controlledPlayer, activeVision(state))
-                        val clickedResource: Option[EntityId] = WorldPicking.findResourceAt(wx, wy, state)
+                          WorldPicking.findEnemyAtScreen(cx, cy, camera, state, controlledPlayer, activeVision(state))
+                        val clickedResource: Option[EntityId] =
+                          WorldPicking.findResourceAtScreen(cx, cy, camera, state)
                         val order: UnitOrder =
                           clickedEnemy
                             .map(UnitOrder.Attack(_))
@@ -702,8 +676,7 @@ object GlClient:
                       selected = if shiftDown then selected ++ picked else picked
                       if selected.nonEmpty then inspectedResourceId = None
                       else if isClick then
-                        val (wx, wy) = camera.screenToWorld(x1, y1)
-                        inspectedResourceId = WorldPicking.findResourceAt(wx, wy, state)
+                        inspectedResourceId = WorldPicking.findResourceAtScreen(x1, y1, camera, state)
                       else inspectedResourceId = None
                       pendingBuildKind = None
                     case _ => ()
@@ -765,7 +738,9 @@ object GlClient:
             EdgeScroll.deltaTiles(cursorScreen._1, cursorScreen._2, vw, vh, cursorInsideWindow, dtSec)
           if edgeDx != 0.0 || edgeDy != 0.0 then camera = camera.panByTiles(edgeDx, edgeDy)
 
-        camera = camera.clampedToMap(rules.map.width, rules.map.height, vw, vh, GlHudRenderer.HudBarHeight)
+        camera = camera
+          .copy(viewport = Viewport(vw, vh, GlHudRenderer.HudBarHeight))
+          .clampedToMap(rules.map.width, rules.map.height)
 
         // Drain combat VFX & feedback toast events
         val (nextTracers, nextSplashes, nextToast) =
@@ -846,9 +821,6 @@ object GlClient:
         MinimapPacker.pack(
           batch = minimapBatch,
           rect = mmRect,
-          canvasWidth = vw,
-          canvasHeight = vh,
-          hudTopInsetPx = GlHudRenderer.HudBarHeight,
           camera = camera,
           state = state,
           rules = rules,
@@ -859,8 +831,6 @@ object GlClient:
         renderer.renderFrame(
           fbW,
           fbH,
-          vw,
-          vh,
           camera,
           worldBatch,
           overlayBatch,

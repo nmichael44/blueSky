@@ -1,105 +1,166 @@
 package bluesky.ui
 
-/** Immutable 2D orthographic camera mapping continuous world tile coordinates to screen pixels. */
+/** Window size in screen pixels; the top `topInsetPx` rows are covered by the HUD bar. */
+final case class Viewport(width: Double, height: Double, topInsetPx: Double)
+
+/** A world point projected to the screen, with the size of one tile at that depth. */
+final case class ScreenPoint(x: Double, y: Double, pixelsPerTile: Double)
+
+/** Immutable tilted RTS camera looking north and down at a focus point on the ground.
+  *
+  * World space is the simulation's: `x` east, `y` south, plus a render-only height `z` up, all in tiles. The yaw and
+  * pitch are fixed. Zoom is `pixelsPerTile` at the focus point, which sets how far away the eye is. The focus point
+  * appears in the middle of the area below the HUD bar.
+  */
 final case class Camera(
-  originX: Double,
-  originY: Double,
+  focusX: Double,
+  focusY: Double,
   pixelsPerTile: Double,
+  viewport: Viewport,
 ):
   import Camera.*
 
+  private def focalPx: Double = viewport.height * 0.5 / HalfFovTan
+  private def distance: Double = focalPx / pixelsPerTile
+  private def centerX: Double = viewport.width * 0.5
+  private def centerY: Double = (viewport.topInsetPx + viewport.height) * 0.5
+
+  /** Projects a world point at height `wz` to the screen. */
+  def project(wx: Double, wy: Double, wz: Double): ScreenPoint =
+    val south: Double = wy - focusY
+    val depth: Double = math.max(MinDepth, distance - south * CosPitch - wz * SinPitch)
+    val scale: Double = focalPx / depth
+    ScreenPoint(
+      x = centerX + (wx - focusX) * scale,
+      y = centerY - (wz * CosPitch - south * SinPitch) * scale,
+      pixelsPerTile = scale,
+    )
+  end project
+
+  /** Projects a ground point to the screen. */
   def worldToScreen(wx: Double, wy: Double): (Double, Double) =
-    ((wx - originX) * pixelsPerTile, (wy - originY) * pixelsPerTile)
+    val p: ScreenPoint = project(wx, wy, 0.0)
+    (p.x, p.y)
   end worldToScreen
 
+  /** Casts a ray through a screen point and returns where it hits the ground. */
   def screenToWorld(sx: Double, sy: Double): (Double, Double) =
-    (originX + (sx / pixelsPerTile), originY + (sy / pixelsPerTile))
+    val right: Double = (sx - centerX) / focalPx
+    val up: Double = (centerY - sy) / focalPx
+    // The slope floor only matters for rays at or above the horizon, which the fixed pitch keeps off screen.
+    val travel: Double = distance * SinPitch / math.max(MinRaySlope, SinPitch - up * CosPitch)
+    (focusX + travel * right, focusY + distance * CosPitch - travel * (CosPitch + up * SinPitch))
   end screenToWorld
 
-  def panByPixels(dxPixels: Double, dyPixels: Double): Camera =
-    copy(
-      originX = originX - (dxPixels / pixelsPerTile),
-      originY = originY - (dyPixels / pixelsPerTile),
+  /** Ground corners of the visible area below the HUD bar: top-left, top-right, bottom-right, bottom-left. */
+  def groundFootprint: Vector[(Double, Double)] =
+    Vector(
+      screenToWorld(0.0, viewport.topInsetPx),
+      screenToWorld(viewport.width, viewport.topInsetPx),
+      screenToWorld(viewport.width, viewport.height),
+      screenToWorld(0.0, viewport.height),
     )
-  end panByPixels
+  end groundFootprint
+
+  /** Moves the camera so the ground point under the `from` cursor position ends up under the `to` position. */
+  def dragGround(fromX: Double, fromY: Double, toX: Double, toY: Double): Camera =
+    val (x0, y0) = screenToWorld(fromX, fromY)
+    val (x1, y1) = screenToWorld(toX, toY)
+    panByTiles(x0 - x1, y0 - y1)
+  end dragGround
 
   def panByTiles(dxTiles: Double, dyTiles: Double): Camera =
-    copy(originX = originX + dxTiles, originY = originY + dyTiles)
+    copy(focusX = focusX + dxTiles, focusY = focusY + dyTiles)
   end panByTiles
 
-  /** Zooms smoothly while keeping the world point under `(screenX, screenY)` anchored. */
+  /** Zooms smoothly while keeping the ground point under `(screenX, screenY)` anchored. */
   def zoomAt(factor: Double, screenX: Double, screenY: Double): Camera =
-    val (anchorWx, anchorWy) = screenToWorld(screenX, screenY)
-    val clampedScale: Double = Math.clamp(pixelsPerTile * factor, MinPixelsPerTile, MaxPixelsPerTile)
-    val newOriginX: Double = anchorWx - (screenX / clampedScale)
-    val newOriginY: Double = anchorWy - (screenY / clampedScale)
-    Camera(newOriginX, newOriginY, clampedScale)
+    val (anchorX, anchorY) = screenToWorld(screenX, screenY)
+    val zoomed: Camera = copy(pixelsPerTile = Math.clamp(pixelsPerTile * factor, MinPixelsPerTile, MaxPixelsPerTile))
+    val (movedX, movedY) = zoomed.screenToWorld(screenX, screenY)
+    zoomed.panByTiles(anchorX - movedX, anchorY - movedY)
   end zoomAt
 
-  /** Clamps zoom and origin so the map always fills the viewport with zero empty edge void. */
-  def clampedToMap(
-    mapWidth: Int,
-    mapHeight: Int,
-    viewportWidth: Double,
-    viewportHeight: Double,
-    topInsetPx: Double = 0.0,
-  ): Camera =
-    val usableHeightPx: Double = math.max(1.0, viewportHeight - topInsetPx)
-    val safeViewportW: Double = math.max(1.0, viewportWidth)
-    val minFillScale: Double = math.max(safeViewportW / mapWidth.toDouble, usableHeightPx / mapHeight.toDouble)
-    val effectiveScale: Double =
-      Math.clamp(math.max(pixelsPerTile, minFillScale), MinPixelsPerTile, MaxPixelsPerTile)
+  /** Clamps zoom and focus so the view stays on the map.
+    *
+    * The visible ground is a trapezoid, wider at the top. Clamping by its narrow bottom edge keeps every map tile
+    * reachable, at the cost of some empty space beside the map's edge in the upper corners.
+    */
+  def clampedToMap(mapWidth: Int, mapHeight: Int): Camera =
+    val unit: Camera = Camera(0.0, 0.0, 1.0, viewport)
+    val (_, northAtUnitScale) = unit.screenToWorld(centerX, viewport.topInsetPx)
+    val (eastAtUnitScale, southAtUnitScale) = unit.screenToWorld(viewport.width, viewport.height)
+    val minFillScale: Double =
+      math.max(viewport.width / mapWidth.toDouble, (southAtUnitScale - northAtUnitScale) / mapHeight.toDouble)
+    val scale: Double = Math.clamp(math.max(pixelsPerTile, minFillScale), MinPixelsPerTile, MaxPixelsPerTile)
 
-    val viewTilesW: Double = safeViewportW / effectiveScale
-    val viewTilesH: Double = usableHeightPx / effectiveScale
-    val topInsetTiles: Double = topInsetPx / effectiveScale
-
-    val clampedX: Double =
-      if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / 2.0
-      else Math.clamp(originX, 0.0, mapWidth.toDouble - viewTilesW)
-
-    val rawY: Double = originY + (topInsetPx / pixelsPerTile)
-    val clampedRawY: Double =
-      if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / 2.0
-      else Math.clamp(rawY, 0.0, mapHeight.toDouble - viewTilesH)
-
-    Camera(originX = clampedX, originY = clampedRawY - topInsetTiles, pixelsPerTile = effectiveScale)
+    val halfWidth: Double = eastAtUnitScale / scale
+    val north: Double = -northAtUnitScale / scale
+    val south: Double = southAtUnitScale / scale
+    copy(
+      focusX = clampOrCenter(focusX, halfWidth, mapWidth.toDouble - halfWidth),
+      focusY = clampOrCenter(focusY, north, mapHeight.toDouble - south),
+      pixelsPerTile = scale,
+    )
   end clampedToMap
+
+  /** Column-major OpenGL matrix from world space `(x, y, z, 1)` to clip space; agrees exactly with `project`.
+    *
+    * Returns a new array on every call, so it can go to OpenGL without a defensive copy.
+    */
+  def viewProjection: Array[Float] =
+    val near: Double = distance * NearFraction
+    val far: Double = distance * FarFraction
+    val sx: Double = 2.0 * focalPx / viewport.width
+    val sy: Double = 2.0 * focalPx / viewport.height
+    val shift: Double = 1.0 - 2.0 * centerY / viewport.height
+    val depthScale: Double = (far + near) / (far - near)
+    val depthOffset: Double = -2.0 * far * near / (far - near)
+    val wOffset: Double = distance + focusY * CosPitch
+    Array(
+      sx.toFloat,
+      0.0f,
+      0.0f,
+      0.0f,
+      0.0f,
+      (-sy * SinPitch - shift * CosPitch).toFloat,
+      (-depthScale * CosPitch).toFloat,
+      (-CosPitch).toFloat,
+      0.0f,
+      (sy * CosPitch - shift * SinPitch).toFloat,
+      (-depthScale * SinPitch).toFloat,
+      (-SinPitch).toFloat,
+      (-sx * focusX).toFloat,
+      (sy * SinPitch * focusY + shift * wOffset).toFloat,
+      (depthScale * wOffset + depthOffset).toFloat,
+      wOffset.toFloat,
+    )
+  end viewProjection
 
 end Camera
 
 object Camera:
-  inline val DefaultPixelsPerTile = 28.0
+  inline val DefaultPixelsPerTile = 44.0
   inline val MinPixelsPerTile = 10.0
-  inline val MaxPixelsPerTile = 96.0
+  inline val MaxPixelsPerTile = 140.0
 
-  val Initial: Camera = Camera(0.0, 0.0, DefaultPixelsPerTile)
+  private inline val PitchDegrees = 56.0
+  private inline val VerticalFovDegrees = 35.0
+  private inline val MinDepth = 1e-3
+  private inline val MinRaySlope = 1e-3
+  // Depth range as fractions of the eye-to-focus distance
+  private inline val NearFraction = 0.1
+  private inline val FarFraction = 6.0
 
-  /** Centers the camera on `(focusX, focusY)` within map bounds, or centers the map if it fits the viewport. */
-  def centeredOn(
-    focusX: Double,
-    focusY: Double,
-    mapWidth: Int,
-    mapHeight: Int,
-    viewportWidth: Double,
-    viewportHeight: Double,
-    topInsetPx: Double = 0.0,
-    pixelsPerTile: Double = DefaultPixelsPerTile,
-  ): Camera =
-    val viewTilesW: Double = viewportWidth / pixelsPerTile
-    val usableHeightPx: Double = math.max(0.0, viewportHeight - topInsetPx)
-    val viewTilesH: Double = usableHeightPx / pixelsPerTile
-    val topInsetTiles: Double = topInsetPx / pixelsPerTile
+  private val SinPitch: Double = math.sin(math.toRadians(PitchDegrees))
+  private val CosPitch: Double = math.cos(math.toRadians(PitchDegrees))
+  private val HalfFovTan: Double = math.tan(math.toRadians(VerticalFovDegrees * 0.5))
 
-    val originX: Double =
-      if mapWidth.toDouble <= viewTilesW then (mapWidth.toDouble - viewTilesW) / 2.0
-      else Math.clamp(focusX - viewTilesW / 2.0, 0.0, mapWidth.toDouble - viewTilesW)
+  private val InitialViewport: Viewport = Viewport(1280.0, 820.0, 0.0)
+  val Initial: Camera = Camera(0.0, 0.0, DefaultPixelsPerTile, InitialViewport)
 
-    val rawOriginY: Double =
-      if mapHeight.toDouble <= viewTilesH then (mapHeight.toDouble - viewTilesH) / 2.0
-      else Math.clamp(focusY - viewTilesH / 2.0, 0.0, mapHeight.toDouble - viewTilesH)
-
-    Camera(originX = originX, originY = rawOriginY - topInsetTiles, pixelsPerTile = pixelsPerTile)
-  end centeredOn
+  private def clampOrCenter(value: Double, low: Double, high: Double): Double =
+    if low >= high then (low + high) * 0.5 else Math.clamp(value, low, high)
+  end clampOrCenter
 
 end Camera
