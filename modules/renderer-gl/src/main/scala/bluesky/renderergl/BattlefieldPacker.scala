@@ -39,13 +39,14 @@ object BattlefieldPacker:
   private inline val ProjectileHeight = 0.6
   private inline val MinResourceScale = 0.65f
   private inline val MaxResourceAmount = 1500.0f
-  private inline val ResourceTurnPerId = 2.4f
+  private inline val GoldenAngleRad = 2.399963
+  private inline val DecorativeRotationCount = 64
   private inline val GhostOpacity = 0.8f
   private inline val PlacementTileAlpha = 0.32f
   private inline val RingStrokeUnit = 0.14f
   private inline val RingStrokeSplash = 0.14f
   private inline val BorderStrokeBuildingTiles = 0.07f
-  private inline val RadarTurnsRadPerSec = 0.9f
+  private inline val RadarRadPerSec = 0.9
   private inline val FullyBuilt = 1.0f
   // Worker cargo: a miniature resource model on the rear tray
   private inline val CargoBackOffsetTiles = 0.15f
@@ -54,6 +55,10 @@ object BattlefieldPacker:
   private inline val GasCargoScale = 0.17f
 
   private final case class Rgb(r: Float, g: Float, b: Float)
+
+  /** Evenly spread rotations: consecutive entries are a golden angle (about 137.5 degrees) apart. */
+  private val DecorativeRotations: IArray[Rotation] =
+    IArray.tabulate(DecorativeRotationCount)(i => Rotation.ofAngle(i * GoldenAngleRad))
 
   private val Player1Team: TeamColor = TeamColor(0.008f, 0.15f, 0.80f)
   private val Player2Team: TeamColor = TeamColor(0.80f, 0.045f, 0.03f)
@@ -134,9 +139,17 @@ object BattlefieldPacker:
   end teamColor
 
   /** Buildings have a front: player 2 starts in the east, so theirs faces west. */
-  private def buildingHeading(owner: PlayerId): Float =
-    if owner.value == 2 then math.Pi.toFloat else 0.0f
+  private def buildingHeading(owner: PlayerId): Rotation =
+    if owner.value == 2 then Rotation.West else Rotation.East
   end buildingHeading
+
+  /** Fixed, arbitrary-looking rotation so that neighboring resources do not look like copies of each other.
+    *
+    * The id only serves as a seed: it never changes, and neighbors have different ones.
+    */
+  private def decorativeRotation(rawId: Int): Rotation =
+    DecorativeRotations(Math.floorMod(rawId, DecorativeRotationCount))
+  end decorativeRotation
 
   private def packResources(models: ModelBatches, state: GameState): Unit =
     state.resources.foreach: (rawId, resNode) =>
@@ -150,8 +163,8 @@ object BattlefieldPacker:
           scale = MinResourceScale + (1.0f - MinResourceScale) * ratio,
           team = NeutralTeam,
           opacity = 1.0f,
-          heading = rawId * ResourceTurnPerId,
-          partYaw = 0.0f,
+          heading = decorativeRotation(rawId),
+          partYaw = Rotation.East,
           built = FullyBuilt,
         )
   end packResources
@@ -168,6 +181,7 @@ object BattlefieldPacker:
     selected: Set[EntityId],
     timeSeconds: Float,
   ): Unit =
+    val radarYaw: Rotation = Rotation.ofAngle(timeSeconds * RadarRadPerSec)
     state.entities.foreach: (rawId, base) =>
       val spec: UnitSpec = base.spec
       if !spec.isResource && spec.isBuilding && isVisibleTo(base, controlledPlayer, visionOpt) then
@@ -189,7 +203,7 @@ object BattlefieldPacker:
           team = teamColor(base.owner),
           opacity = 1.0f,
           heading = buildingHeading(base.owner),
-          partYaw = if built < FullyBuilt then 0.0f else timeSeconds * RadarTurnsRadPerSec,
+          partYaw = if built < FullyBuilt then Rotation.East else radarYaw,
           built = built,
         )
 
@@ -272,7 +286,7 @@ object BattlefieldPacker:
         team = teamColor(controlledPlayer),
         opacity = GhostOpacity,
         heading = buildingHeading(controlledPlayer),
-        partYaw = 0.0f,
+        partYaw = Rotation.East,
         built = FullyBuilt,
       )
   end packPlacementPreview
@@ -394,7 +408,7 @@ object BattlefieldPacker:
         val kind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
         val radius: Float = base.transform.radius.toFloat
         val isSelected: Boolean = selected.contains(EntityId(rawId))
-        val heading: Float = headings.resolve(rawId, base, state).toFloat
+        val heading: Rotation = headings.resolve(rawId, base, state)
 
         models.push(
           model = ModelLibrary.modelFor(kind),
@@ -405,7 +419,7 @@ object BattlefieldPacker:
           team = teamColor(base.owner),
           opacity = 1.0f,
           heading = heading,
-          partYaw = 0.0f,
+          partYaw = Rotation.East,
           built = FullyBuilt,
         )
         state.harvesters
@@ -433,18 +447,18 @@ object BattlefieldPacker:
     rawId: Int,
     wx: Float,
     wy: Float,
-    heading: Float,
+    heading: Rotation,
   ): Unit =
     models.push(
       model = ModelLibrary.modelForResource(kind, rawId),
-      x = wx - math.cos(heading.toDouble).toFloat * CargoBackOffsetTiles,
-      y = wy - math.sin(heading.toDouble).toFloat * CargoBackOffsetTiles,
+      x = wx - heading.cos * CargoBackOffsetTiles,
+      y = wy - heading.sin * CargoBackOffsetTiles,
       z = CargoHeight,
       scale = if kind.tag == ResourceKind.GasTag then GasCargoScale else MineralCargoScale,
       team = NeutralTeam,
       opacity = 1.0f,
       heading = heading,
-      partYaw = 0.0f,
+      partYaw = Rotation.East,
       built = FullyBuilt,
     )
   end packCargo

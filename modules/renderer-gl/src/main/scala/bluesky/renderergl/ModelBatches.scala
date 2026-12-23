@@ -1,5 +1,7 @@
 package bluesky.renderergl
 
+import bluesky.ui.Rotation
+
 /** One frame's model instances, grouped by model so each model is a single instanced draw.
   *
   * Reuses the 16-float `InstanceBatch` record with this meaning:
@@ -27,14 +29,10 @@ final class ModelBatches:
     scale: Float,
     team: TeamColor,
     opacity: Float,
-    heading: Float,
-    partYaw: Float,
+    heading: Rotation,
+    partYaw: Rotation,
     built: Float,
   ): Unit =
-    val headingCos: Float = math.cos(heading.toDouble).toFloat
-    val headingSin: Float = math.sin(heading.toDouble).toFloat
-    val partCos: Float = math.cos(partYaw.toDouble).toFloat
-    val partSin: Float = math.sin(partYaw.toDouble).toFloat
     batches(model).pushRecord(
       x,
       y,
@@ -44,10 +42,10 @@ final class ModelBatches:
       team.g,
       team.b,
       opacity,
-      headingCos,
-      headingSin,
-      partCos,
-      partSin,
+      heading.cos,
+      heading.sin,
+      partYaw.cos,
+      partYaw.sin,
       built,
     )
   end push
