@@ -1,12 +1,15 @@
 package bluesky.renderergl
 
-import bluesky.core.model.{ EntityId, GameState, PlayerId }
+import bluesky.core.math.Vec2
+import bluesky.core.model.*
 import bluesky.core.scenario.Skirmish80x56
+import bluesky.core.sim.{ Reducer, WorldDelta }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
 import bluesky.ui.{ Camera, HeadingCache, Rotation, SpriteKind, Viewport }
 import java.nio.FloatBuffer
 import munit.FunSuite
+import scala.collection.immutable.IntMap
 
 final class InstanceBatchAndPackerSuite extends FunSuite:
   private inline val Tol = 1e-4
@@ -64,8 +67,8 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
   private def packed(
     visionOpt: Option[VisionGrid],
     tracers: Vector[GlTracer],
+    state: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed),
   ): (InstanceBatch, ModelBatches, InstanceBatch) =
-    val state: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
     val p1: PlayerId = Skirmish80x56.Player1
     val p1UnitId: EntityId = EntityId(
       state.entities.collectFirst { case (id, b) if b.owner == p1 && !b.spec.isBuilding => id }.get,
@@ -105,6 +108,40 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     val (_, withFog, _) = packed(state.fogOfWar.get(Skirmish80x56.Player1.value), Vector.empty)
     assert(withFog.totalCount < noFog.totalCount)
     assert(withFog.totalCount > 0)
+
+  test("BattlefieldPacker draws a remembered refinery on its geyser as last seen, but only in the Fog of War"):
+    val p1: PlayerId = Skirmish80x56.Player1
+    val initial: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
+    val vision: Option[VisionGrid] = initial.fogOfWar.get(p1.value)
+    val geyserAt: Vec2 = initial.resources
+      .collectFirst:
+        case (id, node)
+            if node.kind == ResourceKind.Gas &&
+              !vision.get.isPositionVisible(initial.entities(id).transform.position) =>
+          initial.entities(id).transform.position
+      .get
+    val refineryId: Int = initial.nextEntityId.value
+    val spawn: WorldDelta = WorldDelta.SpawnEntity(UnitKinds.Refinery, Skirmish80x56.Player2, geyserAt)
+    val hidden: GameState = Reducer.applyDeltas(initial, Vector(spawn), Skirmish80x56.rules)._1
+    val seen: RememberedBuilding =
+      RememberedBuilding(hidden.entities(refineryId), hidden.vitals(refineryId), construction = None)
+    val unfinished: RememberedBuilding =
+      seen.copy(construction = Some(ConstructionState(30, 60, TileCoord(0, 0), builderId = None)))
+    def remembering(state: GameState, building: RememberedBuilding): GameState =
+      state.copy(rememberedBuildings = IntMap(p1.value -> IntMap(refineryId -> building)))
+    end remembering
+    def drawn(state: GameState, visionOpt: Option[VisionGrid]): (Int, Int) =
+      val (_, models, _) = packed(visionOpt, Vector.empty, state)
+      (models.batchFor(ModelLibrary.Refinery).count, models.batchFor(ModelLibrary.GasGeyser).count)
+    end drawn
+
+    val geysers: Int = initial.resources.values.count(_.kind == ResourceKind.Gas)
+    assertEquals(drawn(hidden, vision), (0, geysers))
+    // `initial` has no refinery: the remembered one was destroyed out of sight.
+    Vector(hidden, initial).foreach: state =>
+      assertEquals(drawn(remembering(state, seen), vision), (1, geysers - 1))
+      assertEquals(drawn(remembering(state, unfinished), vision), (1, geysers))
+    assertEquals(drawn(remembering(initial, seen), None), (0, geysers))
 
   test("BattlefieldPacker draws shots as screen-space lines"):
     val (_, _, without) = packed(None, Vector.empty)

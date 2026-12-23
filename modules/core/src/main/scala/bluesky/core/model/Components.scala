@@ -232,6 +232,13 @@ final case class ConstructionState(
   builderId: Option[EntityId],
 )
 
+/** An enemy building the way a player last saw it. It may have changed or be gone since then. */
+final case class RememberedBuilding(
+  base: EntityBase,
+  vitals: Vitals,
+  construction: Option[ConstructionState],
+)
+
 final case class PlayerState(
   id: PlayerId,
   minerals: Int,

@@ -140,4 +140,54 @@ final class ParallelStepperSuite extends CatsEffectSuite:
         assertEquals(parallelState, expectedState)
         assertEquals(parallelEvents, expectedEvents)
 
+  test("both steppers remember enemy buildings the same way when they are lost from sight, destroyed and seen again"):
+    val scoutId: EntityId = EntityId(1)
+    val depotId: EntityId = EntityId(3)
+    val depotKind: UnitKindId = UnitKindId(3)
+    val marine: UnitSpec = rules.specOf(marineKind).get
+    val depot: UnitSpec =
+      marine.copy(kind = depotKind, weapon = None, moveSpeed = Fixed.Zero, radius = Fixed.One, footprintTiles = 2)
+    val scoutRules: GameRules = GameRules.fromSpecs(Seq(marine.copy(weapon = None), depot), StaticMap.open(48, 48))
+    def spawn(owner: PlayerId, kind: UnitKindId, x: Int, y: Int): PlayerCommand =
+      PlayerCommand(Tick.Zero, owner, CommandPayload.SpawnUnit(kind, Vec2.fromInts(x, y)))
+    end spawn
+    def moveScout(tick: Long, x: Int): (Tick, Vector[PlayerCommand]) =
+      val order: UnitOrder = UnitOrder.MoveTo(Vec2.fromInts(x, 10))
+      Tick(tick) -> Vector(
+        PlayerCommand(Tick(tick), player1, CommandPayload.IssueOrder(Vector(scoutId), order, queued = false)),
+      )
+    end moveScout
+    val kill: CommandPayload = CommandPayload.DebugDealDamage(depotId, Fixed.fromInt(UnitHp))
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        spawn(player1, marineKind, 14, 10),
+        spawn(player1, depotKind, 4, 4),
+        spawn(player2, depotKind, 20, 10),
+        spawn(player2, depotKind, 44, 44),
+      ),
+      moveScout(1L, 4),
+      Tick(80L) -> Vector(PlayerCommand(Tick(80L), player1, kill)),
+      moveScout(100L, 14),
+    )
+    def remembered(state: GameState): Set[Int] = state.rememberedBuildings(player1.value).keySet
+
+    val stepper: ParallelStepper[IO] = ParallelStepper[IO](shardSize = 1)
+    val run: IO[(GameState, GameState, Vector[Set[Int]])] =
+      (0L until 180L).foldLeft(IO.pure((initialMatch, initialMatch, Vector.empty[Set[Int]]))): (acc, tick) =>
+        for
+          previous <- acc
+          (sequential, parallel, memories) = previous
+          commands: Vector[PlayerCommand] = script.getOrElse(Tick(tick), Vector.empty)
+          (expected, expectedEvents) = Simulation.step(sequential, commands, scoutRules)
+          result <- stepper.step(parallel, commands, scoutRules)
+          (actual, events) = result
+        yield
+          assertEquals(actual, expected)
+          assertEquals(events, expectedEvents)
+          (expected, actual, memories :+ remembered(expected))
+    run.map: (end, _, memories) =>
+      assert(end.entityOf(depotId).isEmpty)
+      assertEquals(memories.slice(80, 100).distinct, Vector(Set(depotId.value)))
+      assertEquals(memories.last, Set.empty[Int])
+
 end ParallelStepperSuite

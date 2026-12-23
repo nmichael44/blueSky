@@ -2,13 +2,12 @@ package bluesky.engine
 
 import bluesky.core.model.{ GameRules, GameState, PlayerId, TileCoord }
 import bluesky.core.sim.*
-import bluesky.core.world.{ FlowField, FlowFieldCache, VisionGrid }
+import bluesky.core.world.{ FlowField, FlowFieldCache }
 import cats.{ Applicative, Parallel }
 import cats.effect.Sync
 import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import cats.syntax.parallel.*
-import scala.collection.immutable.IntMap
 
 /** Strategy for executing one logical simulation tick (sequential or multi-core parallel). */
 trait SimulationStepper[F[_]]:
@@ -98,11 +97,11 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         (afterSpatial, midEvents)
       (afterSpatial, midEvents) = afterSpatialResult
 
-      visionGrids <- computeVisionParallel(afterSpatial, rules)
+      visions <- computeVisionParallel(afterSpatial, rules)
 
       finalResult <- sync.delay:
         val (afterVision, visionEvents) =
-          Reducer.applyDeltas(afterSpatial, Vector(WorldDelta.SetFogOfWar(visionGrids)), rules)
+          Reducer.applyDeltas(afterSpatial, Vector(VisionPhase.merge(visions)), rules)
         val (finalState, tickEvents) = Reducer.applyDeltas(afterVision, Vector(WorldDelta.AdvanceTick), rules)
         (finalState, events1 ++ moveEvents ++ midEvents ++ visionEvents ++ tickEvents)
     yield finalResult
@@ -156,17 +155,14 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
   private def computeVisionParallel(
     state: GameState,
     rules: GameRules,
-  ): F[IntMap[VisionGrid]] =
+  ): F[Vector[(Int, PlayerVision)]] =
     val playerIds: Vector[Int] = state.players.keysIterator.toVector
-    if playerIds.size <= SingleWorkItemThreshold then
-      sync.delay(
-        playerIds.foldLeft(IntMap.empty[VisionGrid]): (acc, rawId) =>
-          acc.updated(rawId, VisionPhase.runForPlayer(PlayerId(rawId), state, rules)),
-      )
-    else
-      playerIds
-        .parTraverse(rawId => sync.delay(rawId -> VisionPhase.runForPlayer(PlayerId(rawId), state, rules)))
-        .map(entries => entries.foldLeft(IntMap.empty[VisionGrid])((acc, pair) => acc.updated(pair._1, pair._2)))
+    def visionOf(rawId: Int): (Int, PlayerVision) =
+      rawId -> VisionPhase.runForPlayer(PlayerId(rawId), state, rules)
+    end visionOf
+
+    if playerIds.size <= SingleWorkItemThreshold then sync.delay(playerIds.map(visionOf))
+    else playerIds.parTraverse(rawId => sync.delay(visionOf(rawId)))
   end computeVisionParallel
 
 end ParallelStepper

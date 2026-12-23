@@ -1,10 +1,12 @@
 package bluesky.ai
 
-import bluesky.core.model.{ EntityBase, EntityId, GameState, PlayerId, PlayerState, ResourceNode }
-import bluesky.core.world.VisionGrid
+import bluesky.core.model.*
+import bluesky.core.sim.PlayerKnowledge
 import scala.collection.immutable.IntMap
 
-/** Filters `GameState` through a player's `VisionGrid` so AI fibers can never maphack. */
+/** Filters `GameState` through a player's `VisionGrid` so AI fibers can never maphack. Enemy buildings in the fog
+  * of war are shown the way the player last saw them.
+  */
 object FogView:
 
   def forPlayer(state: GameState, playerId: PlayerId): GameState =
@@ -17,28 +19,46 @@ object FogView:
             base.owner == playerId ||
               base.owner.isNeutral ||
               vision.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt)
-        val visibleDropoffs: IntMap[Vector[EntityId]] =
-          state.dropoffs.flatMap: (ownerId, playerDropoffs) =>
-            if ownerId == playerId.value then Some(ownerId -> playerDropoffs)
-            else
-              val visible: Vector[EntityId] = playerDropoffs.filter(id => visibleEntities.contains(id.value))
-              if visible.isEmpty then None else Some(ownerId -> visible)
-        // A geyser must not give away a refinery that the player cannot see.
-        val visibleResources: IntMap[ResourceNode] =
+        val inFog: IntMap[RememberedBuilding] = PlayerKnowledge.buildingsInFog(state, playerId)
+        val knownConstruction: IntMap[ConstructionState] =
+          state.underConstruction.filter((id, _) => visibleEntities.contains(id)) ++
+            inFog.flatMap((id, remembered) => remembered.construction.map(id -> _))
+        // Taken from what is known, because the real table changes when a remembered building is finished or destroyed.
+        val knownEnemyDropoffs: Map[Int, Vector[EntityId]] =
+          (visibleEntities ++ inFog.map((id, remembered) => id -> remembered.base)).toVector
+            .collect:
+              case (id, base) if base.owner != playerId && base.spec.isDropoff && !knownConstruction.contains(id) =>
+                base.owner.value -> EntityId(id)
+            .groupMap(_._1)(_._2)
+        val knownDropoffs: IntMap[Vector[EntityId]] =
+          state.dropoffs.filter((ownerId, _) => ownerId == playerId.value) ++ knownEnemyDropoffs
+        // A geyser must not give away what happened to its refinery out of the player's sight.
+        val knownResources: IntMap[ResourceNode] =
           state.resources.map: (id, node) =>
-            id -> node.copy(refineryId = node.refineryId.filter(refinery => visibleEntities.contains(refinery.value)))
+            val visibleRefinery: Option[EntityId] =
+              node.refineryId.filter(refinery => visibleEntities.contains(refinery.value))
+            def rememberedRefinery: Option[EntityId] =
+              state.entities
+                .get(id)
+                .flatMap(geyser => PlayerKnowledge.refineryAt(inFog, geyser.transform.position))
+                .map((refineryId, _) => EntityId(refineryId))
+            end rememberedRefinery
+            id -> node.copy(refineryId = visibleRefinery.orElse(rememberedRefinery))
         val visiblePlayers: IntMap[PlayerState] =
           state.players.map: (ownerId, player) =>
             if ownerId == playerId.value then ownerId -> player
             else ownerId -> player.copy(buildingCount = 0)
         state.copy(
           players = visiblePlayers,
-          entities = visibleEntities,
-          vitals = state.vitals.filter((id, _) => visibleEntities.contains(id)),
+          entities = visibleEntities ++ inFog.map((id, remembered) => id -> remembered.base),
+          vitals = state.vitals.filter((id, _) => visibleEntities.contains(id)) ++
+            inFog.map((id, remembered) => id -> remembered.vitals),
           velocities = state.velocities.filter((id, _) => visibleEntities.contains(id)),
           orders = state.orders.filter((id, _) => visibleEntities.contains(id)),
-          resources = visibleResources,
-          dropoffs = visibleDropoffs,
+          resources = knownResources,
+          underConstruction = knownConstruction,
+          dropoffs = knownDropoffs,
+          rememberedBuildings = state.rememberedBuildings.filter((id, _) => id == playerId.value),
         )
   end forPlayer
 

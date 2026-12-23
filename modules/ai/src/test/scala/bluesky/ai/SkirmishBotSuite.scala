@@ -2,7 +2,7 @@ package bluesky.ai
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.sim.{ CommandPayload, PlayerCommand, Simulation }
+import bluesky.core.sim.{ CommandPayload, PlayerCommand, Reducer, Simulation, WorldDelta }
 import bluesky.core.world.StaticMap
 import bluesky.engine.{ LocalCommandQueue, RecordingCommandSource, ReplayVerifier, SimulationEngine }
 import cats.effect.IO
@@ -140,6 +140,48 @@ final class SkirmishBotSuite extends CatsEffectSuite:
     assertEquals(state.entityOf(builtId).map(_.owner), Some(player2))
     assertEquals(refineryOnGeyser(FogView.forPlayer(state, player1)), None)
     assertEquals(refineryOnGeyser(FogView.forPlayer(state, player2)), Some(builtId))
+
+  test("FogView shows remembered enemy buildings as last seen and does not reveal what happened to them"):
+    val refinerySpec: UnitSpec = rules
+      .specOf(barracksKind)
+      .get
+      .copy(kind = UnitKindId(12), name = "Refinery", trainableKinds = Vector.empty, isRefinery = true)
+    val withRefinery: GameRules = GameRules.fromSpecs(rules.unitSpecs.values.toVector :+ refinerySpec, rules.map)
+    val scoutId: EntityId = EntityId(2)
+    val enemyBaseId: EntityId = EntityId(4)
+    val refineryId: EntityId = EntityId(5)
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(
+        Tick.Zero,
+        PlayerId.Neutral,
+        CommandPayload.SpawnResourceNode(ResourceKind.Gas, Vec2.fromInts(20, 14), 1000),
+      ),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(17, 17))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(20, 20))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(refinerySpec.kind, Vec2.fromInts(20, 14))),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(4, 4))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(4, 20))),
+    )
+    def step(state: GameState): GameState = Simulation.step(state, Vector.empty, withRefinery)._1
+    val seen: GameState = Simulation.step(freshMatch, spawns, withRefinery)._1
+    val scout: EntityBase = seen.entities(scoutId.value)
+    val home: EntityBase = scout.copy(transform = scout.transform.copy(position = Vec2.fromInts(8, 4)))
+    val standing: GameState = step(seen.copy(entities = seen.entities.updated(scoutId.value, home)))
+    val destroyed: Vector[WorldDelta] = Vector(enemyBaseId, refineryId).map(WorldDelta.DestroyEntity(_))
+    val gone: GameState = step(Reducer.applyDeltas(standing, destroyed, withRefinery)._1)
+    assert(gone.entityOf(enemyBaseId).isEmpty && gone.resources(1).refineryId.isEmpty)
+
+    val before: GameState = FogView.forPlayer(standing, player1)
+    val after: GameState = FogView.forPlayer(gone, player1)
+    assertEquals(before.entities.keySet, Set(1, 2, 3, 4, 5))
+    assertEquals(before.dropoffs(player2.value), Vector(enemyBaseId))
+    assertEquals(before.resources(1).refineryId, Some(refineryId))
+    assertEquals(after.entities, before.entities)
+    assertEquals(after.vitals, before.vitals)
+    assertEquals(after.dropoffs, before.dropoffs)
+    assertEquals(after.resources, before.resources)
+    assertEquals(after.underConstruction, before.underConstruction)
+    assertEquals(after.rememberedBuildings.keySet, Set(player1.value))
 
   test("SkirmishBot.decide orders idle workers to mine, trains Marines, and launches AttackMove waves"):
     val spawns: Vector[PlayerCommand] = Vector(

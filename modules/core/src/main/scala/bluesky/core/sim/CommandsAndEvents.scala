@@ -119,7 +119,7 @@ enum WorldDelta(val tag: Int):
       extends WorldDelta(WorldDelta.DestroyEntityTag)
   case SetSpatialGrid(grid: SpatialGrid)
       extends WorldDelta(WorldDelta.SetSpatialGridTag)
-  case SetFogOfWar(grids: IntMap[VisionGrid])
+  case SetFogOfWar(grids: IntMap[VisionGrid], rememberedBuildings: IntMap[IntMap[RememberedBuilding]])
       extends WorldDelta(WorldDelta.SetFogOfWarTag)
   case SetFlowFieldCache(cache: FlowFieldCache)
       extends WorldDelta(WorldDelta.SetFlowFieldCacheTag)

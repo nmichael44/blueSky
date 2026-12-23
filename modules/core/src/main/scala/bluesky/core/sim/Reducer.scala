@@ -47,7 +47,8 @@ object Reducer:
       case WorldDelta.SetSpatialGridTag =>
         (initialState.copy(spatialGrid = single.asInstanceOf[WorldDelta.SetSpatialGrid].grid), Vector.empty)
       case WorldDelta.SetFogOfWarTag =>
-        (initialState.copy(fogOfWar = single.asInstanceOf[WorldDelta.SetFogOfWar].grids), Vector.empty)
+        val d: WorldDelta.SetFogOfWar = single.asInstanceOf[WorldDelta.SetFogOfWar]
+        (initialState.copy(fogOfWar = d.grids, rememberedBuildings = d.rememberedBuildings), Vector.empty)
       case WorldDelta.AdvanceTickTag =>
         (initialState.copy(tick = initialState.tick.next), Vector.empty)
       case WorldDelta.SetFlowFieldCacheTag =>
@@ -99,6 +100,7 @@ object Reducer:
     private var dynamicBlocked: BitSet = initial.dynamicBlocked
     private var spatialGrid: SpatialGrid = initial.spatialGrid
     private var fogOfWar: IntMap[VisionGrid] = initial.fogOfWar
+    private var rememberedBuildings: IntMap[IntMap[RememberedBuilding]] = initial.rememberedBuildings
     private var outcome: MatchOutcome = initial.outcome
     private var flowFieldCache: FlowFieldCache = initial.flowFieldCache
     private var mutated: Boolean = false
@@ -133,6 +135,7 @@ object Reducer:
             dynamicBlocked = dynamicBlocked,
             spatialGrid = spatialGrid,
             fogOfWar = fogOfWar,
+            rememberedBuildings = rememberedBuildings,
             outcome = outcome,
             flowFieldCache = flowFieldCache,
           )
@@ -360,6 +363,7 @@ object Reducer:
         case WorldDelta.SetFogOfWarTag =>
           val d: WorldDelta.SetFogOfWar = delta.asInstanceOf[WorldDelta.SetFogOfWar]
           fogOfWar = d.grids
+          rememberedBuildings = d.rememberedBuildings
           mutated = true
 
         case WorldDelta.SetFlowFieldCacheTag =>
@@ -698,7 +702,7 @@ object Reducer:
     true
   end canPlaceFootprint
 
-  private def markFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
+  private[sim] def markFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
     setFootprint(blocked, map, anchor, footprint, block = true)
   end markFootprint
 

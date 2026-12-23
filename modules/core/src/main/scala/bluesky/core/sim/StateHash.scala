@@ -36,6 +36,7 @@ object StateHash:
   private inline val SectionUnitSpecs = 13
   private inline val SectionMap = 14
   private inline val SectionCargo = 15
+  private inline val SectionRememberedBuildings = 16
 
   /** Computes a deterministic 64-bit hash of all authoritative fields in `GameState`. */
   def compute(state: GameState): Long =
@@ -59,15 +60,12 @@ object StateHash:
     h.int(SectionEntities)
     h.intMap(state.entities): (id, e) =>
       h.int(id)
-      h.int(e.kind.value)
-      h.int(e.owner.value)
-      h.transform(e.transform)
+      h.entityBase(e)
 
     h.int(SectionVitals)
     h.intMap(state.vitals): (id, v) =>
       h.int(id)
-      h.fixed(v.hp)
-      h.fixed(v.maxHp)
+      h.vitals(v)
 
     h.int(SectionVelocities)
     h.intMap(state.velocities): (id, vel) =>
@@ -145,13 +143,23 @@ object StateHash:
     h.int(SectionConstruction)
     h.intMap(state.underConstruction): (id, cs) =>
       h.int(id)
-      h.int(cs.ticksRemaining)
-      h.int(cs.totalTicks)
-      h.tileCoord(cs.anchor)
-      h.optionInt(cs.builderId.map(_.value))
+      h.construction(cs)
 
     h.int(SectionDynamicBlocked)
     h.bitSet(state.dynamicBlocked)
+
+    h.int(SectionRememberedBuildings)
+    h.intMap(state.rememberedBuildings): (playerId, buildings) =>
+      h.int(playerId)
+      h.intMap(buildings): (id, remembered) =>
+        h.int(id)
+        h.entityBase(remembered.base)
+        h.vitals(remembered.vitals)
+        remembered.construction match
+          case None => h.int(NoneTag)
+          case Some(cs) =>
+            h.int(SomeTag)
+            h.construction(cs)
 
     h.finish
   end compute
@@ -234,6 +242,24 @@ object StateHash:
       fixed(t.facing)
       fixed(t.radius)
     end transform
+
+    def entityBase(base: EntityBase): Unit =
+      int(base.kind.value)
+      int(base.owner.value)
+      transform(base.transform)
+    end entityBase
+
+    def vitals(value: Vitals): Unit =
+      fixed(value.hp)
+      fixed(value.maxHp)
+    end vitals
+
+    def construction(state: ConstructionState): Unit =
+      int(state.ticksRemaining)
+      int(state.totalTicks)
+      tileCoord(state.anchor)
+      optionInt(state.builderId.map(_.value))
+    end construction
 
     def optionInt(opt: Option[Int]): Unit =
       opt match

@@ -27,6 +27,7 @@ final case class GameState(
   dynamicBlocked: BitSet,
   spatialGrid: SpatialGrid,
   fogOfWar: IntMap[VisionGrid],
+  rememberedBuildings: IntMap[IntMap[RememberedBuilding]],
   outcome: MatchOutcome,
   flowFieldCache: FlowFieldCache,
 ) derives CanEqual:
@@ -97,6 +98,7 @@ object GameState:
       dynamicBlocked = BitSet.empty,
       spatialGrid = SpatialGrid.Empty,
       fogOfWar = IntMap.empty,
+      rememberedBuildings = IntMap.empty,
       outcome = MatchOutcome.Ongoing,
       flowFieldCache = FlowFieldCache.Empty,
     )
