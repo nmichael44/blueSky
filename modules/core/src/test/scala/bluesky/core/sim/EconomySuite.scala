@@ -843,19 +843,57 @@ final class EconomySuite extends FunSuite:
     assert(crowded > single, s"Expected a second worker to help: $single vs $crowded")
     assert(crowded <= SaturationTicks / 20 * 5, s"Income $crowded exceeds one uninterrupted extractor")
 
-  test("workers sent to one mineral patch spread evenly over nearby patches and then stay put"):
+  /** Worker 4 is `ticksRemaining` ticks from finishing at patch 1 when worker 5, sent to the same patch, is already in
+    * reach. Patch 2 is free and nearby.
+    */
+  private def contestedPatch(ticksRemaining: Int): GameState =
+    val (spawned, _) = Simulation.step(
+      initialMatch(minerals = 0),
+      Vector(Vec2.fromInts(4, 10), Vec2.fromInts(4, 13)).map(pos =>
+        PlayerCommand(
+          Tick.Zero,
+          PlayerId.Neutral,
+          CommandPayload.SpawnResourceNode(ResourceKind.Minerals, pos, MineralPatchAmount),
+        ),
+      ) ++ Vector(
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(12, 10))),
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 9))),
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(5, 10))),
+      ),
+      rules,
+    )
+    def harvester(stage: HarvestStage): Option[HarvesterState] =
+      Some(HarvesterState(EntityId(1), None, None, 0, stage, dropoffVersion = 0))
+    end harvester
+    val (contested, _) = Reducer.applyDeltas(
+      spawned,
+      Vector(
+        WorldDelta.SetHarvesterState(EntityId(4), harvester(HarvestStage.Gathering(ticksRemaining))),
+        WorldDelta.SetHarvesterState(EntityId(5), harvester(HarvestStage.MovingToResource)),
+      ),
+      rules,
+    )
+    contested
+  end contestedPatch
+
+  test("a worker leaves for a free patch when the one extracting is at most halfway through"):
+    Vector(20, 10).foreach: ticksRemaining =>
+      val (after, _) = Simulation.step(contestedPatch(ticksRemaining), Vector.empty, rules)
+      assertEquals(after.harvesters(5).resourceId, EntityId(2), s"ticksRemaining = $ticksRemaining")
+
+  test("a worker waits and takes over when the one extracting is more than halfway through"):
+    val states: Vector[GameState] = statesAfter(contestedPatch(ticksRemaining = 9), 10)
+    assert(states.forall(_.harvesters(5).resourceId == EntityId(1)))
+    assert(states.init.forall(_.harvesters(5).stage.tag == HarvestStage.MovingToResourceTag))
+    assertEquals(states.last.harvesters(5).stage.tag, HarvestStage.GatheringTag)
+
+  test("workers sent to one mineral patch fan out over nearby patches"):
     val patches: Vector[(ResourceKind, Vec2)] =
       Vector(10, 8, 12).map(y => (ResourceKind.Minerals, Vec2.fromInts(4, y)))
     val (initial, _) = crowdedMine(patches, workers = 6)
     val states: Vector[GameState] = statesAfter(initial, SaturationTicks)
-
-    def assignment(state: GameState): Map[Int, Int] =
-      state.harvesters.map((id, h) => (id, h.resourceId.value)).toMap
-    end assignment
-
-    val settled: Vector[Map[Int, Int]] = states.drop(SaturationTicks / 2).map(assignment)
-    assertEquals(settled.head.values.groupMapReduce(identity)(_ => 1)(_ + _), Map(1 -> 2, 2 -> 2, 3 -> 2))
-    assert(settled.forall(_ == settled.head), "Workers kept switching patches after settling")
+    assert(states.forall(gatherersPerNode(_).values.forall(_ == 1)))
+    assertEquals(states.map(gatherersPerNode(_).size).max, 3)
 
   test("a worker at a busy patch ignores geysers and mineral patches that are too far away"):
     val nodes: Vector[(ResourceKind, Vec2)] = Vector(
