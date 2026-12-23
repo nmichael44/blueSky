@@ -45,7 +45,7 @@ final class SpatialGrid private (
         while cx <= maxCx do
           val bucket: IArray[Int] = cells(rowOffset + cx)
           val len: Int = bucket.length
-          var i: Int = ZeroIndex
+          var i: Int = 0
           while i < len do
             val rawId: Int = bucket(i)
             entities.get(rawId) match
@@ -55,9 +55,9 @@ final class SpatialGrid private (
                 if distSq <= combinedRadius.squared then
                   visitor.visit(rawId, base, distSq)
               case None => ()
-            i += IndexStep
-          cx += IndexStep
-        cy += IndexStep
+            i += 1
+          cx += 1
+        cy += 1
   end foreachInRadius
 
   /** Returns all entities whose bounding circle intersects `(center, radius)` in ascending `EntityId` order. */
@@ -81,11 +81,11 @@ final class SpatialGrid private (
         if cols != that.cols || rows != that.rows || cellSize != that.cellSize || cells.length != that.cells.length then
           false
         else
-          var i: Int = ZeroIndex
+          var i: Int = 0
           var same: Boolean = true
           while i < cells.length && same do
             same = cells(i).sameElements(that.cells(i))
-            i += IndexStep
+            i += 1
           same
       case _ =>
         false
@@ -93,14 +93,14 @@ final class SpatialGrid private (
 
   override def hashCode(): Int =
     var h: Int = (cols * HashPrime + rows) * HashPrime + cellSize
-    var i: Int = ZeroIndex
+    var i: Int = 0
     while i < cells.length do
       val bucket: IArray[Int] = cells(i)
-      var j: Int = ZeroIndex
+      var j: Int = 0
       while j < bucket.length do
         h = h * HashPrime + bucket(j)
-        j += IndexStep
-      i += IndexStep
+        j += 1
+      i += 1
     h
   end hashCode
 
@@ -108,8 +108,6 @@ end SpatialGrid
 
 object SpatialGrid:
   inline val DefaultCellSize = 4
-  private inline val ZeroIndex = 0
-  private inline val IndexStep = 1
   private inline val MaxEntityMarginTiles = 2
 
   private val MaxIndexedEntityMargin: Fixed = Fixed.fromInt(MaxEntityMarginTiles)
@@ -120,7 +118,7 @@ object SpatialGrid:
     def visit(rawId: Int, base: EntityBase, distSq: Fixed): Unit
   end RadiusVisitor
 
-  val Empty: SpatialGrid = SpatialGrid(ZeroIndex, ZeroIndex, DefaultCellSize, IArray.empty)
+  val Empty: SpatialGrid = SpatialGrid(0, 0, DefaultCellSize, IArray.empty)
 
   /** Builds a frozen `SpatialGrid` from `entities` (iterating `IntMap` in deterministic ascending `EntityId` order). */
   def build(
@@ -129,9 +127,9 @@ object SpatialGrid:
     entities: IntMap[EntityBase],
     cellSize: Int = DefaultCellSize,
   ): SpatialGrid =
-    require(mapWidth > ZeroIndex && mapHeight > ZeroIndex && cellSize > ZeroIndex)
-    val cols: Int = (mapWidth + cellSize - IndexStep) / cellSize
-    val rows: Int = (mapHeight + cellSize - IndexStep) / cellSize
+    require(mapWidth > 0 && mapHeight > 0 && cellSize > 0)
+    val cols: Int = (mapWidth + cellSize - 1) / cellSize
+    val rows: Int = (mapHeight + cellSize - 1) / cellSize
     val totalCells: Int = cols * rows
     val buckets: Array[ArrayBuffer[Int] | Null] = new Array[ArrayBuffer[Int] | Null](totalCells)
 
@@ -147,20 +145,20 @@ object SpatialGrid:
         existing += rawId
 
     val frozenCells: Array[IArray[Int]] = new Array[IArray[Int]](totalCells)
-    var i: Int = ZeroIndex
+    var i: Int = 0
     while i < totalCells do
       val buf: ArrayBuffer[Int] | Null = buckets(i)
       frozenCells(i) =
         if buf eq null then EmptyBucket
         else IArray.unsafeFromArray(buf.toArray)
-      i += IndexStep
+      i += 1
 
     SpatialGrid(cols, rows, cellSize, IArray.unsafeFromArray(frozenCells))
   end build
 
   private def clampCell(coord: Int, limit: Int): Int =
-    if coord < ZeroIndex then ZeroIndex
-    else if coord >= limit then limit - IndexStep
+    if coord < 0 then 0
+    else if coord >= limit then limit - 1
     else coord
   end clampCell
 

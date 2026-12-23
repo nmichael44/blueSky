@@ -71,6 +71,7 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
         target <- genVec2
         returnPoint <- Gen.option(genVec2)
       yield UnitOrder.Patrol(target, returnPoint),
+      genEntityId.map(UnitOrder.Construct(_)),
     )
 
   private val genCommandPayload: Gen[CommandPayload] =
@@ -98,7 +99,8 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
         workerId <- genEntityId
         buildingKind <- genUnitKindId
         anchor <- genTileCoord
-      yield CommandPayload.PlaceBuilding(workerId, buildingKind, anchor),
+        queued <- Arbitrary.arbitrary[Boolean]
+      yield CommandPayload.PlaceBuilding(workerId, buildingKind, anchor, queued),
       for
         target <- genEntityId
         amount <- genFixed
@@ -109,6 +111,7 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
       yield CommandPayload.CancelProduction(buildingId, queueIndex),
       genEntityId.map(CommandPayload.CancelConstruction(_)),
       genSmallVector(genEntityId).map(CommandPayload.ReturnCargo(_)),
+      genSmallVector(genEntityId).map(CommandPayload.HaltConstruction(_)),
     )
 
   private val genPlayerCommand: Gen[PlayerCommand] =

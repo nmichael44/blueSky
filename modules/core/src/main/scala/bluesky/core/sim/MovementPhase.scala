@@ -5,7 +5,7 @@ import bluesky.core.model.*
 import bluesky.core.world.{ FlowField, FlowFieldCache, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.BitSet
-import scala.collection.mutable.{ ArrayBuilder, Builder }
+import scala.collection.mutable
 
 final case class MovementShardResult(
   transforms: Vector[(Int, Transform)],
@@ -27,6 +27,8 @@ object MovementPhase:
   private inline val SeparationWeightDen = 2L
   private inline val IdleSeparationScaleNum = 1L
   private inline val IdleSeparationScaleDen = 2L
+  private inline val WorkSpeedScaleNum = 1L
+  private inline val WorkSpeedScaleDen = 3L
   private inline val SeparationMarginNum = 1L
   private inline val SeparationMarginDen = 8L
   private inline val ClearanceMarginNum = 1L
@@ -38,13 +40,14 @@ object MovementPhase:
   private val ArrivalThresholdSq: Fixed = ArrivalThreshold.squared
   private val SeparationWeight: Fixed = Fixed.fromRatio(SeparationWeightNum, SeparationWeightDen)
   private val IdleSeparationScale: Fixed = Fixed.fromRatio(IdleSeparationScaleNum, IdleSeparationScaleDen)
+  private val WorkSpeedScale: Fixed = Fixed.fromRatio(WorkSpeedScaleNum, WorkSpeedScaleDen)
   private val SeparationMargin: Fixed = Fixed.fromRatio(SeparationMarginNum, SeparationMarginDen)
   private val ClearanceMargin: Fixed = Fixed.fromRatio(ClearanceMarginNum, ClearanceMarginDen)
   private val OverlapNudgeUnit: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
 
   /** Collects distinct destination tiles required by moving ground units in deterministic `(y, x)` order. */
   def collectGoals(state: GameState, rules: GameRules): Vector[TileCoord] =
-    val seen = scala.collection.mutable.HashSet.empty[TileCoord]
+    val seen = mutable.HashSet.empty[TileCoord]
     val builder = Vector.newBuilder[TileCoord]
 
     state.orders.foreach: (rawId, queue) =>
@@ -60,6 +63,13 @@ object MovementPhase:
               target <- state.entityOf(targetId)
               if state.fogOfWar.get(attacker.owner.value).forall(_.isPositionVisible(target.transform.position))
             yield target.transform.position
+          case UnitOrder.BuildTag | UnitOrder.ConstructTag =>
+            // A worker that has arrived walks along the walls without a flow field.
+            for
+              worker <- state.entities.get(rawId)
+              site <- ConstructionPhase.siteOf(order, state, rules)
+              if !ConstructionPhase.isInReach(worker, site)
+            yield site.center
           case _ => None
       targetOpt.foreach: target =>
         state.entities.get(rawId).foreach: base =>
@@ -137,13 +147,13 @@ object MovementPhase:
     rules: GameRules,
     flowFields: Map[TileCoord, FlowField],
   ):
-    private val transformUpdates: Builder[(Int, Transform), Vector[(Int, Transform)]] =
+    private val transformUpdates: mutable.Builder[(Int, Transform), Vector[(Int, Transform)]] =
       Vector.newBuilder[(Int, Transform)]
-    private val velocityUpdates: Builder[(Int, Vec2), Vector[(Int, Vec2)]] = Vector.newBuilder[(Int, Vec2)]
-    private val orderUpdates: Builder[(Int, OrderQueue), Vector[(Int, OrderQueue)]] =
+    private val velocityUpdates: mutable.Builder[(Int, Vec2), Vector[(Int, Vec2)]] = Vector.newBuilder[(Int, Vec2)]
+    private val orderUpdates: mutable.Builder[(Int, OrderQueue), Vector[(Int, OrderQueue)]] =
       Vector.newBuilder[(Int, OrderQueue)]
-    private val acquiredAttackers: ArrayBuilder.ofInt = new ArrayBuilder.ofInt
-    private val acquiredEnemyIds: ArrayBuilder.ofInt = new ArrayBuilder.ofInt
+    private val acquiredAttackers: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
+    private val acquiredEnemyIds: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
 
     def stepEntity(rawId: Int): Unit =
       state.entities.get(rawId) match
@@ -180,6 +190,16 @@ object MovementPhase:
                     case _ =>
                       orderUpdates += (rawId -> queue.pop)
                       clearVelocity(rawId)
+
+                case UnitOrder.BuildTag | UnitOrder.ConstructTag =>
+                  ConstructionPhase.siteOf(order, state, rules) match
+                    case Some(site) if ConstructionPhase.isInReach(base, site) =>
+                      workAlongWalls(rawId, base, site)
+                    case Some(site) =>
+                      val target: Vec2 = siteWaypoint(base, site)
+                      moveToward(rawId, base, target, base.transform.position.distanceSquaredTo(target))
+                    case None =>
+                      idleSeparate(rawId, base)
 
                 case _ =>
                   idleSeparate(rawId, base)
@@ -272,6 +292,27 @@ object MovementPhase:
         else toTargetDistSq.sqrt
       applyStep(rawId, base, dir * stepLen)
     end moveToward
+
+    /** Where a worker heads on its way to a site: the site itself, unless the flow field has no way there. It then
+      * follows the way its player knows of, until it sees what is blocking it.
+      */
+    private def siteWaypoint(base: EntityBase, site: ConstructionPhase.Site): Vec2 =
+      val pos: Vec2 = base.transform.position
+      val tile: TileCoord = rules.map.worldToTile(pos)
+      val goalTile: TileCoord = rules.map.worldToTile(site.center)
+      val hasRoute: Boolean =
+        tile == goalTile || flowFields.get(goalTile).exists(_.nextTileFrom(tile).isDefined)
+      if hasRoute then site.center
+      else
+        PlayerKnowledge.nextTileTo(state, rules.map, base.owner, pos, site).fold(site.center)(rules.map.tileCenter)
+    end siteWaypoint
+
+    /** Walks slowly around the building, without making way for others. */
+    private def workAlongWalls(rawId: Int, base: EntityBase, site: ConstructionPhase.Site): Unit =
+      val pos: Vec2 = base.transform.position
+      val toTarget: Vec2 = ConstructionPhase.workTarget(pos, base.transform.radius, site, state.tick) - pos
+      applyStep(rawId, base, toTarget.clampLength(base.spec.maxStepPerTick * WorkSpeedScale))
+    end workAlongWalls
 
     private def idleSeparate(rawId: Int, base: EntityBase): Unit =
       val spec: UnitSpec = base.spec

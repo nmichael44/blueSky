@@ -51,6 +51,21 @@ final case class GameState(
             !underConstruction.contains(refineryId.value) && entityOf(refineryId).exists(_.owner == player)
       )
   end isHarvestableBy
+
+  /** Whether the worker is at work on a building. It then ignores all orders except halting and queued ones. */
+  def isConstructing(workerId: EntityId): Boolean =
+    orders.get(workerId.value).flatMap(_.current) match
+      case Some(UnitOrder.Construct(buildingId)) =>
+        underConstruction.get(buildingId.value).exists(_.builderId.contains(workerId))
+      case _ => false
+  end isConstructing
+
+  /** Whether `player` has an unfinished building here that waits for a worker. */
+  def isPausedConstruction(player: PlayerId, buildingId: EntityId): Boolean =
+    underConstruction.get(buildingId.value).exists(_.builderId.isEmpty) &&
+      entityOf(buildingId).exists: base =>
+        base.owner == player && base.spec.constructionStyle == ConstructionStyle.BuilderStays
+  end isPausedConstruction
 end GameState
 
 object GameState:

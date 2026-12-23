@@ -310,12 +310,13 @@ final class CommandCardSuite extends FunSuite:
     )
     val workerId: EntityId = EntityId(1)
     val barracksId: EntityId = EntityId(2)
+    val nextToSite: Vec2 = Vec2(Fixed.fromInt(9) + Fixed.Half, Fixed.fromInt(11))
     val (withWorker, _) = Simulation.step(
       empty,
-      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 4)))),
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, nextToSite))),
       rules,
     )
-    val place: CommandPayload = CommandPayload.PlaceBuilding(workerId, barracksKind, TileCoord(10, 10))
+    val place: CommandPayload = CommandPayload.PlaceBuilding(workerId, barracksKind, TileCoord(10, 10), queued = false)
     val (building, _) = Simulation.step(withWorker, Vector(PlayerCommand(withWorker.tick, player1, place)), rules)
 
     val (header, btns) = CommandCard.buttonsFor(building, rules, player1, Set(barracksId), None)
@@ -324,6 +325,30 @@ final class CommandCardSuite extends FunSuite:
     assertEquals(btns.map(_.hotkey), Vector(UiKey.Escape))
     assertEquals(btns.map(_.costLabel), Vector("+120M"))
     assert(btns.forall(_.enabled))
+
+    // Its builder can only be halted, which pauses the building.
+    val (workerHeader, workerBtns) = CommandCard.buttonsFor(building, rules, player1, Set(workerId), None)
+    assertEquals(workerHeader, "Worker (Constructing)")
+    assertEquals(workerBtns.map(b => (b.hotkey, b.action)), Vector((UiKey.T, CardAction.HaltConstructionSelected)))
+    assertEquals(CommandCard.builderFor(building, player1, Set(workerId), queued = false), None)
+    assertEquals(CommandCard.builderFor(building, player1, Set(workerId), queued = true), Some(workerId))
+
+    val halt: CommandPayload = CommandPayload.HaltConstruction(Vector(workerId))
+    val (halted, _) = Simulation.step(building, Vector(PlayerCommand(building.tick, player1, halt)), rules)
+    val (paused, _) = Simulation.step(halted, Vector.empty, rules)
+    assertEquals(CommandCard.buttonsFor(paused, rules, player1, Set(barracksId), None)._1, "Barracks (Paused)")
+    assertEquals(CommandCard.buttonsFor(paused, rules, player1, Set(workerId), None)._1, "Worker (Build)")
+
+  test("a new building goes to the selected worker with the fewest buildings to put up"):
+    val empty: GameState = GameState.initial(1L, Vector(PlayerState(player1, 500, 0, 0, 20, 0)))
+    val spawns: Vector[PlayerCommand] = Vector(4, 6).map: x =>
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(x, 4)))
+    val (idle, _) = Simulation.step(empty, spawns, rules)
+    val both: Set[EntityId] = Set(EntityId(1), EntityId(2))
+    assertEquals(CommandCard.builderFor(idle, player1, both, queued = false), Some(EntityId(1)))
+    val place: CommandPayload = CommandPayload.PlaceBuilding(EntityId(1), depotKind, TileCoord(16, 16), queued = false)
+    val (oneBusy, _) = Simulation.step(idle, Vector(PlayerCommand(idle.tick, player1, place)), rules)
+    assertEquals(CommandCard.builderFor(oneBusy, player1, both, queued = false), Some(EntityId(2)))
 
   test("a Skirmish80x56 worker can build every building, each with its own hotkey and a visible button"):
     val initial: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)

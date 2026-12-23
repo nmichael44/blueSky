@@ -33,6 +33,7 @@ final case class UnitSpec(
   visionElevationBonus: Int,
   isResource: Boolean,
   isRefinery: Boolean,
+  constructionStyle: ConstructionStyle,
   sightMask: IArray[Int],
 ) derives CanEqual:
   val isBuilding: Boolean = footprintTiles > 0
@@ -68,6 +69,7 @@ final case class UnitSpec(
             visionElevationBonus == that.visionElevationBonus &&
             isResource == that.isResource &&
             isRefinery == that.isRefinery &&
+            constructionStyle == that.constructionStyle &&
             sightMask.sameElements(that.sightMask)
         )
       case _ => false
@@ -96,6 +98,7 @@ final case class UnitSpec(
     h = h * HashPrime + visionElevationBonus
     h = h * HashPrime + java.lang.Boolean.hashCode(isResource)
     h = h * HashPrime + java.lang.Boolean.hashCode(isRefinery)
+    h = h * HashPrime + constructionStyle.tag
     var i: Int = 0
     while i < sightMask.length do
       h = h * HashPrime + sightMask(i)
@@ -147,6 +150,7 @@ object UnitSpec:
     visionElevationBonus: Int = 0,
     isResource: Boolean = false,
     isRefinery: Boolean = false,
+    constructionStyle: ConstructionStyle = ConstructionStyle.BuilderStays,
   ): UnitSpec =
     new UnitSpec(
       kind = kind,
@@ -170,6 +174,7 @@ object UnitSpec:
       visionElevationBonus = visionElevationBonus,
       isResource = isResource,
       isRefinery = isRefinery,
+      constructionStyle = constructionStyle,
       sightMask = VisionGrid.rowHalfWidthsFor(sightRange),
     )
   end apply

@@ -253,8 +253,9 @@ object ReplayFormatter:
         s"TrainUnit(building=${p.buildingId.value}, unitKind=${p.unitKind.value})"
       case CommandPayload.PlaceBuildingTag =>
         val p: CommandPayload.PlaceBuilding = payload.asInstanceOf[CommandPayload.PlaceBuilding]
+        val qSuffix: String = if p.queued then ", queued=true" else ""
         s"PlaceBuilding(worker=${p.workerId.value}, kind=${p.buildingKind.value}, " +
-          s"anchor=(${p.anchor.x}, ${p.anchor.y}))"
+          s"anchor=(${p.anchor.x}, ${p.anchor.y})$qSuffix)"
       case CommandPayload.DebugDealDamageTag =>
         val p: CommandPayload.DebugDealDamage = payload.asInstanceOf[CommandPayload.DebugDealDamage]
         s"DebugDealDamage(target=${p.target.value}, amount=${formatFixed(p.amount.toDouble)})"
@@ -266,6 +267,9 @@ object ReplayFormatter:
       case CommandPayload.ReturnCargoTag =>
         val p: CommandPayload.ReturnCargo = payload.asInstanceOf[CommandPayload.ReturnCargo]
         s"ReturnCargo(entities=${p.entityIds.map(_.value).mkString("[", ", ", "]")})"
+      case CommandPayload.HaltConstructionTag =>
+        val p: CommandPayload.HaltConstruction = payload.asInstanceOf[CommandPayload.HaltConstruction]
+        s"HaltConstruction(entities=${p.entityIds.map(_.value).mkString("[", ", ", "]")})"
       case other =>
         s"UnknownCommand(tag=$other)"
   end formatPayload
@@ -291,6 +295,8 @@ object ReplayFormatter:
         val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
         val ret: String = p.returnPoint.fold("")(r => s", return=${formatVec2(r)}")
         s"Patrol(target=${formatVec2(p.target)}$ret)"
+      case UnitOrder.ConstructTag =>
+        s"Construct(building=${order.asInstanceOf[UnitOrder.Construct].buildingId.value})"
       case other =>
         s"UnknownOrder(tag=$other)"
   end formatOrder

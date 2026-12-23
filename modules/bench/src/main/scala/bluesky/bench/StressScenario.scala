@@ -444,7 +444,10 @@ object StressScenario:
       if base.owner == owner then
         val id: EntityId = EntityId(rawId)
         if base.kind == workerKind then
-          if firstWorkerOpt.isEmpty then firstWorkerOpt = Some(id)
+          val hasBuildingToDo: Boolean = state.orders
+            .get(rawId)
+            .exists(_.orders.exists(o => o.tag == UnitOrder.BuildTag || o.tag == UnitOrder.ConstructTag))
+          if firstWorkerOpt.isEmpty && !hasBuildingToDo then firstWorkerOpt = Some(id)
           val isIdle: Boolean = !state.harvesters.contains(rawId) && state.orders.get(rawId).forall(_.isEmpty)
           if isIdle && minerals.nonEmpty then
             val targetRes: EntityId = minerals(idleWorkerIdx % minerals.size)
@@ -509,7 +512,8 @@ object StressScenario:
               if budgetMinerals >= spec.mineralCost &&
                 budgetGas >= spec.gasCost &&
                 Placement.canPlace(state, rules.map, spec, anchor) =>
-            cmds += PlayerCommand(state.tick, owner, CommandPayload.PlaceBuilding(workerId, buildKind, anchor))
+            val place: CommandPayload = CommandPayload.PlaceBuilding(workerId, buildKind, anchor, queued = false)
+            cmds += PlayerCommand(state.tick, owner, place)
           case _ => ()
   end appendPlayerMacroAndMicro
 

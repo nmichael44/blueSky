@@ -5,7 +5,7 @@ import bluesky.core.model.*
 import bluesky.core.world.{ FlowFieldCache, SpatialGrid, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
-import scala.collection.mutable.Builder
+import scala.collection.mutable
 
 object Reducer:
   private inline val MinPlayersForVictory = 2
@@ -103,7 +103,7 @@ object Reducer:
     private var flowFieldCache: FlowFieldCache = initial.flowFieldCache
     private var mutated: Boolean = false
     private var buildingDestroyed: Boolean = false
-    private var events: Builder[GameEvent, Vector[GameEvent]] | Null = null
+    private var events: mutable.Builder[GameEvent, Vector[GameEvent]] | Null = null
 
     def result: (GameState, Vector[GameEvent]) =
       if buildingDestroyed && outcome.isOngoing && players.size >= MinPlayersForVictory then
@@ -136,7 +136,7 @@ object Reducer:
             outcome = outcome,
             flowFieldCache = flowFieldCache,
           )
-      val b: Builder[GameEvent, Vector[GameEvent]] | Null = events
+      val b: mutable.Builder[GameEvent, Vector[GameEvent]] | Null = events
       val emitted: Vector[GameEvent] = if b eq null then Vector.empty else b.result()
       (nextState, emitted)
     end result
@@ -168,9 +168,9 @@ object Reducer:
     end endMatch
 
     private def emit(event: GameEvent): Unit =
-      val existing: Builder[GameEvent, Vector[GameEvent]] | Null = events
+      val existing: mutable.Builder[GameEvent, Vector[GameEvent]] | Null = events
       if existing eq null then
-        val fresh: Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
+        val fresh: mutable.Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
         fresh += event
         events = fresh
       else existing += event
@@ -200,7 +200,8 @@ object Reducer:
 
         case WorldDelta.SetOrderQueueTag =>
           val d: WorldDelta.SetOrderQueue = delta.asInstanceOf[WorldDelta.SetOrderQueue]
-          if entities.contains(d.entityId.value) then
+          entities.get(d.entityId.value).foreach: base =>
+            refundDroppedBuilds(d.entityId, base.owner, d.queue)
             orders = orders.updated(d.entityId.value, d.queue)
             mutated = true
 
@@ -470,9 +471,22 @@ object Reducer:
     ): Unit =
       rules.specOf(kind) match
         case Some(spec) if spec.isBuilding =>
+          // The order this building was paid with, unless it is placed without a worker's order.
+          val paidQueue: Option[(EntityId, OrderQueue)] =
+            for
+              id <- builderId
+              queue <- orders.get(id.value)
+              if queue.current.contains(UnitOrder.Build(kind, anchor))
+            yield (id, queue)
           if !Placement.canPlace(dynamicBlocked, resources, entities, rules.map, spec, anchor) then
             emit(GameEvent.PlacementBlocked(owner, anchor))
+            paidQueue.foreach: (id, queue) =>
+              refundDroppedBuilds(id, owner, queue.pop)
+              orders = orders.updated(id.value, queue.pop)
+              mutated = true
           else
+            val staysOnSite: Boolean =
+              spec.constructionStyle == ConstructionStyle.BuilderStays && spec.buildTicks > 0
             val entityId: EntityId = nextEntityId
             val key: Int = entityId.value
             val centerPos: Vec2 = footprintCenter(anchor, spec.footprintTiles)
@@ -491,6 +505,9 @@ object Reducer:
             dynamicBlocked = markFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
             flowFieldCache = FlowFieldCache.Empty
             if spec.isRefinery then attachRefinery(entityId, anchor, spec.footprintTiles)
+            paidQueue.foreach: (id, queue) =>
+              val next: OrderQueue = if staysOnSite then queue.replaceHead(UnitOrder.Construct(entityId)) else queue.pop
+              orders = orders.updated(id.value, next)
             mutated = true
             emit(GameEvent.BuildingStarted(entityId, kind, owner, anchor))
             if spec.buildTicks <= 0 then
@@ -500,12 +517,25 @@ object Reducer:
                 ticksRemaining = spec.buildTicks,
                 totalTicks = spec.buildTicks,
                 anchor = anchor,
-                builderId = builderId,
+                builderId = if staysOnSite then builderId else None,
               )
               underConstruction = underConstruction.updated(key, construction)
         case _ =>
           emit(GameEvent.CommandRejected(owner, s"Not a building kind: ${kind.value}"))
     end startBuilding
+
+    /** Gives back the full price of buildings that were paid for but will not be started, because their `Build` orders
+      * are missing from the worker's `next` orders. Movement never drops `Build` orders, so it does not check.
+      */
+    private def refundDroppedBuilds(workerId: EntityId, owner: PlayerId, next: OrderQueue): Unit =
+      orders
+        .get(workerId.value)
+        .foreach: current =>
+          current
+            .buildsMissingFrom(next)
+            .flatMap(build => rules.specOf(build.buildingKind))
+            .foreach(spec => updatePlayer(owner, _.addResources(spec.mineralCost, spec.gasCost)))
+    end refundDroppedBuilds
 
     private def attachRefinery(refineryId: EntityId, anchor: TileCoord, footprint: Int): Unit =
       Placement
@@ -568,6 +598,7 @@ object Reducer:
           if spec.isDropoff && !underConstruction.contains(key) then
             dropoffs = removeDropoff(dropoffs, base.owner, entityId)
             dropoffVersion += 1
+          refundDroppedBuilds(entityId, base.owner, OrderQueue.Empty)
           entities = entities - key
           vitals = vitals - key
           velocities = velocities - key
@@ -671,7 +702,7 @@ object Reducer:
     setFootprint(blocked, map, anchor, footprint, block = true)
   end markFootprint
 
-  private def clearFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
+  private[sim] def clearFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
     setFootprint(blocked, map, anchor, footprint, block = false)
   end clearFootprint
 

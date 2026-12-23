@@ -2,7 +2,7 @@ package bluesky.renderergl
 
 import bluesky.core.math.Vec2
 import bluesky.core.model.*
-import bluesky.core.sim.{ CommandPayload, GameEvent, Placement, PlayerCommand }
+import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand, PlayerKnowledge }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
 import bluesky.ui.*
@@ -50,6 +50,7 @@ object GlClient:
   private inline val DragBoxOutlinePx = 2.0f
   private inline val FogToggleDisabledMessage = "Fog toggle is disabled in multiplayer"
   private inline val PlacementBlockedMessage = "Placement blocked!"
+  private inline val SiteUnreachableMessage = "Can't reach building location"
   private inline val RefineryPlacementMessage = "Place it on a free geyser"
   private inline val RefineryRequiredMessage = "Build a Refinery to harvest gas"
 
@@ -131,7 +132,8 @@ object GlClient:
           GameEvent.InsufficientResourcesTag |
           GameEvent.SupplyBlockedTag |
           GameEvent.TechPrerequisiteMissingTag |
-          GameEvent.PlacementBlockedTag =>
+          GameEvent.PlacementBlockedTag |
+          GameEvent.SiteUnreachableTag =>
         true
       case _ =>
         false
@@ -392,6 +394,9 @@ object GlClient:
               armedTargetOrder = None
               pendingBuildKind = None
               submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.ReturnCargo(workers)))
+          case CardAction.HaltConstructionSelectedTag =>
+            val workers: Vector[EntityId] = CommandCard.ownedWorkers(state, controlledPlayer, selected)
+            submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.HaltConstruction(workers)))
           case CardAction.CancelBuildModeTag =>
             pendingBuildKind = None
           case CardAction.CancelProductionTag =>
@@ -590,18 +595,21 @@ object GlClient:
                             if !consumedBySelectionPanel then
                               pendingBuildKind match
                                 case Some(bKind) =>
-                                  val workerOpt: Option[EntityId] = selected.find: id =>
-                                    state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
+                                  val workerOpt: Option[EntityId] =
+                                    CommandCard.builderFor(state, controlledPlayer, selected, queued = shiftDown)
                                   (workerOpt, rules.specOf(bKind)) match
                                     case (Some(workerId), Some(bSpec)) =>
                                       val (wx, wy) = camera.screenToWorld(cx, cy)
                                       val anchor: TileCoord = CommandCard.placementAnchor(state, bSpec, wx, wy)
-                                      if Placement.canPlace(state, rules.map, bSpec, anchor) then
+                                      val canPlace: Boolean =
+                                        PlayerKnowledge.canPlace(state, rules.map, bSpec, anchor, controlledPlayer)
+                                      if canPlace then
                                         submitCommand(
                                           PlayerCommand(
                                             tick = state.tick,
                                             playerId = controlledPlayer,
-                                            payload = CommandPayload.PlaceBuilding(workerId, bKind, anchor),
+                                            payload =
+                                              CommandPayload.PlaceBuilding(workerId, bKind, anchor, queued = shiftDown),
                                           ),
                                         )
                                         if !shiftDown then pendingBuildKind = None
@@ -646,6 +654,11 @@ object GlClient:
                           WorldPicking.findEnemyAtScreen(cx, cy, camera, state, controlledPlayer, activeVision(state))
                         val gatherTarget: Option[EntityId] =
                           WorldPicking.findGatherTargetAtScreen(cx, cy, camera, state, controlledPlayer)
+                        val hasWorkers: Boolean =
+                          CommandCard.ownedWorkers(state, controlledPlayer, selected).nonEmpty
+                        val pausedBuilding: Option[EntityId] =
+                          if !hasWorkers then None
+                          else WorldPicking.findPausedBuildingAtScreen(cx, cy, camera, state, controlledPlayer)
                         // Workers can only walk to a geyser without a refinery, so tell the player what is missing.
                         val isBareGeyser: Boolean =
                           clickedEnemy.isEmpty && gatherTarget.isEmpty &&
@@ -653,12 +666,12 @@ object GlClient:
                               .findResourceAtScreen(cx, cy, camera, state)
                               .flatMap(id => state.resources.get(id.value))
                               .exists(node => node.kind == ResourceKind.Gas && node.refineryId.isEmpty)
-                        if isBareGeyser && CommandCard.ownedWorkers(state, controlledPlayer, selected).nonEmpty then
-                          showToast(RefineryRequiredMessage)
+                        if isBareGeyser && hasWorkers then showToast(RefineryRequiredMessage)
                         val order: UnitOrder =
                           clickedEnemy
                             .map(UnitOrder.Attack(_))
                             .orElse(gatherTarget.map(UnitOrder.Gather(_)))
+                            .orElse(pausedBuilding.map(UnitOrder.Construct(_)))
                             .getOrElse(
                               UnitOrder.MoveTo(Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))),
                             )
@@ -1001,6 +1014,10 @@ object GlClient:
           val pb: GameEvent.PlacementBlocked = evt.asInstanceOf[GameEvent.PlacementBlocked]
           if pb.playerId == controlledPlayer then
             toast = Some((PlacementBlockedMessage, nowNanos + ToastLifetimeNanos))
+        case GameEvent.SiteUnreachableTag =>
+          val su: GameEvent.SiteUnreachable = evt.asInstanceOf[GameEvent.SiteUnreachable]
+          if su.playerId == controlledPlayer then
+            toast = Some((SiteUnreachableMessage, nowNanos + ToastLifetimeNanos))
         case _ => ()
       polled = vfxEvents.poll()
     (tracers, splashes, toast)

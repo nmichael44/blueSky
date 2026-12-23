@@ -16,6 +16,7 @@ enum CardAction(val tag: Int) derives CanEqual:
   case CancelProduction(buildingId: EntityId, queueIndex: Int) extends CardAction(CardAction.CancelProductionTag)
   case CancelConstruction(buildingId: EntityId) extends CardAction(CardAction.CancelConstructionTag)
   case ReturnCargoSelected extends CardAction(CardAction.ReturnCargoSelectedTag)
+  case HaltConstructionSelected extends CardAction(CardAction.HaltConstructionSelectedTag)
 end CardAction
 
 object CardAction:
@@ -29,6 +30,7 @@ object CardAction:
   inline val CancelProductionTag = 7
   inline val CancelConstructionTag = 8
   inline val ReturnCargoSelectedTag = 9
+  inline val HaltConstructionSelectedTag = 10
 end CardAction
 
 /** Single button displayed in the bottom-right RTS Command Card HUD. */
@@ -219,6 +221,18 @@ object CommandCard:
                     )
                 (s"${bSpec.name} (Train)", trainButtons ++ cancelButtons)
 
+              case None if hasWorkers && selectedOwned.forall((id, _, _) => state.isConstructing(id)) =>
+                val haltBtn: CardButton = CardButton(
+                  hotkey = UiKey.T,
+                  hotkeyLabel = UiKey.T.label,
+                  title = "Halt",
+                  costLabel = "",
+                  statusNote = None,
+                  enabled = true,
+                  action = CardAction.HaltConstructionSelected,
+                )
+                ("Worker (Constructing)", Vector(haltBtn))
+
               case None if hasWorkers =>
                 val buildableSpecs: Vector[UnitSpec] =
                   rules.unitSpecs.valuesIterator
@@ -282,7 +296,9 @@ object CommandCard:
                       enabled = true,
                       action = CardAction.CancelConstruction(buildingId),
                     )
-                    (s"${bSpec.name} (Building...)", Vector(cancelBtn))
+                    val status: String =
+                      if state.isPausedConstruction(controlledPlayer, buildingId) then "Paused" else "Building..."
+                    (s"${bSpec.name} ($status)", Vector(cancelBtn))
                   case None =>
                     (selectedOwned.head._3.name, Vector.empty)
   end buttonsFor
@@ -304,6 +320,25 @@ object CommandCard:
       .filter(id => state.entityOf(id).exists(base => base.owner == controlledPlayer && base.spec.isWorker))
       .sortBy(_.value)
   end ownedWorkers
+
+  /** The selected worker that should take on a new building: one without other buildings to put up if possible.
+    * Workers that are at work on a building can only take it on as a `queued` order.
+    */
+  def builderFor(
+    state: GameState,
+    controlledPlayer: PlayerId,
+    selected: Set[EntityId],
+    queued: Boolean,
+  ): Option[EntityId] =
+    def buildingsToDo(id: EntityId): Int =
+      state.orders
+        .get(id.value)
+        .fold(0)(_.orders.count(order => order.tag == UnitOrder.BuildTag || order.tag == UnitOrder.ConstructTag))
+    end buildingsToDo
+    ownedWorkers(state, controlledPlayer, selected)
+      .filter(id => queued || !state.isConstructing(id))
+      .minByOption(id => (buildingsToDo(id), id.value))
+  end builderFor
 
   /** Returns `true` if `(screenX, screenY)` lies inside the Command Card panel bounds. */
   def containsPoint(screenX: Double, screenY: Double, canvasWidth: Double, canvasHeight: Double): Boolean =

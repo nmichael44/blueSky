@@ -161,7 +161,9 @@ object SelectionPanel:
             case Some(c) =>
               val pct: Double =
                 if c.totalTicks > 0 then 1.0 - (c.ticksRemaining.toDouble / c.totalTicks.toDouble) else 1.0
-              (Some("Building..."), Math.clamp(pct, 0.0, 1.0))
+              val label: String =
+                if state.isPausedConstruction(controlledPlayer, id) then "Paused: needs a worker" else "Building..."
+              (Some(label), Math.clamp(pct, 0.0, 1.0))
             case None =>
               state.producers.get(id.value).flatMap(_.items.headOption) match
                 case Some(item) =>

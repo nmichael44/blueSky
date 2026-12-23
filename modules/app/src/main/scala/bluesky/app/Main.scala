@@ -82,6 +82,7 @@ object Main extends IOApp:
     val redBotConfig: BotConfig = BotConfig(
       playerId = player2,
       attackTargetFallback = scenario.homeBaseFor(player1),
+      attackWaveSize = Int.MaxValue, // TEMPORARY, for testing: the bot never attacks, it only defends its base
     )
     for
       queue <- LocalCommandQueue.create[IO]

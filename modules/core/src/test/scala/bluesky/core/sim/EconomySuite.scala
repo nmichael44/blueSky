@@ -147,6 +147,9 @@ final class EconomySuite extends FunSuite:
     GameState.initial(Seed, Vector(PlayerState(player1, minerals, gas, 0, supplyCap, 0)))
   end initialMatch
 
+  /** The middle of a tile, close enough to a building on the next tile to work on it. */
+  private def tileCenter(x: Int, y: Int): Vec2 = Vec2(Fixed.fromInt(x) + Fixed.Half, Fixed.fromInt(y) + Fixed.Half)
+
   test("worker harvests minerals, delivers to Command Base, and loops automatically"):
     // Neutral (playerId 0) sorts before player1 (playerId 1) in CommandPhase
     val mineralId: EntityId = EntityId(1)
@@ -188,8 +191,10 @@ final class EconomySuite extends FunSuite:
     val anchor: TileCoord = TileCoord(12, 12)
 
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
-      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(10, 12)))),
-      Tick(1L) -> Vector(PlayerCommand(Tick(1L), player1, CommandPayload.PlaceBuilding(workerId, depotKind, anchor))),
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, tileCenter(11, 12)))),
+      Tick(1L) -> Vector(
+        PlayerCommand(Tick(1L), player1, CommandPayload.PlaceBuilding(workerId, depotKind, anchor, queued = false)),
+      ),
     )
 
     // Mid-construction check (tick 3)
@@ -210,29 +215,37 @@ final class EconomySuite extends FunSuite:
 
   test("tech tree rejects Factory without completed Barracks and allows it once Barracks completes"):
     val workerId: EntityId = EntityId(1)
+    val factoryWorkerId: EntityId = EntityId(2)
     val barracksAnchor: TileCoord = TileCoord(4, 4)
     val factoryAnchor: TileCoord = TileCoord(10, 4)
+    val placeFactory: CommandPayload =
+      CommandPayload.PlaceBuilding(factoryWorkerId, factoryKind, factoryAnchor, queued = false)
+    val placeBarracks: CommandPayload =
+      CommandPayload.PlaceBuilding(workerId, barracksKind, barracksAnchor, queued = false)
 
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
-      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(2, 2)))),
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, tileCenter(3, 4))),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, tileCenter(9, 4))),
+      ),
       // Try building Factory before Barracks exists -> rejected
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor)),
+        PlayerCommand(Tick(1L), player1, placeFactory),
       ),
       // Build Barracks
       Tick(2L) -> Vector(
-        PlayerCommand(Tick(2L), player1, CommandPayload.PlaceBuilding(workerId, barracksKind, barracksAnchor)),
+        PlayerCommand(Tick(2L), player1, placeBarracks),
       ),
       // Try building Factory while Barracks is still under construction -> rejected
       Tick(4L) -> Vector(
-        PlayerCommand(Tick(4L), player1, CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor)),
+        PlayerCommand(Tick(4L), player1, placeFactory),
       ),
       // Try again after Barracks completes -> accepted!
       Tick(BuildTicks.toLong + 4L) -> Vector(
         PlayerCommand(
           Tick(BuildTicks.toLong + 4L),
           player1,
-          CommandPayload.PlaceBuilding(workerId, factoryKind, factoryAnchor),
+          placeFactory,
         ),
       ),
     )
@@ -394,11 +407,15 @@ final class EconomySuite extends FunSuite:
 
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(
-        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(14, 16))),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(workerKind, tileCenter(15, 16))),
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
       ),
       Tick(1L) -> Vector(
-        PlayerCommand(Tick(1L), player1, CommandPayload.PlaceBuilding(workerId, expansionKind, expansionAnchor)),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.PlaceBuilding(workerId, expansionKind, expansionAnchor, queued = false),
+        ),
       ),
     )
 
@@ -693,7 +710,7 @@ final class EconomySuite extends FunSuite:
     val (ready, _) = Simulation.step(
       initialMatch(minerals = minerals, gas = gas),
       Vector(
-        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(10, 12))),
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, tileCenter(11, 12))),
         PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(5, 5))),
       ),
       rules,
@@ -705,7 +722,7 @@ final class EconomySuite extends FunSuite:
   end constructionSite
 
   private def placeAtSite(state: GameState, kind: UnitKindId): PlayerCommand =
-    PlayerCommand(state.tick, player1, CommandPayload.PlaceBuilding(SiteWorkerId, kind, SiteAnchor))
+    PlayerCommand(state.tick, player1, CommandPayload.PlaceBuilding(SiteWorkerId, kind, SiteAnchor, queued = false))
   end placeAtSite
 
   private def cancelSite(state: GameState, player: PlayerId, buildingId: EntityId): PlayerCommand =
@@ -745,7 +762,7 @@ final class EconomySuite extends FunSuite:
 
   test("the refund does not depend on construction progress"):
     val site: GameState = constructionSite(depotKind, DepotCost, gas = 0)
-    val (almostDone, _) = Simulation.runScript(site, rules, Map.empty, BuildTicks.toLong - 2L)
+    val (almostDone, _) = Simulation.runScript(site, rules, Map.empty, BuildTicks.toLong - 1L)
     assertEquals(almostDone.underConstruction(SiteId.value).ticksRemaining, 1)
     val (after, _) = Simulation.step(almostDone, Vector(cancelSite(almostDone, player1, SiteId)), rules)
     assertEquals(after.playerOf(player1).map(_.minerals), Some(DepotRefund))
@@ -1202,7 +1219,7 @@ final class EconomySuite extends FunSuite:
   /** A geyser (id 1) in the middle of tile (4, 10), a mineral patch (id 2) at (4, 16), a Command Base (id 3) and a
     * worker (id 4) at `workerAt`, with enough minerals for one refinery.
     */
-  private def geyserMap(workerAt: Vec2 = Vec2.fromInts(8, 14)): GameState =
+  private def geyserMap(workerAt: Vec2 = tileCenter(6, 12)): GameState =
     def node(kind: ResourceKind, at: Vec2): PlayerCommand =
       PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(kind, at, MineralPatchAmount))
     end node
@@ -1220,7 +1237,7 @@ final class EconomySuite extends FunSuite:
   end geyserMap
 
   private def place(state: GameState, kind: UnitKindId, anchor: TileCoord): PlayerCommand =
-    PlayerCommand(state.tick, player1, CommandPayload.PlaceBuilding(GasWorkerId, kind, anchor))
+    PlayerCommand(state.tick, player1, CommandPayload.PlaceBuilding(GasWorkerId, kind, anchor, queued = false))
   end place
 
   private def gatherGas(state: GameState): PlayerCommand =
@@ -1229,15 +1246,19 @@ final class EconomySuite extends FunSuite:
   end gatherGas
 
   /** `geyserMap` right after the worker has placed a refinery (id 5) on the geyser. */
-  private def refinerySite(workerAt: Vec2 = Vec2.fromInts(8, 14)): GameState =
+  private def refinerySite(workerAt: Vec2 = tileCenter(6, 12)): GameState =
     val bare: GameState = geyserMap(workerAt)
     val (site, events) = Simulation.step(bare, Vector(place(bare, refineryKind, GeyserAnchor)), rules)
     assert(events.contains(GameEvent.BuildingStarted(GasSiteId, refineryKind, player1, GeyserAnchor)))
     site
   end refinerySite
 
+  private def haltGasWorker(state: GameState): PlayerCommand =
+    PlayerCommand(state.tick, player1, CommandPayload.HaltConstruction(Vector(GasWorkerId)))
+  end haltGasWorker
+
   /** `refinerySite` with the refinery finished and the worker sent to harvest from it. */
-  private def workingRefinery(workerAt: Vec2 = Vec2.fromInts(8, 14)): GameState =
+  private def workingRefinery(workerAt: Vec2 = tileCenter(6, 12)): GameState =
     val built: GameState = statesAfter(refinerySite(workerAt), BuildTicks).last
     assert(built.hasCompletedBuilding(player1, refineryKind))
     val (ordered, events) = Simulation.step(built, Vector(gatherGas(built)), rules)
@@ -1254,7 +1275,9 @@ final class EconomySuite extends FunSuite:
 
     val bare: GameState = geyserMap()
     assert(isRejected(bare), "bare geyser")
-    assert(isRejected(refinerySite()), "refinery under construction")
+    val site: GameState = refinerySite()
+    val (halted, _) = Simulation.step(site, Vector(haltGasWorker(site)), rules)
+    assert(isRejected(halted), "refinery under construction")
     val enemy: WorldDelta = WorldDelta.SpawnEntity(refineryKind, player2, Vec2.fromInts(4, 10))
     val (enemyOwned, _) = Reducer.applyDeltas(bare, Vector(enemy), rules)
     assert(enemyOwned.isHarvestableBy(player2, GeyserId))
@@ -1351,7 +1374,8 @@ final class EconomySuite extends FunSuite:
     val site: GameState = refinerySite(onGeyser)
     val target: Vec2 = Vec2.fromInts(4, 4)
     val leave: CommandPayload = CommandPayload.IssueOrder(Vector(GasWorkerId), UnitOrder.MoveTo(target), queued = false)
-    val (leaving, _) = Simulation.step(site, Vector(PlayerCommand(site.tick, player1, leave)), rules)
+    val (leaving, _) =
+      Simulation.step(site, Vector(haltGasWorker(site), PlayerCommand(site.tick, player1, leave)), rules)
     val left: Vec2 = statesAfter(leaving, 60).last.entities(GasWorkerId.value).transform.position
     assert(left.distanceSquaredTo(target) <= Fixed.One.squared, s"Stuck at (${left.x.toDouble}, ${left.y.toDouble})")
 

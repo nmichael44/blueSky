@@ -114,28 +114,13 @@ object EconomyPhase:
     val deltas = Vector.newBuilder[WorldDelta]
     val events = Vector.newBuilder[GameEvent]
 
-    stepConstruction(state, deltas)
+    ConstructionPhase.step(state, rules, deltas, events)
     stepProduction(state, rules, deltas, events)
     stepQueuedGathers(state, deltas)
     stepHarvesters(state, deltas, events)
 
     (deltas.result(), events.result())
   end run
-
-  private def stepConstruction(
-    state: GameState,
-    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
-  ): Unit =
-    state.underConstruction.foreach: (rawId, construction) =>
-      val buildingId: EntityId = EntityId(rawId)
-      if construction.ticksRemaining <= CompleteThreshold then
-        deltas += WorldDelta.SetConstructionState(buildingId, None)
-      else
-        deltas += WorldDelta.SetConstructionState(
-          buildingId,
-          Some(construction.copy(ticksRemaining = construction.ticksRemaining - TickDecrement)),
-        )
-  end stepConstruction
 
   private def stepProduction(
     state: GameState,
