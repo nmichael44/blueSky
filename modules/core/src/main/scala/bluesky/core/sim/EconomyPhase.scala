@@ -3,6 +3,8 @@ package bluesky.core.sim
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import scala.annotation.switch
+import scala.collection.immutable.IntMap
+import scala.collection.mutable
 
 /** Pure economy phase: construction progress, unit production queues, and worker harvesting FSM. */
 object EconomyPhase:
@@ -19,10 +21,65 @@ object EconomyPhase:
   private inline val MaxSpawnSearchRings = 4
   private inline val DefaultRallyOffsetTiles = 4
   private inline val TileStep = 1
+  private inline val PatchSwitchRadiusTiles = 10
 
   private val HarvestReachMargin: Fixed = Fixed.fromRatio(HarvestReachMarginNum, HarvestReachMarginDen)
   private val SpawnOffsetMargin: Fixed = Fixed.fromRatio(SpawnOffsetMarginNum, SpawnOffsetMarginDen)
   private val DefaultRallyOffset: Fixed = Fixed.fromInt(DefaultRallyOffsetTiles)
+  private val PatchSwitchRadiusSq: Fixed = Fixed.fromInt(PatchSwitchRadiusTiles).squared
+
+  /** Phase-local view of which resource nodes are being extracted from and how many workers are assigned to each.
+    *
+    * Only one worker extracts from a node at a time. A node counts as busy for the whole tick in which its worker
+    * finishes, so the outcome never depends on whether that worker is visited before or after the one waiting.
+    */
+  private final class NodeOccupancy(state: GameState):
+    private val busy: mutable.BitSet = mutable.BitSet.empty
+    // Workers per node, whatever their stage. Only counted once a worker finds its mineral patch busy.
+    private var assigned: IntMap[Int] | Null = null
+
+    state.harvesters.foreach: (_, harvester) =>
+      if harvester.stage.tag == HarvestStage.GatheringTag then busy += harvester.resourceId.value
+
+    /** Claims the node for one worker. Returns `false` when another worker is already extracting from it. */
+    def tryClaim(resourceId: EntityId): Boolean = busy.add(resourceId.value)
+
+    /** Moves one worker from `currentId` to a less crowded mineral patch nearby and returns that patch.
+      *
+      * Prefers the patch with the fewest assigned workers, then the nearest, then the lowest `EntityId`. A worker only
+      * switches when that improves the balance, so workers never shuttle between equally crowded patches.
+      */
+    def switchPatch(currentId: EntityId, currentPos: Vec2): Option[(EntityId, EntityBase)] =
+      val counts: IntMap[Int] = assignedCounts
+      val currentCount: Int = counts.getOrElse(currentId.value, 0)
+      var bestCount: Int = currentCount - 1
+      var bestDistSq: Fixed = Fixed.MaxValue
+      var best: Option[(EntityId, EntityBase)] = None
+      state.resources.foreach: (rawId, node) =>
+        val count: Int = counts.getOrElse(rawId, 0)
+        val isCandidate: Boolean =
+          node.kind == ResourceKind.Minerals && !node.isDepleted &&
+            (count < bestCount || (count == bestCount && best.isDefined))
+        if isCandidate then
+          state.entities.get(rawId).foreach: base =>
+            val distSq: Fixed = base.transform.position.distanceSquaredTo(currentPos)
+            if distSq <= PatchSwitchRadiusSq && (count < bestCount || distSq < bestDistSq) then
+              bestCount = count
+              bestDistSq = distSq
+              best = Some((EntityId(rawId), base))
+      best.foreach: (id, _) =>
+        assigned = counts.updated(currentId.value, currentCount - 1).updated(id.value, bestCount + 1)
+      best
+    end switchPatch
+
+    private def assignedCounts: IntMap[Int] =
+      val existing: IntMap[Int] | Null = assigned
+      if existing eq null then
+        state.harvesters.valuesIterator.foldLeft(IntMap.empty[Int]): (acc, harvester) =>
+          acc.updateWith(harvester.resourceId.value, 1, _ + _)
+      else existing
+    end assignedCounts
+  end NodeOccupancy
 
   def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
     val deltas = Vector.newBuilder[WorldDelta]
@@ -113,6 +170,8 @@ object EconomyPhase:
     deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
     events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
   ): Unit =
+    val occupancy: NodeOccupancy = NodeOccupancy(state)
+    // Ascending `EntityId` order decides which worker gets a node when several arrive on the same tick.
     state.harvesters.foreach: (rawId, harvester) =>
       state.entities.get(rawId).foreach: worker =>
         val workerId: EntityId = EntityId(rawId)
@@ -123,14 +182,17 @@ object EconomyPhase:
             (state.entityOf(harvester.resourceId), state.resources.get(harvester.resourceId.value)) match
               case (Some(resBase), Some(resNode)) if !resNode.isDepleted =>
                 val reach: Fixed = worker.transform.radius + resBase.transform.radius + HarvestReachMargin
-                if workerPos.distanceSquaredTo(resBase.transform.position) <= reach.squared then
+                val resourcePos: Vec2 = resBase.transform.position
+                if workerPos.distanceSquaredTo(resourcePos) > reach.squared then
+                  ensureMovingToward(workerId, resourcePos, state, deltas)
+                else if occupancy.tryClaim(harvester.resourceId) then
                   deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
                   deltas += WorldDelta.SetHarvesterState(
                     workerId,
                     Some(harvester.copy(stage = HarvestStage.Gathering(HarvestDurationTicks))),
                   )
                 else
-                  ensureMovingToward(workerId, resBase.transform.position, state, deltas)
+                  waitOrSwitchPatch(workerId, harvester, resNode.kind, resourcePos, occupancy, state, deltas)
               case _ =>
                 deltas += WorldDelta.SetHarvesterState(workerId, None)
                 deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
@@ -214,6 +276,32 @@ object EconomyPhase:
           case other =>
             throw IllegalStateException(s"Unhandled HarvestStage tag: $other")
   end stepHarvesters
+
+  /** Handles a worker that reached a busy node: it switches to a less crowded mineral patch, or stands and waits for
+    * its turn. Workers on gas always wait, so they never leave the geyser the player picked.
+    */
+  private def waitOrSwitchPatch(
+    workerId: EntityId,
+    harvester: HarvesterState,
+    kind: ResourceKind,
+    resourcePos: Vec2,
+    occupancy: NodeOccupancy,
+    state: GameState,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+  ): Unit =
+    val switchTo: Option[(EntityId, EntityBase)] =
+      if kind == ResourceKind.Minerals then occupancy.switchPatch(harvester.resourceId, resourcePos) else None
+    switchTo match
+      case Some((patchId, patchBase)) =>
+        deltas += WorldDelta.SetHarvesterState(workerId, Some(harvester.copy(resourceId = patchId)))
+        deltas += WorldDelta.SetOrderQueue(
+          workerId,
+          OrderQueue(Vector(UnitOrder.MoveTo(patchBase.transform.position))),
+        )
+      case None =>
+        if state.orders.get(workerId.value).exists(!_.isEmpty) then
+          deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
+  end waitOrSwitchPatch
 
   private def ensureMovingToward(
     workerId: EntityId,

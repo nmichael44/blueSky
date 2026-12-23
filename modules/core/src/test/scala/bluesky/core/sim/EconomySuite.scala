@@ -777,4 +777,111 @@ final class EconomySuite extends FunSuite:
     assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
     assertEquals(eventsA, eventsB)
 
+  // ---------------------------------------------------------------------------------------------
+  // Worker saturation: one worker extracts from a node at a time
+  // ---------------------------------------------------------------------------------------------
+
+  private inline val SaturationTicks = 400
+
+  /** A Command Base at (12, 10), one node per entry of `nodes` (ids from 1), and `workers` workers all told to gather
+    * from the first node. Returns the state right after the gather order, and the worker ids in ascending order.
+    */
+  private def crowdedMine(nodes: Vector[(ResourceKind, Vec2)], workers: Int): (GameState, Vector[EntityId]) =
+    val spawnNodes: Vector[PlayerCommand] = nodes.map: (kind, pos) =>
+      PlayerCommand(Tick.Zero, PlayerId.Neutral, CommandPayload.SpawnResourceNode(kind, pos, 10000))
+    val spawnBase: PlayerCommand =
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(12, 10)))
+    val spawnWorkers: Vector[PlayerCommand] = Vector.tabulate(workers): i =>
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(7, 8 + i)))
+    val (spawned, _) = Simulation.step(initialMatch(minerals = 0), (spawnNodes :+ spawnBase) ++ spawnWorkers, rules)
+
+    val workerIds: Vector[EntityId] = Vector.tabulate(workers)(i => EntityId(nodes.size + 2 + i))
+    val gather: PlayerCommand = PlayerCommand(
+      spawned.tick,
+      player1,
+      CommandPayload.IssueOrder(workerIds, UnitOrder.Gather(EntityId(1)), queued = false),
+    )
+    val (ordered, _) = Simulation.step(spawned, Vector(gather), rules)
+    assertEquals(ordered.harvesters.size, workers)
+    (ordered, workerIds)
+  end crowdedMine
+
+  /** The next `ticks` states, one per tick. */
+  private def statesAfter(initial: GameState, ticks: Int): Vector[GameState] =
+    Vector.iterate(initial, ticks + 1)(state => Simulation.step(state, Vector.empty, rules)._1).tail
+  end statesAfter
+
+  private def gatherersPerNode(state: GameState): Map[Int, Int] =
+    state.harvesters.values.toVector
+      .filter(_.stage.tag == HarvestStage.GatheringTag)
+      .groupMapReduce(_.resourceId.value)(_ => 1)(_ + _)
+  end gatherersPerNode
+
+  Vector(ResourceKind.Minerals, ResourceKind.Gas).foreach: kind =>
+    test(s"only one worker at a time extracts from a $kind node, and waiting workers get their turn"):
+      val (initial, workerIds) = crowdedMine(Vector((kind, Vec2.fromInts(4, 10))), workers = 3)
+      val states: Vector[GameState] = statesAfter(initial, SaturationTicks)
+
+      states.foreach: state =>
+        assert(gatherersPerNode(state).values.forall(_ == 1), s"Shared node at tick ${state.tick.value}")
+      val served: Set[Int] = states
+        .flatMap(_.harvesters.toVector)
+        .collect:
+          case (id, h) if h.stage.tag == HarvestStage.GatheringTag => id
+        .toSet
+      assertEquals(served, workerIds.map(_.value).toSet)
+
+  test("extra workers on one node stop adding income once it is saturated"):
+    def income(workers: Int): Int =
+      val (initial, _) = crowdedMine(Vector((ResourceKind.Minerals, Vec2.fromInts(4, 10))), workers)
+      val (end, _) = Simulation.runScript(initial, rules, Map.empty, SaturationTicks.toLong)
+      end.playerOf(player1).fold(0)(_.minerals)
+    end income
+
+    val single: Int = income(1)
+    val crowded: Int = income(6)
+    assert(crowded > single, s"Expected a second worker to help: $single vs $crowded")
+    assert(crowded <= SaturationTicks / 20 * 5, s"Income $crowded exceeds one uninterrupted extractor")
+
+  test("workers sent to one mineral patch spread evenly over nearby patches and then stay put"):
+    val patches: Vector[(ResourceKind, Vec2)] =
+      Vector(10, 8, 12).map(y => (ResourceKind.Minerals, Vec2.fromInts(4, y)))
+    val (initial, _) = crowdedMine(patches, workers = 6)
+    val states: Vector[GameState] = statesAfter(initial, SaturationTicks)
+
+    def assignment(state: GameState): Map[Int, Int] =
+      state.harvesters.map((id, h) => (id, h.resourceId.value)).toMap
+    end assignment
+
+    val settled: Vector[Map[Int, Int]] = states.drop(SaturationTicks / 2).map(assignment)
+    assertEquals(settled.head.values.groupMapReduce(identity)(_ => 1)(_ + _), Map(1 -> 2, 2 -> 2, 3 -> 2))
+    assert(settled.forall(_ == settled.head), "Workers kept switching patches after settling")
+
+  test("a worker at a busy patch ignores geysers and mineral patches that are too far away"):
+    val nodes: Vector[(ResourceKind, Vec2)] = Vector(
+      (ResourceKind.Minerals, Vec2.fromInts(4, 10)),
+      (ResourceKind.Gas, Vec2.fromInts(4, 13)),
+      (ResourceKind.Minerals, Vec2.fromInts(20, 10)),
+    )
+    val (initial, _) = crowdedMine(nodes, workers = 3)
+    statesAfter(initial, SaturationTicks).foreach: state =>
+      assert(state.harvesters.values.forall(_.resourceId == EntityId(1)))
+
+  test("workers never leave a busy geyser, even with a free one nearby"):
+    val geysers: Vector[(ResourceKind, Vec2)] =
+      Vector(10, 13).map(y => (ResourceKind.Gas, Vec2.fromInts(4, y)))
+    val (initial, _) = crowdedMine(geysers, workers = 3)
+    statesAfter(initial, SaturationTicks).foreach: state =>
+      assert(state.harvesters.values.forall(_.resourceId == EntityId(1)))
+
+  test("crowded mining replays to a bit-identical state and event stream"):
+    val patches: Vector[(ResourceKind, Vec2)] =
+      Vector(10, 8, 12).map(y => (ResourceKind.Minerals, Vec2.fromInts(4, y)))
+    val (initial, _) = crowdedMine(patches, workers = 8)
+    val (stateA, eventsA) = Simulation.runScript(initial, rules, Map.empty, SaturationTicks.toLong)
+    val (stateB, eventsB) = Simulation.runScript(initial, rules, Map.empty, SaturationTicks.toLong)
+    assertEquals(stateA, stateB)
+    assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
+    assertEquals(eventsA, eventsB)
+
 end EconomySuite
