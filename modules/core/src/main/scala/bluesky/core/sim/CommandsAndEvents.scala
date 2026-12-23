@@ -20,6 +20,9 @@ enum CommandPayload(val tag: Int):
   /** Removes the item at `queueIndex` (0 = currently training) from a building's production queue with a refund. */
   case CancelProduction(buildingId: EntityId, queueIndex: Int)
       extends CommandPayload(CommandPayload.CancelProductionTag)
+
+  /** Cancels a building that is still under construction, removing it for a partial refund. */
+  case CancelConstruction(buildingId: EntityId) extends CommandPayload(CommandPayload.CancelConstructionTag)
 end CommandPayload
 
 object CommandPayload:
@@ -31,6 +34,7 @@ object CommandPayload:
   inline val PlaceBuildingTag = 5
   inline val DebugDealDamageTag = 6
   inline val CancelProductionTag = 7
+  inline val CancelConstructionTag = 8
 end CommandPayload
 
 final case class PlayerCommand(
@@ -173,6 +177,13 @@ enum GameEvent(val tag: Int):
     refundedMinerals: Int,
     refundedGas: Int,
   ) extends GameEvent(GameEvent.ProductionCancelledTag)
+  case ConstructionCancelled(
+    buildingId: EntityId,
+    kind: UnitKindId,
+    owner: PlayerId,
+    refundedMinerals: Int,
+    refundedGas: Int,
+  ) extends GameEvent(GameEvent.ConstructionCancelledTag)
 end GameEvent
 
 object GameEvent:
@@ -191,4 +202,5 @@ object GameEvent:
   inline val MatchEndedTag = 12
   inline val CommandRejectedTag = 13
   inline val ProductionCancelledTag = 14
+  inline val ConstructionCancelledTag = 15
 end GameEvent

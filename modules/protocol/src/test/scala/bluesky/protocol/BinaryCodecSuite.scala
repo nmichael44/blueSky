@@ -107,6 +107,7 @@ final class BinaryCodecSuite extends ScalaCheckSuite:
         buildingId <- genEntityId
         queueIndex <- Arbitrary.arbitrary[Int]
       yield CommandPayload.CancelProduction(buildingId, queueIndex),
+      genEntityId.map(CommandPayload.CancelConstruction(_)),
     )
 
   private val genPlayerCommand: Gen[PlayerCommand] =

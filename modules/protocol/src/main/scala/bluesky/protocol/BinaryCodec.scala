@@ -636,6 +636,9 @@ object BinaryCodec:
         out.writeInt(p.buildingId.value)
         out.writeInt(p.queueIndex)
 
+      case CommandPayload.CancelConstructionTag =>
+        out.writeInt(payload.asInstanceOf[CommandPayload.CancelConstruction].buildingId.value)
+
       case other =>
         throw IllegalStateException(s"Unhandled CommandPayload tag: $other")
   end writeCommandPayload
@@ -643,15 +646,16 @@ object BinaryCodec:
   private def readCommandPayload(in: ByteReader): Either[CodecError, CommandPayload] =
     in.readUnsignedByte("CommandPayload tag").flatMap: tag =>
       (tag: @switch) match
-        case CommandPayload.SpawnUnitTag         => readSpawnUnit(in)
-        case CommandPayload.SpawnResourceNodeTag => readSpawnResourceNode(in)
-        case CommandPayload.IssueOrderTag        => readIssueOrder(in)
-        case CommandPayload.StopUnitsTag         => readStopUnits(in)
-        case CommandPayload.TrainUnitTag         => readTrainUnit(in)
-        case CommandPayload.PlaceBuildingTag     => readPlaceBuilding(in)
-        case CommandPayload.DebugDealDamageTag   => readDebugDealDamage(in)
-        case CommandPayload.CancelProductionTag  => readCancelProduction(in)
-        case other                               => Left(CodecError.UnknownTag("CommandPayload", other))
+        case CommandPayload.SpawnUnitTag          => readSpawnUnit(in)
+        case CommandPayload.SpawnResourceNodeTag  => readSpawnResourceNode(in)
+        case CommandPayload.IssueOrderTag         => readIssueOrder(in)
+        case CommandPayload.StopUnitsTag          => readStopUnits(in)
+        case CommandPayload.TrainUnitTag          => readTrainUnit(in)
+        case CommandPayload.PlaceBuildingTag      => readPlaceBuilding(in)
+        case CommandPayload.DebugDealDamageTag    => readDebugDealDamage(in)
+        case CommandPayload.CancelProductionTag   => readCancelProduction(in)
+        case CommandPayload.CancelConstructionTag => readCancelConstruction(in)
+        case other                                => Left(CodecError.UnknownTag("CommandPayload", other))
   end readCommandPayload
 
   private def readSpawnUnit(in: ByteReader): Either[CodecError, CommandPayload] =
@@ -710,6 +714,10 @@ object BinaryCodec:
       queueIndex <- in.readInt("CancelProduction.queueIndex")
     yield CommandPayload.CancelProduction(EntityId(buildingId), queueIndex)
   end readCancelProduction
+
+  private def readCancelConstruction(in: ByteReader): Either[CodecError, CommandPayload] =
+    in.readInt("CancelConstruction.buildingId").map(id => CommandPayload.CancelConstruction(EntityId(id)))
+  end readCancelConstruction
 
   private def writeUnitOrder(out: DataOutputStream, order: UnitOrder): Unit =
     out.writeByte(order.tag)

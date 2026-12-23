@@ -4,7 +4,7 @@ import bluesky.core.math.Vec2
 import bluesky.core.model.*
 import bluesky.core.world.{ SpatialGrid, VisionGrid }
 import scala.annotation.switch
-import scala.collection.immutable.IntMap
+import scala.collection.immutable.{ BitSet, IntMap }
 
 object Simulation:
 
@@ -83,6 +83,9 @@ object Simulation:
 end Simulation
 
 object CommandPhase:
+  private inline val ConstructionRefundPercent = 80
+  private inline val PercentScale = 100
+
   private val EmptyResult: (Vector[WorldDelta], Vector[GameEvent]) = (Vector.empty, Vector.empty)
 
   private final case class PendingBalance(minerals: Int, gas: Int)
@@ -114,6 +117,8 @@ object CommandPhase:
     var pendingBalances: IntMap[PendingBalance] = IntMap.empty
     // Production queues as already modified by earlier commands this tick, so queue indices stay consistent.
     var pendingQueues: IntMap[ProductionQueue] = IntMap.empty
+    // Buildings already cancelled this tick, so a repeated command cannot refund the same building twice.
+    var cancelledBuildings: BitSet = BitSet.empty
 
     ordered.foreach: cmd =>
       (cmd.payload.tag: @switch) match
@@ -214,13 +219,7 @@ object CommandPhase:
                   refundGas,
                 )
                 pendingQueues = pendingQueues.updated(p.buildingId.value, queue.removeAt(p.queueIndex))
-                state.playerOf(cmd.playerId).foreach: player =>
-                  val avail: PendingBalance =
-                    pendingBalances.getOrElse(cmd.playerId.value, PendingBalance(player.minerals, player.gas))
-                  pendingBalances = pendingBalances.updated(
-                    cmd.playerId.value,
-                    PendingBalance(avail.minerals + refundMinerals, avail.gas + refundGas),
-                  )
+                pendingBalances = creditRefund(state, cmd.playerId, pendingBalances, refundMinerals, refundGas)
               else
                 events += GameEvent.CommandRejected(
                   cmd.playerId,
@@ -231,6 +230,29 @@ object CommandPhase:
                 cmd.playerId,
                 s"Cannot cancel production at building ${p.buildingId.value}",
               )
+
+        case CommandPayload.CancelConstructionTag =>
+          val buildingId: EntityId = cmd.payload.asInstanceOf[CommandPayload.CancelConstruction].buildingId
+          val key: Int = buildingId.value
+          state.entityOf(buildingId) match
+            case Some(building)
+                if building.owner == cmd.playerId && state.underConstruction.contains(key) &&
+                  !cancelledBuildings.contains(key) =>
+              val (refundMinerals, refundGas) = constructionRefund(building.spec)
+              deltas += WorldDelta.DestroyEntity(buildingId)
+              if refundMinerals != 0 || refundGas != 0 then
+                deltas += WorldDelta.AddResources(cmd.playerId, refundMinerals, refundGas)
+              events += GameEvent.ConstructionCancelled(
+                buildingId,
+                building.kind,
+                cmd.playerId,
+                refundMinerals,
+                refundGas,
+              )
+              cancelledBuildings = cancelledBuildings + key
+              pendingBalances = creditRefund(state, cmd.playerId, pendingBalances, refundMinerals, refundGas)
+            case _ =>
+              events += GameEvent.CommandRejected(cmd.playerId, s"Cannot cancel construction of building $key")
 
         case CommandPayload.PlaceBuildingTag =>
           val p: CommandPayload.PlaceBuilding = cmd.payload.asInstanceOf[CommandPayload.PlaceBuilding]
@@ -362,6 +384,32 @@ object CommandPhase:
   private def refundFor(item: ProductionItem, rules: GameRules): (Int, Int) =
     rules.specOf(item.unitKind).fold((0, 0))(spec => (spec.mineralCost, spec.gasCost))
   end refundFor
+
+  /** Refund `(minerals, gas)` for cancelling a building under construction: 80% of its cost, rounded down,
+    * regardless of construction progress.
+    */
+  def constructionRefund(spec: UnitSpec): (Int, Int) =
+    (
+      spec.mineralCost * ConstructionRefundPercent / PercentScale,
+      spec.gasCost * ConstructionRefundPercent / PercentScale,
+    )
+  end constructionRefund
+
+  /** Adds a refund to the player's pending balance so later commands this tick can spend it. */
+  private def creditRefund(
+    state: GameState,
+    playerId: PlayerId,
+    pendingBalances: IntMap[PendingBalance],
+    minerals: Int,
+    gas: Int,
+  ): IntMap[PendingBalance] =
+    state.playerOf(playerId) match
+      case Some(player) =>
+        val avail: PendingBalance =
+          pendingBalances.getOrElse(playerId.value, PendingBalance(player.minerals, player.gas))
+        pendingBalances.updated(playerId.value, PendingBalance(avail.minerals + minerals, avail.gas + gas))
+      case None => pendingBalances
+  end creditRefund
 
   private def handlePlaceBuilding(
     state: GameState,

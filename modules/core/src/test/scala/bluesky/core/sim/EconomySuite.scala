@@ -661,4 +661,120 @@ final class EconomySuite extends FunSuite:
     assertEquals(eventsA, eventsB)
     assertEquals(stateA.playerOf(player1).map(_.minerals), Some(2 * MarineCost))
 
+  // ---------------------------------------------------------------------------------------------
+  // CancelConstruction
+  // ---------------------------------------------------------------------------------------------
+
+  private inline val FactoryMineralRefund = 120 // 80% of FactoryCost
+  private inline val FactoryGasRefund = 80 // 80% of FactoryGasCost
+  private inline val DepotRefund = 80 // 80% of DepotCost
+
+  private val SiteWorkerId: EntityId = EntityId(1)
+  private val SiteId: EntityId = EntityId(3)
+  private val SiteAnchor: TileCoord = TileCoord(12, 12)
+
+  /** A worker (id 1), a completed Barracks (id 2) and a just-placed `kind` site (id 3) that spent all resources. */
+  private def constructionSite(kind: UnitKindId, minerals: Int, gas: Int): GameState =
+    val (ready, _) = Simulation.step(
+      initialMatch(minerals = minerals, gas = gas),
+      Vector(
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(10, 12))),
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(barracksKind, Vec2.fromInts(5, 5))),
+      ),
+      rules,
+    )
+    val (placed, _) = Simulation.step(ready, Vector(placeAtSite(ready, kind)), rules)
+    assert(placed.underConstruction.contains(SiteId.value))
+    assertEquals(placed.playerOf(player1).map(p => (p.minerals, p.gas)), Some((0, 0)))
+    placed
+  end constructionSite
+
+  private def placeAtSite(state: GameState, kind: UnitKindId): PlayerCommand =
+    PlayerCommand(state.tick, player1, CommandPayload.PlaceBuilding(SiteWorkerId, kind, SiteAnchor))
+  end placeAtSite
+
+  private def cancelSite(state: GameState, player: PlayerId, buildingId: EntityId): PlayerCommand =
+    PlayerCommand(state.tick, player, CommandPayload.CancelConstruction(buildingId))
+  end cancelSite
+
+  test("cancelling construction refunds 80% of minerals and gas and removes the building"):
+    val site: GameState = constructionSite(factoryKind, FactoryCost, FactoryGasCost)
+    val (after, events) = Simulation.step(site, Vector(cancelSite(site, player1, SiteId)), rules)
+
+    assertEquals(
+      after.playerOf(player1).map(p => (p.minerals, p.gas, p.buildingCount)),
+      Some((FactoryMineralRefund, FactoryGasRefund, 1)),
+    )
+    assert(after.entityOf(SiteId).isEmpty)
+    assert(!after.underConstruction.contains(SiteId.value))
+    assert(after.entityOf(SiteWorkerId).isDefined)
+    assert(
+      events.contains(
+        GameEvent.ConstructionCancelled(SiteId, factoryKind, player1, FactoryMineralRefund, FactoryGasRefund),
+      ),
+    )
+
+  test("cancelling construction keeps the supply cap and frees the footprint for the same worker to rebuild"):
+    val site: GameState = constructionSite(depotKind, DepotCost, gas = 0)
+    val siteTile: Int = rules.map.indexOf(SiteAnchor.x, SiteAnchor.y)
+    assert(site.dynamicBlocked.contains(siteTile))
+
+    val (after, _) = Simulation.step(site, Vector(cancelSite(site, player1, SiteId)), rules)
+    assert(!after.dynamicBlocked.contains(siteTile))
+    assert(after.obstacleVersion > site.obstacleVersion)
+    assertEquals(after.playerOf(player1).map(p => (p.minerals, p.supplyCap)), Some((DepotRefund, 0)))
+
+    val (funded, _) = Reducer.applyDeltas(after, Vector(WorldDelta.AddResources(player1, DepotCost, 0)), rules)
+    val (rebuilt, _) = Simulation.step(funded, Vector(placeAtSite(funded, depotKind)), rules)
+    assertEquals(rebuilt.underConstruction.size, 1)
+
+  test("the refund does not depend on construction progress"):
+    val site: GameState = constructionSite(depotKind, DepotCost, gas = 0)
+    val (almostDone, _) = Simulation.runScript(site, rules, Map.empty, BuildTicks.toLong - 2L)
+    assertEquals(almostDone.underConstruction(SiteId.value).ticksRemaining, 1)
+    val (after, _) = Simulation.step(almostDone, Vector(cancelSite(almostDone, player1, SiteId)), rules)
+    assertEquals(after.playerOf(player1).map(_.minerals), Some(DepotRefund))
+    assert(after.entityOf(SiteId).isEmpty)
+
+  test("a repeated same-tick cancel refunds once, and the refund is spendable that tick"):
+    val site: GameState = constructionSite(depotKind, DepotCost, gas = 0)
+    val (after, events) = Simulation.step(
+      site,
+      Vector(
+        cancelSite(site, player1, SiteId),
+        cancelSite(site, player1, SiteId),
+        PlayerCommand(site.tick, player1, CommandPayload.TrainUnit(EntityId(2), marineKind)),
+      ),
+      rules,
+    )
+    assertEquals(events.count(_.tag == GameEvent.ConstructionCancelledTag), 1)
+    assertEquals(events.count(_.tag == GameEvent.CommandRejectedTag), 1)
+    assertEquals(after.playerOf(player1).map(_.minerals), Some(DepotRefund - MarineCost))
+
+  test("CancelConstruction rejects completed buildings, units, missing entities, and other players"):
+    val site: GameState = constructionSite(depotKind, DepotCost, gas = 0)
+    val (after, events) = Simulation.step(
+      site,
+      Vector(
+        cancelSite(site, player1, EntityId(2)),
+        cancelSite(site, player1, SiteWorkerId),
+        cancelSite(site, player1, EntityId(99)),
+        cancelSite(site, player2, SiteId),
+      ),
+      rules,
+    )
+    assertEquals(events.count(_.tag == GameEvent.CommandRejectedTag), 4)
+    assert(!events.exists(_.tag == GameEvent.ConstructionCancelledTag))
+    assertEquals(after.playerOf(player1).map(_.minerals), Some(0))
+    assert(after.underConstruction.contains(SiteId.value))
+
+  test("CancelConstruction replays to a bit-identical state and event stream"):
+    val site: GameState = constructionSite(factoryKind, FactoryCost, FactoryGasCost)
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(site.tick -> Vector(cancelSite(site, player1, SiteId)))
+    val (stateA, eventsA) = Simulation.runScript(site, rules, script, BuildTicks.toLong)
+    val (stateB, eventsB) = Simulation.runScript(site, rules, script, BuildTicks.toLong)
+    assertEquals(stateA, stateB)
+    assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
+    assertEquals(eventsA, eventsB)
+
 end EconomySuite

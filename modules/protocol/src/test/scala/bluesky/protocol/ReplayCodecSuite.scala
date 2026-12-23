@@ -80,6 +80,7 @@ final class ReplayCodecSuite extends ScalaCheckSuite:
         bId <- Arbitrary.arbitrary[Int]
         slot <- Arbitrary.arbitrary[Int]
       yield CommandPayload.CancelProduction(EntityId(bId), slot),
+      Arbitrary.arbitrary[Int].map(id => CommandPayload.CancelConstruction(EntityId(id))),
     )
 
   private val genReplayFile: Gen[ReplayFile] =
