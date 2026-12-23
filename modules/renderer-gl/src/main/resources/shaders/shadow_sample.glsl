@@ -13,9 +13,10 @@ float sunVisibility(sampler2DShadow shadowMap, vec4 lightClip) {
   // Total weight of each pair of texels, and the lookup position that splits it correctly between the two
   vec2 w0 = 2.0 - f;
   vec2 w2 = 1.0 + f; // the middle pair always weighs 2
-  vec2 p0 = (center - 2.0 + 1.0 / w0) / size;
-  vec2 p1 = (center + 0.5) / size;
-  vec2 p2 = (center + 2.0 + f / w2) / size;
+  vec2 texel = 1.0 / size;
+  vec2 p0 = (center - 2.0 + 1.0 / w0) * texel;
+  vec2 p1 = (center + 0.5) * texel;
+  vec2 p2 = (center + 2.0 + f / w2) * texel;
 
   float row0 = w0.x * texture(shadowMap, vec3(p0.x, p0.y, p.z))
     + 2.0 * texture(shadowMap, vec3(p1.x, p0.y, p.z))
@@ -26,5 +27,5 @@ float sunVisibility(sampler2DShadow shadowMap, vec4 lightClip) {
   float row2 = w0.x * texture(shadowMap, vec3(p0.x, p2.y, p.z))
     + 2.0 * texture(shadowMap, vec3(p1.x, p2.y, p.z))
     + w2.x * texture(shadowMap, vec3(p2.x, p2.y, p.z));
-  return (w0.y * row0 + 2.0 * row1 + w2.y * row2) / 25.0;
+  return (w0.y * row0 + 2.0 * row1 + w2.y * row2) * (1.0 / 25.0);
 }
