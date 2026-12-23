@@ -92,6 +92,7 @@ object Reducer:
     private var projectiles: IntMap[Projectile] = initial.projectiles
     private var resources: IntMap[ResourceNode] = initial.resources
     private var harvesters: IntMap[HarvesterState] = initial.harvesters
+    private var cargo: IntMap[Cargo] = initial.cargo
     private var producers: IntMap[ProductionQueue] = initial.producers
     private var underConstruction: IntMap[ConstructionState] = initial.underConstruction
     private var dropoffs: IntMap[Vector[EntityId]] = initial.dropoffs
@@ -125,6 +126,7 @@ object Reducer:
             projectiles = projectiles,
             resources = resources,
             harvesters = harvesters,
+            cargo = cargo,
             producers = producers,
             underConstruction = underConstruction,
             dropoffs = dropoffs,
@@ -310,6 +312,18 @@ object Reducer:
                 harvesters = harvesters - key
                 mutated = true
 
+        case WorldDelta.SetCargoTag =>
+          val d: WorldDelta.SetCargo = delta.asInstanceOf[WorldDelta.SetCargo]
+          val key: Int = d.workerId.value
+          d.cargo match
+            case Some(carried) if entities.contains(key) =>
+              cargo = cargo.updated(key, carried)
+              mutated = true
+            case _ =>
+              if cargo.contains(key) then
+                cargo = cargo - key
+                mutated = true
+
         case WorldDelta.DepleteResourceTag =>
           val d: WorldDelta.DepleteResource = delta.asInstanceOf[WorldDelta.DepleteResource]
           val key: Int = d.resourceId.value
@@ -405,8 +419,6 @@ object Reducer:
                   val harvester: HarvesterState = HarvesterState(
                     resourceId = gather.resourceId,
                     dropoffId = None,
-                    carryingKind = None,
-                    carryingAmount = 0,
                     stage = HarvestStage.MovingToResource,
                     dropoffVersion = 0,
                   )
@@ -419,12 +431,12 @@ object Reducer:
                   val resolved: Vector[UnitOrder] = initialOrders.orders.flatMap: order =>
                     (order.tag: @switch) match
                       case UnitOrder.GatherTag =>
-                        // Workers keep the Gather so EconomyPhase starts harvesting once it reaches the queue head;
-                        // other units just walk to the patch.
+                        // Workers keep the Gather so EconomyPhase starts harvesting once it reaches the queue head,
+                        // even if the patch has run out by now; other units just walk to the patch.
                         val resId: EntityId = order.asInstanceOf[UnitOrder.Gather].resourceId
-                        entities.get(resId.value).map: resBase =>
-                          prevPos = resBase.transform.position
-                          if spec.isWorker then order else UnitOrder.MoveTo(resBase.transform.position)
+                        val patchPos: Option[Vec2] = entities.get(resId.value).map(_.transform.position)
+                        prevPos = patchPos.getOrElse(prevPos)
+                        if spec.isWorker then Some(order) else patchPos.map(UnitOrder.MoveTo(_))
                       case UnitOrder.PatrolTag =>
                         val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
                         val origin: Vec2 = patrol.returnPoint.getOrElse(prevPos)
@@ -542,6 +554,7 @@ object Reducer:
           combat = combat - key
           resources = resources - key
           harvesters = harvesters - key
+          cargo = cargo - key
           producers = producers - key
           underConstruction = underConstruction - key
           mutated = true

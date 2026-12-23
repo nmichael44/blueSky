@@ -10,7 +10,7 @@ object EconomyPhase:
   private inline val TickDecrement = 1
   private inline val CompleteThreshold = 1
   private inline val CarryCapacity = 5
-  private inline val HarvestDurationTicks = 20
+  private inline val HarvestDurationTicks = 40
   private inline val ZeroAmount = 0
   private inline val NoEntityId = -1
   private inline val HarvestReachMarginNum = 3L
@@ -27,7 +27,7 @@ object EconomyPhase:
   private val DefaultRallyOffset: Fixed = Fixed.fromInt(DefaultRallyOffsetTiles)
   private val PatchSwitchRadiusSq: Fixed = Fixed.fromInt(PatchSwitchRadiusTiles).squared
 
-  /** Phase-local view of which resource nodes a worker is extracting from.
+  /** Phase-local view of which resource nodes a worker is extracting from, and who is next in line for them.
     *
     * Only one worker extracts from a node at a time. A node counts as busy for the whole tick in which its worker
     * finishes, so the outcome never depends on whether that worker is visited before or after the one waiting.
@@ -41,9 +41,22 @@ object EconomyPhase:
           acc.updated(harvester.resourceId.value, gathering.ticksRemaining)
         else acc
 
-    /** Claims the node for one worker. Returns `false` when another worker is already extracting from it. */
-    def tryClaim(resourceId: EntityId): Boolean =
-      val isFree: Boolean = !busyTicks.contains(resourceId.value)
+    // The worker that has waited longest at each node, by node id. Ties go to the lowest `EntityId`.
+    private val nextInLine: IntMap[(EntityId, Tick)] =
+      state.harvesters.foldLeft(IntMap.empty[(EntityId, Tick)]):
+        case (acc, (rawId, harvester)) =>
+          if harvester.stage.tag == HarvestStage.WaitingTag then
+            val since: Tick = harvester.stage.asInstanceOf[HarvestStage.Waiting].since
+            val nodeKey: Int = harvester.resourceId.value
+            if acc.get(nodeKey).forall((_, earliest) => since.value < earliest.value) then
+              acc.updated(nodeKey, (EntityId(rawId), since))
+            else acc
+          else acc
+
+    /** Claims the node for `workerId`. Returns `false` when another worker is extracting from it or is next in line. */
+    def tryClaim(resourceId: EntityId, workerId: EntityId): Boolean =
+      val isFree: Boolean =
+        !busyTicks.contains(resourceId.value) && nextInLine.get(resourceId.value).forall((id, _) => id == workerId)
       if isFree then busyTicks = busyTicks.updated(resourceId.value, HarvestDurationTicks)
       isFree
     end tryClaim
@@ -53,22 +66,47 @@ object EconomyPhase:
       busyTicks.get(resourceId.value).exists(_ * 2 < HarvestDurationTicks)
     end isPastHalfway
 
-    /** The mineral patch nearest to `from` that no worker is extracting from, within the patch switch radius. Ties go
-      * to the lowest `EntityId`.
+    /** The mineral patch nearest to `from` that no worker is extracting from or waiting for, within the patch switch
+      * radius. Ties go to the lowest `EntityId`.
       */
     def nearestFreePatch(from: Vec2): Option[(EntityId, EntityBase)] =
-      var bestDistSq: Fixed = Fixed.MaxValue
-      var best: Option[(EntityId, EntityBase)] = None
-      state.resources.foreach: (rawId, node) =>
-        if node.kind == ResourceKind.Minerals && !node.isDepleted && !busyTicks.contains(rawId) then
-          state.entities.get(rawId).foreach: base =>
-            val distSq: Fixed = base.transform.position.distanceSquaredTo(from)
-            if distSq <= PatchSwitchRadiusSq && distSq < bestDistSq then
-              bestDistSq = distSq
-              best = Some((EntityId(rawId), base))
-      best
+      nearestNode(state, from, ResourceKind.Minerals): (rawId, distSq) =>
+        distSq <= PatchSwitchRadiusSq && !busyTicks.contains(rawId) && !nextInLine.contains(rawId)
     end nearestFreePatch
   end NodeOccupancy
+
+  /** The node of `kind` nearest to `from` that has not run out, among those whose raw id and squared distance satisfy
+    * `isEligible`. Ties go to the lowest `EntityId`.
+    */
+  private def nearestNode(state: GameState, from: Vec2, kind: ResourceKind)(
+    isEligible: (Int, Fixed) => Boolean,
+  ): Option[(EntityId, EntityBase)] =
+    var bestDistSq: Fixed = Fixed.MaxValue
+    var best: Option[(EntityId, EntityBase)] = None
+    state.resources.foreach: (rawId, node) =>
+      if node.kind == kind && !node.isDepleted then
+        state.entities.get(rawId).foreach: base =>
+          val distSq: Fixed = base.transform.position.distanceSquaredTo(from)
+          if distSq < bestDistSq && isEligible(rawId, distSq) then
+            bestDistSq = distSq
+            best = Some((EntityId(rawId), base))
+    best
+  end nearestNode
+
+  /** The nearest mineral patch with minerals left anywhere on the map, busy or not. */
+  private def nearestPatchAnywhere(state: GameState, from: Vec2): Option[(EntityId, EntityBase)] =
+    nearestNode(state, from, ResourceKind.Minerals)((_, _) => true)
+  end nearestPatchAnywhere
+
+  /** Where a worker that was not harvesting goes once it has delivered cargo of `kind`: the node of that kind nearest
+    * to its dropoff. Without one this is an id that no entity has, so the worker looks for a mineral patch after
+    * delivering.
+    */
+  private[sim] def nodeAfterDelivery(state: GameState, worker: EntityBase, kind: ResourceKind): EntityId =
+    findNearestDropoff(worker.owner, worker.transform.position, state)
+      .flatMap((_, dropoff) => nearestNode(state, dropoff.transform.position, kind)((_, _) => true))
+      .fold(EntityId(NoEntityId))((nodeId, _) => nodeId)
+  end nodeAfterDelivery
 
   def run(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent]) =
     val deltas = Vector.newBuilder[WorldDelta]
@@ -123,7 +161,8 @@ object EconomyPhase:
   end stepProduction
 
   /** Starts harvesting for idle workers whose order queue has advanced to a `Gather` (e.g. a shift-queued
-    * `MoveTo -> Gather` rally). A depleted or vanished patch just drops the `Gather` so the queue keeps advancing.
+    * `MoveTo -> Gather` rally). If that node has run out, the worker takes the nearest mineral patch instead, and only
+    * drops the `Gather` when no patch is left.
     */
   private def stepQueuedGathers(
     state: GameState,
@@ -135,13 +174,15 @@ object EconomyPhase:
           if worker.spec.isWorker then
             val workerId: EntityId = EntityId(rawId)
             val resourceId: EntityId = queue.orders.head.asInstanceOf[UnitOrder.Gather].resourceId
-            (state.entityOf(resourceId), state.resources.get(resourceId.value)) match
-              case (Some(resBase), Some(resNode)) if !resNode.isDepleted =>
+            val target: Option[(EntityId, EntityBase)] =
+              if state.resources.get(resourceId.value).exists(!_.isDepleted) then
+                state.entityOf(resourceId).map((resourceId, _))
+              else nearestPatchAnywhere(state, worker.transform.position)
+            target match
+              case Some((nodeId, resBase)) =>
                 val harvester: HarvesterState = HarvesterState(
-                  resourceId = resourceId,
+                  resourceId = nodeId,
                   dropoffId = None,
-                  carryingKind = None,
-                  carryingAmount = ZeroAmount,
                   stage = HarvestStage.MovingToResource,
                   dropoffVersion = 0,
                 )
@@ -150,7 +191,7 @@ object EconomyPhase:
                   workerId,
                   OrderQueue(Vector(UnitOrder.MoveTo(resBase.transform.position))),
                 )
-              case _ =>
+              case None =>
                 deltas += WorldDelta.SetOrderQueue(workerId, queue.pop)
   end stepQueuedGathers
 
@@ -165,16 +206,27 @@ object EconomyPhase:
       state.entities.get(rawId).foreach: worker =>
         val workerId: EntityId = EntityId(rawId)
         val workerPos: Vec2 = worker.transform.position
+        val cargo: Option[Cargo] = state.cargo.get(rawId)
 
         (harvester.stage.tag: @switch) match
-          case HarvestStage.MovingToResourceTag =>
+          case HarvestStage.MovingToResourceTag | HarvestStage.WaitingTag =>
             (state.entityOf(harvester.resourceId), state.resources.get(harvester.resourceId.value)) match
               case (Some(resBase), Some(resNode)) if !resNode.isDepleted =>
                 val reach: Fixed = worker.transform.radius + resBase.transform.radius + HarvestReachMargin
                 val resourcePos: Vec2 = resBase.transform.position
                 if workerPos.distanceSquaredTo(resourcePos) > reach.squared then
+                  // A waiting worker that was pushed out of reach gives up its place in line.
+                  if harvester.stage.tag == HarvestStage.WaitingTag then
+                    deltas += WorldDelta.SetHarvesterState(
+                      workerId,
+                      Some(harvester.copy(stage = HarvestStage.MovingToResource)),
+                    )
                   ensureMovingToward(workerId, resourcePos, state, deltas)
-                else if occupancy.tryClaim(harvester.resourceId) then
+                else if cargo.exists(_.kind == resNode.kind) then
+                  // Already carrying this resource: deliver it first, then come back to this node. Cargo of the other
+                  // kind does not stop the worker, but is lost once it finishes extracting here.
+                  returnCargo(workerId, harvester, worker.owner, workerPos, state, deltas)
+                else if occupancy.tryClaim(harvester.resourceId, workerId) then
                   deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
                   deltas += WorldDelta.SetHarvesterState(
                     workerId,
@@ -182,9 +234,10 @@ object EconomyPhase:
                   )
                 else
                   waitOrSwitchPatch(workerId, harvester, resNode.kind, workerPos, occupancy, state, deltas)
+              case _ if cargo.isDefined =>
+                returnCargo(workerId, harvester, worker.owner, workerPos, state, deltas)
               case _ =>
-                deltas += WorldDelta.SetHarvesterState(workerId, None)
-                deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
+                seekPatch(workerId, harvester, workerPos, occupancy, state, deltas)
 
           case HarvestStage.GatheringTag =>
             val ticksRemaining: Int = harvester.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining
@@ -197,31 +250,11 @@ object EconomyPhase:
                   )
                 else
                   val taken: Int = math.min(CarryCapacity, resNode.remaining)
-                  val dropoffOpt: Option[(EntityId, EntityBase)] =
-                    resolveDropoff(harvester, worker.owner, workerPos, state)
                   deltas += WorldDelta.DepleteResource(harvester.resourceId, taken)
-                  dropoffOpt match
-                    case Some((dropoffId, dropoffBase)) =>
-                      deltas += WorldDelta.SetHarvesterState(
-                        workerId,
-                        Some(
-                          harvester.copy(
-                            dropoffId = Some(dropoffId),
-                            carryingKind = Some(resNode.kind),
-                            carryingAmount = taken,
-                            stage = HarvestStage.ReturningToDropoff,
-                            dropoffVersion = state.dropoffVersion,
-                          ),
-                        ),
-                      )
-                      deltas += WorldDelta.SetOrderQueue(
-                        workerId,
-                        OrderQueue(Vector(UnitOrder.MoveTo(dropoffBase.transform.position))),
-                      )
-                    case None =>
-                      deltas += WorldDelta.SetHarvesterState(workerId, None)
+                  deltas += WorldDelta.SetCargo(workerId, Some(Cargo(resNode.kind, taken)))
+                  returnCargo(workerId, harvester, worker.owner, workerPos, state, deltas)
               case _ =>
-                deltas += WorldDelta.SetHarvesterState(workerId, None)
+                seekPatch(workerId, harvester, workerPos, occupancy, state, deltas)
 
           case HarvestStage.ReturningToDropoffTag =>
             val dropoffOpt: Option[(EntityId, EntityBase)] =
@@ -231,18 +264,16 @@ object EconomyPhase:
               case Some((dropoffId, dropoffBase)) =>
                 val reach: Fixed = worker.transform.radius + dropoffBase.transform.radius + HarvestReachMargin
                 if workerPos.distanceSquaredTo(dropoffBase.transform.position) <= reach.squared then
-                  harvester.carryingKind.foreach: kind =>
-                    if harvester.carryingAmount > ZeroAmount then
-                      val (m, g) = (kind.tag: @switch) match
-                        case ResourceKind.MineralsTag => (harvester.carryingAmount, ZeroAmount)
-                        case ResourceKind.GasTag      => (ZeroAmount, harvester.carryingAmount)
-                        case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
-                      deltas += WorldDelta.AddResources(worker.owner, m, g)
-                      events += GameEvent.ResourcesDeposited(worker.owner, kind, harvester.carryingAmount)
+                  cargo.foreach: carried =>
+                    val (m, g) = (carried.kind.tag: @switch) match
+                      case ResourceKind.MineralsTag => (carried.amount, ZeroAmount)
+                      case ResourceKind.GasTag      => (ZeroAmount, carried.amount)
+                      case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
+                    deltas += WorldDelta.AddResources(worker.owner, m, g)
+                    deltas += WorldDelta.SetCargo(workerId, None)
+                    events += GameEvent.ResourcesDeposited(worker.owner, carried.kind, carried.amount)
                   val updatedHarvester: HarvesterState = harvester.copy(
                     dropoffId = Some(dropoffId),
-                    carryingKind = None,
-                    carryingAmount = ZeroAmount,
                     stage = HarvestStage.MovingToResource,
                     dropoffVersion = state.dropoffVersion,
                   )
@@ -266,6 +297,32 @@ object EconomyPhase:
             throw IllegalStateException(s"Unhandled HarvestStage tag: $other")
   end stepHarvesters
 
+  /** Sends a loaded worker to its dropoff. Without any dropoff it stops harvesting but keeps its cargo. */
+  private def returnCargo(
+    workerId: EntityId,
+    harvester: HarvesterState,
+    owner: PlayerId,
+    workerPos: Vec2,
+    state: GameState,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+  ): Unit =
+    resolveDropoff(harvester, owner, workerPos, state) match
+      case Some((dropoffId, dropoffBase)) =>
+        val returning: HarvesterState = harvester.copy(
+          dropoffId = Some(dropoffId),
+          stage = HarvestStage.ReturningToDropoff,
+          dropoffVersion = state.dropoffVersion,
+        )
+        deltas += WorldDelta.SetHarvesterState(workerId, Some(returning))
+        deltas += WorldDelta.SetOrderQueue(
+          workerId,
+          OrderQueue(Vector(UnitOrder.MoveTo(dropoffBase.transform.position))),
+        )
+      case None =>
+        deltas += WorldDelta.SetHarvesterState(workerId, None)
+        deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
+  end returnCargo
+
   /** Handles a worker that reached a busy node, following SC2. If the worker extracting there is more than halfway
     * through, this one waits to take over. Otherwise it leaves for the nearest free mineral patch, or waits when there
     * is none. Workers on gas always wait, so they never leave the geyser the player picked.
@@ -285,15 +342,51 @@ object EconomyPhase:
       else None
     switchTo match
       case Some((patchId, patchBase)) =>
-        deltas += WorldDelta.SetHarvesterState(workerId, Some(harvester.copy(resourceId = patchId)))
-        deltas += WorldDelta.SetOrderQueue(
-          workerId,
-          OrderQueue(Vector(UnitOrder.MoveTo(patchBase.transform.position))),
-        )
+        moveToPatch(workerId, harvester, patchId, patchBase, deltas)
       case None =>
-        if state.orders.get(workerId.value).exists(!_.isEmpty) then
+        if harvester.stage.tag != HarvestStage.WaitingTag then
+          deltas += WorldDelta.SetHarvesterState(
+            workerId,
+            Some(harvester.copy(stage = HarvestStage.Waiting(state.tick))),
+          )
           deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
   end waitOrSwitchPatch
+
+  /** Finds new work for a worker whose node has run out: a free mineral patch nearby, else the nearest patch anywhere,
+    * even a busy one. The worker only goes idle when no mineral patch is left on the map.
+    */
+  private def seekPatch(
+    workerId: EntityId,
+    harvester: HarvesterState,
+    workerPos: Vec2,
+    occupancy: NodeOccupancy,
+    state: GameState,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+  ): Unit =
+    occupancy.nearestFreePatch(workerPos).orElse(nearestPatchAnywhere(state, workerPos)) match
+      case Some((patchId, patchBase)) =>
+        moveToPatch(workerId, harvester, patchId, patchBase, deltas)
+      case None =>
+        deltas += WorldDelta.SetHarvesterState(workerId, None)
+        deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
+  end seekPatch
+
+  private def moveToPatch(
+    workerId: EntityId,
+    harvester: HarvesterState,
+    patchId: EntityId,
+    patchBase: EntityBase,
+    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+  ): Unit =
+    deltas += WorldDelta.SetHarvesterState(
+      workerId,
+      Some(harvester.copy(resourceId = patchId, stage = HarvestStage.MovingToResource)),
+    )
+    deltas += WorldDelta.SetOrderQueue(
+      workerId,
+      OrderQueue(Vector(UnitOrder.MoveTo(patchBase.transform.position))),
+    )
+  end moveToPatch
 
   private def ensureMovingToward(
     workerId: EntityId,

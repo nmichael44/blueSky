@@ -12,7 +12,7 @@ final class ReducerSuite extends FunSuite:
   private inline val InitialMinerals = 500
   private inline val InitialGas = 200
   private inline val InitialSupplyCap = 20
-  private inline val ExpectedGameStateArity = 22
+  private inline val ExpectedGameStateArity = 23
 
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
@@ -103,6 +103,8 @@ final class ReducerSuite extends FunSuite:
       WorldDelta.EnqueueProduction(missingId, ProductionItem(marineKind, 5, 5)),
       WorldDelta.SetRallyPoint(missingId, None, Vector.empty, queued = false),
       WorldDelta.SetHarvesterState(missingId, None),
+      WorldDelta.SetCargo(missingId, None),
+      WorldDelta.SetCargo(missingId, Some(Cargo(ResourceKind.Gas, 5))),
       WorldDelta.DepleteResource(missingId, 5),
       WorldDelta.DealDamage(missingId, Fixed.fromInt(10)),
       WorldDelta.DestroyEntity(missingId),
@@ -166,8 +168,9 @@ final class ReducerSuite extends FunSuite:
       ),
       WorldDelta.SetHarvesterState(
         workerId,
-        Some(HarvesterState(resourceId, None, None, 0, HarvestStage.MovingToResource, dropoffVersion = 0)),
+        Some(HarvesterState(resourceId, None, HarvestStage.MovingToResource, dropoffVersion = 0)),
       ),
+      WorldDelta.SetCargo(workerId, Some(Cargo(ResourceKind.Minerals, 5))),
       WorldDelta.DepleteResource(resourceId, 10),
       WorldDelta.SetOrderQueue(marineId, OrderQueue(Vector(UnitOrder.MoveTo(Vec2.fromInts(15, 15))))),
       WorldDelta.BatchUpdateMovement(

@@ -144,6 +144,21 @@ final class CommandCardSuite extends FunSuite:
     assert(unlockedFactory.enabled)
     assertEquals(unlockedFactory.hotkey, UiKey.E)
 
+  test("a worker card offers Return Cargo [C], in a visible slot, only while a selected worker carries cargo"):
+    val empty: GameState = GameState.initial(1L, Vector(PlayerState(player1, 200, 100, 0, 20, 0)))
+    val spawn: PlayerCommand =
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 4)))
+    val (unloaded, _) = Simulation.step(empty, Vector(spawn), rules)
+    val loaded: GameState = unloaded.copy(cargo = unloaded.cargo.updated(1, Cargo(ResourceKind.Gas, 5)))
+    def returnCargoSlot(state: GameState): Int =
+      val (_, btns) = CommandCard.buttonsFor(state, rules, player1, Set(EntityId(1)), None)
+      btns.indexWhere(btn => btn.hotkey == UiKey.C && btn.action == CardAction.ReturnCargoSelected)
+    end returnCargoSlot
+
+    assertEquals(returnCargoSlot(unloaded), -1)
+    val slot: Int = returnCargoSlot(loaded)
+    assert(slot >= 0 && slot < CommandCard.Columns * CommandCard.Rows, s"Button in slot $slot")
+
   test("selecting a Factory exposes Tank [Q] and Scout [W] training buttons with resource checks"):
     val empty: GameState = GameState.initial(
       1L,
@@ -226,6 +241,43 @@ final class CommandCardSuite extends FunSuite:
     val (header, btns) = CommandCard.buttonsFor(state, rules, player1, Set(EntityId(1), EntityId(2), EntityId(3)), None)
     assertEquals(header, "Squad (3)")
     assert(btns.exists(b => b.hotkey == UiKey.A && b.action == CardAction.ArmAttackMove))
+
+  test("C still returns cargo when combat units are selected too, and only orders the player's own workers"):
+    val player2: PlayerId = PlayerId(2)
+    val empty: GameState =
+      GameState.initial(1L, Vector(player1, player2).map(PlayerState(_, 200, 0, 0, 20, 0)))
+    def spawn(owner: PlayerId, kind: UnitKindId, x: Int): PlayerCommand =
+      PlayerCommand(Tick.Zero, owner, CommandPayload.SpawnUnit(kind, Vec2.fromInts(x, 6)))
+    end spawn
+    val spawns: Vector[PlayerCommand] = Vector(
+      spawn(player1, marineKind, 4),
+      spawn(player1, workerKind, 6),
+      spawn(player1, workerKind, 8),
+      spawn(player2, workerKind, 10),
+    )
+    val (spawned, _) = Simulation.step(empty, spawns, rules)
+    val state: GameState = spawned.copy(cargo = spawned.cargo.updated(2, Cargo(ResourceKind.Minerals, 5)))
+    val selected: Set[EntityId] = Vector(1, 2, 3, 4).map(EntityId(_)).toSet
+
+    val (header, btns) = CommandCard.buttonsFor(state, rules, player1, selected, None)
+    assertEquals(header, "Squad (3)")
+    assert(!btns.exists(_.hotkey == UiKey.C))
+    assertEquals(CommandCard.actionWithoutButton(UiKey.C), Some(CardAction.ReturnCargoSelected))
+    assertEquals(CommandCard.ownedWorkers(state, player1, selected), Vector(EntityId(2), EntityId(3)))
+
+  test("unit order hotkeys work without a card button, and other keys do nothing"):
+    assertEquals(
+      Vector(UiKey.A, UiKey.P, UiKey.H, UiKey.S, UiKey.C).flatMap(CommandCard.actionWithoutButton),
+      Vector(
+        CardAction.ArmAttackMove,
+        CardAction.ArmPatrol,
+        CardAction.HoldPositionSelected,
+        CardAction.StopSelected,
+        CardAction.ReturnCargoSelected,
+      ),
+    )
+    Vector(UiKey.Q, UiKey.T, UiKey.Escape, UiKey.Digit1).foreach: key =>
+      assertEquals(CommandCard.actionWithoutButton(key), None)
 
   test("a producer with queued units shows an ESC Cancel button targeting the last queue slot"):
     val empty: GameState = GameState.initial(

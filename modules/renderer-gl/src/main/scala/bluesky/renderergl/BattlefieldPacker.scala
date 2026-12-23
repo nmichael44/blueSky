@@ -423,11 +423,8 @@ object BattlefieldPacker:
           partYaw = Rotation.Unturned,
           built = FullyBuilt,
         )
-        state.harvesters
-          .get(rawId)
-          .filter(_.carryingAmount > 0)
-          .flatMap(_.carryingKind)
-          .foreach(packCargo(models, _, rawId, wx, wy, heading))
+        state.cargo.get(rawId).foreach: cargo =>
+          packCargo(models, cargo.kind, rawId, wx, wy, heading)
 
         if isSelected then
           if spec.layer == MovementLayer.Air then packAirRing(overlay, camera, base, wxD, wyD, radius)
