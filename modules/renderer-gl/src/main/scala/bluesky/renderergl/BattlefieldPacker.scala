@@ -164,7 +164,7 @@ object BattlefieldPacker:
           team = NeutralTeam,
           opacity = 1.0f,
           heading = decorativeRotation(rawId),
-          partYaw = Rotation.East,
+          partYaw = Rotation.Unturned,
           built = FullyBuilt,
         )
   end packResources
@@ -204,7 +204,7 @@ object BattlefieldPacker:
           team = teamColor(base.owner),
           opacity = 1.0f,
           heading = buildingHeading(base.owner),
-          partYaw = if built < FullyBuilt then Rotation.East else radarYaw,
+          partYaw = if built < FullyBuilt then Rotation.Unturned else radarYaw,
           built = built,
         )
 
@@ -287,7 +287,7 @@ object BattlefieldPacker:
         team = teamColor(controlledPlayer),
         opacity = GhostOpacity,
         heading = buildingHeading(controlledPlayer),
-        partYaw = Rotation.East,
+        partYaw = Rotation.Unturned,
         built = FullyBuilt,
       )
   end packPlacementPreview
@@ -420,7 +420,7 @@ object BattlefieldPacker:
           team = teamColor(base.owner),
           opacity = 1.0f,
           heading = heading,
-          partYaw = Rotation.East,
+          partYaw = Rotation.Unturned,
           built = FullyBuilt,
         )
         state.harvesters
@@ -459,7 +459,7 @@ object BattlefieldPacker:
       team = NeutralTeam,
       opacity = 1.0f,
       heading = heading,
-      partYaw = Rotation.East,
+      partYaw = Rotation.Unturned,
       built = FullyBuilt,
     )
   end packCargo

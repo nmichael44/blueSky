@@ -10,6 +10,9 @@ object Rotation:
   val East: Rotation = Rotation(1.0f, 0.0f)
   val West: Rotation = Rotation(-1.0f, 0.0f)
 
+  /** No turn at all: a part keeps the direction it has in the model. */
+  val Unturned: Rotation = East
+
   def ofAngle(radians: Double): Rotation =
     Rotation(math.cos(radians).toFloat, math.sin(radians).toFloat)
   end ofAngle
