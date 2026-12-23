@@ -408,7 +408,9 @@ object CommandPhase:
         val avail: PendingBalance =
           pendingBalances.getOrElse(playerId.value, PendingBalance(player.minerals, player.gas))
         pendingBalances.updated(playerId.value, PendingBalance(avail.minerals + minerals, avail.gas + gas))
-      case None => pendingBalances
+      case None =>
+        // Unreachable: only a player who paid for the item or building can cancel it, and players are never removed.
+        throw IllegalStateException(s"Refund for unknown player ${playerId.value}")
   end creditRefund
 
   private def handlePlaceBuilding(
