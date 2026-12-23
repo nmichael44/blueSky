@@ -51,9 +51,9 @@ object Reducer:
         (initialState.copy(fogOfWar = d.grids, rememberedBuildings = d.rememberedBuildings), Vector.empty)
       case WorldDelta.AdvanceTickTag =>
         (initialState.copy(tick = initialState.tick.next), Vector.empty)
-      case WorldDelta.SetFlowFieldCacheTag =>
+      case WorldDelta.SetFlowFieldCachesTag =>
         (
-          initialState.copy(flowFieldCache = single.asInstanceOf[WorldDelta.SetFlowFieldCache].cache),
+          initialState.copy(flowFieldCaches = single.asInstanceOf[WorldDelta.SetFlowFieldCaches].caches),
           Vector.empty,
         )
       case WorldDelta.BatchUpdateProjectilesTag =>
@@ -82,7 +82,6 @@ object Reducer:
     private var tick: Tick = initial.tick
     private val rng: DeterministicRng = initial.rng
     private var nextEntityId: EntityId = initial.nextEntityId
-    private var obstacleVersion: Int = initial.obstacleVersion
     private var dropoffVersion: Int = initial.dropoffVersion
     private var players: IntMap[PlayerState] = initial.players
     private var entities: IntMap[EntityBase] = initial.entities
@@ -102,7 +101,7 @@ object Reducer:
     private var fogOfWar: IntMap[VisionGrid] = initial.fogOfWar
     private var rememberedBuildings: IntMap[IntMap[RememberedBuilding]] = initial.rememberedBuildings
     private var outcome: MatchOutcome = initial.outcome
-    private var flowFieldCache: FlowFieldCache = initial.flowFieldCache
+    private var flowFieldCaches: IntMap[FlowFieldCache] = initial.flowFieldCaches
     private var mutated: Boolean = false
     private var buildingDestroyed: Boolean = false
     private var events: mutable.Builder[GameEvent, Vector[GameEvent]] | Null = null
@@ -117,7 +116,6 @@ object Reducer:
             tick = tick,
             rng = rng,
             nextEntityId = nextEntityId,
-            obstacleVersion = obstacleVersion,
             dropoffVersion = dropoffVersion,
             players = players,
             entities = entities,
@@ -137,7 +135,7 @@ object Reducer:
             fogOfWar = fogOfWar,
             rememberedBuildings = rememberedBuildings,
             outcome = outcome,
-            flowFieldCache = flowFieldCache,
+            flowFieldCaches = flowFieldCaches,
           )
       val b: mutable.Builder[GameEvent, Vector[GameEvent]] | Null = events
       val emitted: Vector[GameEvent] = if b eq null then Vector.empty else b.result()
@@ -366,9 +364,9 @@ object Reducer:
           rememberedBuildings = d.rememberedBuildings
           mutated = true
 
-        case WorldDelta.SetFlowFieldCacheTag =>
-          val d: WorldDelta.SetFlowFieldCache = delta.asInstanceOf[WorldDelta.SetFlowFieldCache]
-          flowFieldCache = d.cache
+        case WorldDelta.SetFlowFieldCachesTag =>
+          val d: WorldDelta.SetFlowFieldCaches = delta.asInstanceOf[WorldDelta.SetFlowFieldCaches]
+          flowFieldCaches = d.caches
           mutated = true
 
         case WorldDelta.SetMatchOutcomeTag =>
@@ -399,8 +397,6 @@ object Reducer:
             if spec.isBuilding then
               val anchor: TileCoord = buildingAnchorFromCenter(position, spec.footprintTiles)
               dynamicBlocked = markFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
-              obstacleVersion += 1
-              flowFieldCache = FlowFieldCache.Empty
               if spec.isRefinery then attachRefinery(entityId, anchor, spec.footprintTiles)
               footprintCenter(anchor, spec.footprintTiles)
             else position
@@ -500,14 +496,12 @@ object Reducer:
               transform = Transform(position = centerPos, facing = Fixed.Zero, radius = spec.radius),
             )
             nextEntityId = entityId.next
-            obstacleVersion += 1
             updatePlayer(owner, _.addBuildingCount(1))
             entities = entities.updated(key, base)
             vitals = vitals.updated(key, Vitals(hp = spec.maxHp, maxHp = spec.maxHp))
             velocities = velocities.updated(key, Vec2.Zero)
             orders = orders.updated(key, OrderQueue.Empty)
             dynamicBlocked = markFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
-            flowFieldCache = FlowFieldCache.Empty
             if spec.isRefinery then attachRefinery(entityId, anchor, spec.footprintTiles)
             paidQueue.foreach: (id, queue) =>
               val next: OrderQueue = if staysOnSite then queue.replaceHead(UnitOrder.Construct(entityId)) else queue.pop
@@ -595,8 +589,6 @@ object Reducer:
           if spec.isBuilding then
             val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
             dynamicBlocked = clearFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
-            obstacleVersion += 1
-            flowFieldCache = FlowFieldCache.Empty
             buildingDestroyed = true
           if spec.isRefinery then detachRefinery(entityId)
           if spec.isDropoff && !underConstruction.contains(key) then
@@ -702,11 +694,11 @@ object Reducer:
     true
   end canPlaceFootprint
 
-  private[sim] def markFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
+  private def markFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
     setFootprint(blocked, map, anchor, footprint, block = true)
   end markFootprint
 
-  private[sim] def clearFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
+  private def clearFootprint(blocked: BitSet, map: StaticMap, anchor: TileCoord, footprint: Int): BitSet =
     setFootprint(blocked, map, anchor, footprint, block = false)
   end clearFootprint
 

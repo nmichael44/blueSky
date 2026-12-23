@@ -1,26 +1,28 @@
 package bluesky.core.sim
 
-import bluesky.core.math.Vec2
+import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.world.{ FlowField, StaticMap, VisionGrid }
 import scala.collection.immutable.{ BitSet, IntMap }
+import scala.collection.mutable
 
 /** What a player can tell about the ground: the terrain, their own buildings, the enemy buildings they see, and those
   * in the fog of war that they saw before, the way they last saw them.
   *
   * Building commands are judged by this alone, so that a refused one never reveals a building that was never seen, or
-  * whether a remembered one still stands.
+  * whether a remembered one still stands. Units find their way by it for the same reason (`MovementPhase`).
   */
 object PlayerKnowledge:
   /** `GameState.dynamicBlocked`, but with the enemy buildings in the fog of war as `player` remembers them. */
   def blockedTiles(state: GameState, map: StaticMap, player: PlayerId): BitSet =
-    val seen: BitSet =
-      state.entities.valuesIterator
-        .filter(isHiddenBuilding(state, player, _))
-        .foldLeft(state.dynamicBlocked): (blocked, base) =>
-          Reducer.clearFootprint(blocked, map, anchorOf(base), base.spec.footprintTiles)
-    buildingsInFog(state, player).valuesIterator.foldLeft(seen): (blocked, remembered) =>
-      Reducer.markFootprint(blocked, map, anchorOf(remembered.base), remembered.base.spec.footprintTiles)
+    val hidden: Vector[EntityBase] = state.entities.valuesIterator.filter(isHiddenBuilding(state, player, _)).toVector
+    val remembered: IntMap[RememberedBuilding] = buildingsInFog(state, player)
+    if hidden.isEmpty && remembered.isEmpty then state.dynamicBlocked
+    else
+      val blocked: mutable.BitSet = mutable.BitSet.fromBitMaskNoCopy(state.dynamicBlocked.toBitMask)
+      hidden.foreach(foreachTile(_, map)(blocked -= _))
+      remembered.valuesIterator.foreach(building => foreachTile(building.base, map)(blocked += _))
+      BitSet.fromBitMaskNoCopy(blocked.toBitMask)
   end blockedTiles
 
   /** The enemy buildings that `player` saw before but does not see now, by entity id. */
@@ -39,8 +41,11 @@ object PlayerKnowledge:
       remembered.base.spec.isRefinery && remembered.base.transform.position == geyserPosition
   end refineryAt
 
-  /** The enemy buildings `player` has seen, given what they see now. Those in sight are recorded as they are. One in
-    * the fog of war is only forgotten when it is gone and the player sees a part of the ground it stood on.
+  /** The enemy buildings `player` has discovered, given what they see now. Those in sight are recorded as they are. One
+    * in the fog of war is only forgotten when it is gone and the player sees a part of the ground it stood on.
+    *
+    * A ground unit also discovers what it walks into. Otherwise it would push on forever against a building that it
+    * cannot see, for example at the upper end of a ramp.
     */
   private[sim] def updateMemory(
     state: GameState,
@@ -50,9 +55,12 @@ object PlayerKnowledge:
     var memory: IntMap[RememberedBuilding] =
       state.rememberedBuildings
         .getOrElse(player.value, IntMap.empty)
-        .filter((id, remembered) => state.entities.contains(id) || !isGroundVisible(vision, remembered.base))
+        .filter: (id, remembered) =>
+          state.entities.contains(id) || !isGroundKnown(state, player, vision, remembered.base)
     state.entities.foreach: (id, base) =>
-      if isEnemyBuilding(player, base) && vision.isPositionVisible(base.transform.position) then
+      if isEnemyBuilding(player, base) &&
+        (vision.isPositionVisible(base.transform.position) || isTouched(state, player, base))
+      then
         state.vitals.get(id).foreach: vitals =>
           memory = memory.updated(id, RememberedBuilding(base, vitals, state.underConstruction.get(id)))
     memory
@@ -117,11 +125,35 @@ object PlayerKnowledge:
       state.fogOfWar.get(player.value).exists(!_.isPositionVisible(base.transform.position))
   end isHiddenBuilding
 
-  private def isGroundVisible(vision: VisionGrid, building: EntityBase): Boolean =
+  private def isGroundKnown(state: GameState, player: PlayerId, vision: VisionGrid, building: EntityBase): Boolean =
     val anchor: TileCoord = anchorOf(building)
     val offsets: Range = 0 until building.spec.footprintTiles
-    offsets.exists(dy => offsets.exists(dx => vision.isVisible(anchor.x + dx, anchor.y + dy)))
-  end isGroundVisible
+    offsets.exists(dy => offsets.exists(dx => vision.isVisible(anchor.x + dx, anchor.y + dy))) ||
+    isTouched(state, player, building)
+  end isGroundKnown
+
+  /** Whether a ground unit of `player` is no more than one step away from the walls of `building`. */
+  private def isTouched(state: GameState, player: PlayerId, building: EntityBase): Boolean =
+    val center: Vec2 = building.transform.position
+    val footprint: Fixed = Fixed.fromInt(building.spec.footprintTiles)
+    val halfSpan: Fixed = Fixed.fromRatio(building.spec.footprintTiles.toLong, 2L)
+    var touched: Boolean = false
+    state.spatialGrid.foreachInRadius(center, footprint + Fixed.One, state.entities): (_, other, _) =>
+      if !touched && other.owner == player && other.spec.layer == MovementLayer.Ground then
+        val reach: Fixed = halfSpan + other.transform.radius + other.spec.maxStepPerTick
+        val offset: Vec2 = other.transform.position - center
+        touched = other.spec.moveSpeed.isPositive && offset.x.abs <= reach && offset.y.abs <= reach
+    touched
+  end isTouched
+
+  private def foreachTile(building: EntityBase, map: StaticMap)(f: Int => Unit): Unit =
+    val anchor: TileCoord = anchorOf(building)
+    for
+      y <- anchor.y until anchor.y + building.spec.footprintTiles
+      x <- anchor.x until anchor.x + building.spec.footprintTiles
+      if map.inBounds(x, y)
+    do f(map.indexOf(x, y))
+  end foreachTile
 
   private def anchorOf(building: EntityBase): TileCoord =
     Reducer.buildingAnchorFromCenter(building.transform.position, building.spec.footprintTiles)

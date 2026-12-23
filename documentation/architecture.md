@@ -31,7 +31,7 @@ We explicitly **reject** modeling individual units as long-lived Cats Effect fib
 Instead, we maximize multi-core CPU utilization through **two complementary layers of Cats Effect 3 parallelism**:
 1. **Inter-Subsystem Concurrency (Coarse-Grained Fibers):** Separate fibers run the Simulation Loop, LWJGL 3 Renderer, AI Bot Thinkers (one or more fibers per AI player), Audio/VFX, and Network/Replay I/O concurrently with zero locks thanks to immutable `GameState` snapshots.
 2. **Intra-Tick Deterministic Fork-Join Parallelism (`parTraverse` / `parSequence`):** Because every simulation phase reads a **frozen immutable `GameState`** and emits pure `(Vector[WorldDelta], Vector[GameEvent])` with zero shared mutable state, heavy phases are designed as **pure, shardable functions in `core`** and executed **in parallel across all CPU cores in `engine`** via Cats Effect 3's work-stealing compute pool (`Parallel[F]` / `parTraverse`), then joined in **strict deterministic order** before reduction:
-   - **Flow-Field Computation:** Compute multiple independent destination flow fields in parallel, merging into the cache in sorted `TileCoord` order.
+   - **Flow-Field Computation:** Compute multiple independent destination flow fields (per player and goal) in parallel, merging into each player's cache in sorted `TileCoord` order.
    - **Movement & Steering:** Partition moving entities into deterministic chunks (above a granularity threshold, e.g., `>= 64` entities), compute steering/separation concurrently across cores, and merge transform updates in ascending `EntityId` order.
    - **Combat & Target Acquisition:** Partition armed entities into deterministic chunks, run lock-free `SpatialGrid` target queries concurrently, and concatenate emitted deltas in ascending `EntityId` order.
    - **Per-Player Fog of War:** Compute each player's `VisionGrid` concurrently (`players.parTraverse(...)`) since player vision grids are completely independent.
@@ -134,7 +134,6 @@ Zero-overhead type safety via Scala 3 `opaque type`:
     tick: Tick,
     rng: DeterministicRng,
     nextEntityId: EntityId,
-    obstacleVersion: Int, // bumped when buildings are placed/destroyed (invalidates cached flow fields)
     dropoffVersion: Int,  // bumped when completed dropoffs spawn/complete/die (invalidates harvester cache)
     players: IntMap[PlayerState],
 
@@ -160,7 +159,7 @@ Zero-overhead type safety via Scala 3 `opaque type`:
     fogOfWar: IntMap[VisionGrid], // per PlayerId
     rememberedBuildings: IntMap[IntMap[RememberedBuilding]], // per PlayerId: enemy buildings as last seen (included in StateHash)
     outcome: MatchOutcome,   // Ongoing | Won(winner) | Draw (terminal once left Ongoing)
-    flowFieldCache: FlowFieldCache
+    flowFieldCaches: IntMap[FlowFieldCache] // per PlayerId, derived (excluded from StateHash)
   )
   ```
 
@@ -195,7 +194,7 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 ## 6. Core RTS Subsystems
 
 ### 6.1 Map & Coordinate System
-- **Discrete Tile Grid (`IArray[Tile]`):** Stores terrain type (`Walkable`, `Blocked`, `Buildable`) and `Elevation`. Buildings snap to integer tile footprints (`2×2`, `3×3`, `4×4`) and update `dynamicBlocked` + `obstacleVersion`.
+- **Discrete Tile Grid (`IArray[Tile]`):** Stores terrain type (`Walkable`, `Blocked`, `Buildable`) and `Elevation`. Buildings snap to integer tile footprints (`2×2`, `3×3`, `4×4`) and update `dynamicBlocked`.
 - **Continuous World Space (`Vec2(Fixed, Fixed)`):** `1.0` world unit = 1 tile width. Units have circular collision `radius: Fixed` and a `MovementLayer` (`Ground` or `Air`).
 
 ### 6.2 Spatial Partitioning (`SpatialGrid`)
@@ -205,18 +204,19 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
   - **`queryRadius(center, radius, entities)`:** Returns `Vector[EntityId]` sorted in strict ascending `EntityId` order for callers requiring global ID ordering (e.g., AoE splash damage).
 
 ### 6.3 Pathfinding & Steering (Flow Fields + Boids Separation)
-- **Flow Fields (`FlowField`):** A single SPFA/BFS outward from `goalTile` (using referentially transparent local `Array`s frozen to `IArray`) computes downhill directions around static walls and `dynamicBlocked` buildings:
+- **Flow Fields (`FlowField`):** A single SPFA/BFS outward from `goalTile` (using referentially transparent local `Array`s frozen to `IArray`) computes downhill directions around static walls and the buildings the unit's player knows of:
   - Precomputes a flat `IArray[Boolean]` passability mask once per tick (`buildPassabilityMask`, shared across parallel cache-miss computations) to eliminate per-neighbor `BitSet.contains` lookups.
   - Stores compact `IArray[Byte]` direction indices (`-1` or `0..7` into the 8-neighbor vector table) rather than per-tile `Vec2` object references.
-- **Immutable Memoization (`FlowFieldCache`):** Stored on `GameState` (`IntMap[FlowField]` keyed by packed goal tile index) and invalidated automatically in `O(1)` whenever `GameState.obstacleVersion` increments (building placed or destroyed, also eagerly cleared in `Reducer`). Bounded to `64` entries with deterministic eviction of oldest inactive entries, zero allocations on hit-only ticks, and excluded from `StateHash` so cached and uncached ticks produce bit-identical state.
+- **Immutable Memoization (`FlowFieldCache`):** One per player in `GameState.flowFieldCaches` (`IntMap[FlowField]` keyed by packed goal tile index), together with the blocked tiles its entries avoid. It is dropped as soon as the player's known blocked tiles differ from these. Bounded to `64` entries with deterministic eviction of oldest inactive entries, zero allocations on hit-only ticks, and excluded from `StateHash` so cached and uncached ticks produce bit-identical state.
 - **Determinism Rule:** Pathfinding runs **synchronously** inside `MovementPhase` / `ParallelStepper` (never asynchronously across ticks) so path availability is 100% identical across machines.
+- **Paths Follow Player Knowledge:** Ground units find their way by `PlayerKnowledge.blockedTiles`, not by the real map: the terrain, their player's own buildings, visible enemy buildings, and remembered ones (6.4). A unit therefore walks toward an enemy building its player has never seen as if it was not there, and every path of that player is recomputed once it is discovered, or once a remembered one is seen to be gone. Collisions always use the real `dynamicBlocked`. When a player knows of no way, their units head straight for the goal until something stops them.
 - **Local Steering & Target Handoff:** `MovementPhase.ShardRunner` blends flow-field direction + single-`sqrt` overlap-filtered neighbor separation force (`Fixed` `Long` addition is commutative and associative, so cell traversal order is bit-identical) + smooth axis-separated wall/building sliding. Uses precomputed `UnitSpec.maxStepPerTick` / `maxStepPerTickSq`, defers separation computation until a unit actually moves (skipping stationary/cooldown-engaged units), avoids redundant `sqrt`/re-normalization when `sepForce.isZero` or `toTargetDistSq >= maxStepPerTickSq`, and uses precomputed `OverlapNudgeUnit` for exact overlaps. `MovementPhase.runShard` also captures `AttackMove` / `Patrol` enemy acquisitions into an ephemeral, zero-boxing `AcquiredTargets` table (`IArray[Int]` pairs) handed off directly to `CombatPhase` (eliminating duplicate `SpatialGrid` scans), and `MovementPhase.mergeShards` passes ordered `Vector[(Int, ...)]` updates directly via `WorldDelta.BatchUpdateMovement` to `Reducer` without intermediate `IntMap` construction.
 
 ### 6.4 Fog of War (`VisionGrid`) & High-Ground Occlusion
 - Per-player byte grid (`Unexplored`, `Shroud`, `Visible`) updated from friendly entities' precomputed, shared row half-width circular sight masks (`base.spec.sightMask`, interned across unit types with equal `sightRange`) with zero `IntMap` lookups and zero `Fixed` math in the inner loop.
 - **High-Ground Vision Occlusion:** Enforces uphill terrain occlusion via `StaticMap.elevations` and `UnitSpec.visionElevationBonus` (`0` for standard ground units, `+1` for tall Colossus-class units, `MovementLayer.Air` ignores elevation). Preserves the `java.util.Arrays.fill` row fast path whenever `!terrain.hasElevation || Air || unitElevation + visionElevationBonus >= maxElevation`, falling back to per-tile elevation checks only for low-ground spotters on multi-level maps.
 - **Combat & AI Enforcement:** `VisionGrid.isPositionVisible` gates enemy acquisition and `Attack` target locking in both `CombatPhase` and `MovementPhase` (so low-ground units cannot target or shoot unseen high-ground enemies without an air/high-ground spotter), and filters `GameState` snapshots via `FogView.forPlayer` for both the renderer and AI fibers (preventing AI maphacking).
-- **Remembered Buildings:** `VisionPhase` also records every enemy building a player sees in `GameState.rememberedBuildings` (position, health and construction progress). A building in the fog of war stays the way it was last seen. It is forgotten only when it is gone and the player sees a part of the ground it stood on, so neither a refused command nor the screen reveals that it was destroyed. `PlayerKnowledge.blockedTiles`, `FogView`, the battlefield and the minimap all use this memory. A remembered building is deliberately not an attack target: a right-click on it is an ordinary move order (`WorldPicking` only picks visible enemies).
+- **Remembered Buildings:** `VisionPhase` also records every enemy building a player sees in `GameState.rememberedBuildings` (position, health and construction progress). A building in the fog of war stays the way it was last seen. It is forgotten only when it is gone and the player sees a part of the ground it stood on, so neither a refused command, nor the path of a unit, nor the screen reveals that it was destroyed. A ground unit also discovers a building it walks into without seeing it (for example at the top of a ramp), and that a remembered one is gone by walking onto its ground; otherwise it would push against it forever. `PlayerKnowledge.blockedTiles`, `FogView`, the battlefield and the minimap all use this memory. A remembered building is deliberately not an attack target: a right-click on it is an ordinary move order (`WorldPicking` only picks visible enemies).
 
 ---
 
@@ -275,7 +275,7 @@ sequenceDiagram
 - **Natural Lockstep Stalls:** Because `SimulationEngine[F]` calls `commandSource.commandsForTick(prev.tick)` every tick, if `TurnBundle(T)` has not yet arrived (e.g., due to a TCP retransmit or lagging peer), `NetworkCommandSource[F]` semantically suspends the simulation fiber until `TurnBundle(T)` arrives—never skipping tick `T`—while the client keeps rendering at 60+ FPS and displays the current `NetworkStatus` (`Connected`, `WaitingForTurn`, `Desynced`, `Disconnected`).
 
 ### 7.4 Deterministic `StateHash` (`modules/core`)
-- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (one multiply and shift per value, with a SplitMix64 finalizer) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `outcome`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `cargo`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
+- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (one multiply and shift per value, with a SplitMix64 finalizer) over `tick`, `rng`, `nextEntityId`, `outcome`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `cargo`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`, `rememberedBuildings`) in strict ascending key order.
 - Clients report `stateHash` every `hashIntervalTicks` (default `20` ticks = 1 second) inside `SubmitTurn`.
 
 ---
@@ -365,7 +365,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - Click/drag-box selection, right-click + Shift-queued move orders, `S` stop, WASD/scroll/middle-drag camera, and live HUD.
 
 - [x] **Phase 4 — Economy, Buildings, Production & Tech Tree**
-  - `ResourceNode` (`Minerals` / `Gas`), continuous `HarvesterState` worker FSM, `ProductionQueue` with `SupplyBlocked` enforcement, `ConstructionState` (marking/clearing `dynamicBlocked` footprints & bumping `obstacleVersion`), `supplyProvided`, and Tech Tree `prerequisites` (`GameState.hasCompletedBuilding`).
+  - `ResourceNode` (`Minerals` / `Gas`), continuous `HarvesterState` worker FSM, `ProductionQueue` with `SupplyBlocked` enforcement, `ConstructionState` (marking/clearing `dynamicBlocked` footprints), `supplyProvided`, and Tech Tree `prerequisites` (`GameState.hasCompletedBuilding`).
   - JavaFX visuals for Mineral patches, Gas geysers, building footprints & progress bars, worker cargo dots, `Min / Gas / Sup` HUD, right-click-to-gather, and `T` to train.
 
 - [x] **Phase 5 — Combat, Projectiles, AoE Splash, Fog of War & Victory**

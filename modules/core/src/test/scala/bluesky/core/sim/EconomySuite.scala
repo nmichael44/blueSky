@@ -203,7 +203,6 @@ final class EconomySuite extends FunSuite:
     assertEquals(midState.playerOf(player1).map(_.minerals), Some(200 - DepotCost))
     assertEquals(midState.playerOf(player1).map(_.supplyCap), Some(0))
     assert(midState.dynamicBlocked.contains(rules.map.indexOf(anchor.x, anchor.y)))
-    assert(midState.obstacleVersion > 0)
     assert(midEvents.contains(GameEvent.BuildingStarted(depotId, depotKind, player1, anchor)))
 
     // Post-completion check
@@ -753,7 +752,6 @@ final class EconomySuite extends FunSuite:
 
     val (after, _) = Simulation.step(site, Vector(cancelSite(site, player1, SiteId)), rules)
     assert(!after.dynamicBlocked.contains(siteTile))
-    assert(after.obstacleVersion > site.obstacleVersion)
     assertEquals(after.playerOf(player1).map(p => (p.minerals, p.supplyCap)), Some((DepotRefund, 0)))
 
     val (funded, _) = Reducer.applyDeltas(after, Vector(WorldDelta.AddResources(player1, DepotCost, 0)), rules)

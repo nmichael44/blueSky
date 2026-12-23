@@ -12,7 +12,7 @@ final class ReducerSuite extends FunSuite:
   private inline val InitialMinerals = 500
   private inline val InitialGas = 200
   private inline val InitialSupplyCap = 20
-  private inline val ExpectedGameStateArity = 24
+  private inline val ExpectedGameStateArity = 23
 
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
@@ -128,10 +128,10 @@ final class ReducerSuite extends FunSuite:
 
     val goal: TileCoord = TileCoord(4, 4)
     val field: FlowField = FlowField.compute(rules.map, s2.dynamicBlocked, goal)
-    val cache: FlowFieldCache =
-      s2.flowFieldCache.putAll(s2.obstacleVersion, s2.tick.value, Vector(goal -> field), Vector(0), rules.map)
-    val (s3, e3) = Reducer.applyDeltas(s2, Vector(WorldDelta.SetFlowFieldCache(cache)), rules)
-    assertEquals(s3.flowFieldCache, cache)
+    val caches: IntMap[FlowFieldCache] =
+      IntMap(player1.value -> FlowFieldCache.Empty.putAll(s2.tick.value, Vector(field), Vector(0), rules.map))
+    val (s3, e3) = Reducer.applyDeltas(s2, Vector(WorldDelta.SetFlowFieldCaches(caches)), rules)
+    assertEquals(s3.flowFieldCaches, caches)
     assertEquals(e3, Vector.empty)
 
     val (s4, e4) = Reducer.applyDeltas(s3, Vector(WorldDelta.BatchUpdateProjectiles(IntMap.empty)), rules)

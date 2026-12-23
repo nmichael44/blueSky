@@ -8,6 +8,7 @@ import cats.effect.{ ExitCode, IO, IOApp }
 import java.nio.charset.StandardCharsets
 import java.nio.file.{ Files, Path }
 import java.util.Locale
+import scala.collection.immutable.IntMap
 
 /** Reproducible headless SC2-scale (`160x160`, 500-unit) simulation benchmark.
   *
@@ -235,17 +236,15 @@ object SimulationBenchmark extends IOApp:
       val (afterEcon, _) = Reducer.applyDeltas(afterCmd, econDeltas, rules)
       val t2: Long = System.nanoTime()
 
-      val goals: Vector[TileCoord] = MovementPhase.collectGoals(afterEcon, rules)
-      goalCountSum += goals.size.toLong
-      val (flowFields, updatedCacheOpt) = MovementPhase.resolveFlowFieldsSequential(goals, afterEcon, rules)
+      val goals: IntMap[Vector[TileCoord]] = MovementPhase.collectGoals(afterEcon, rules)
+      goalCountSum += goals.valuesIterator.map(_.size.toLong).sum
+      val (routes, updatedCachesOpt) = MovementPhase.resolveRoutesSequential(goals, afterEcon, rules)
       val t3: Long = System.nanoTime()
 
       val allIds: Vector[Int] = afterEcon.entities.keysIterator.toVector
-      val moveRes: MovementShardResult = MovementPhase.runShard(allIds, afterEcon, rules, flowFields)
+      val moveRes: MovementShardResult = MovementPhase.runShard(allIds, afterEcon, rules, routes)
       val moveDeltas: Vector[WorldDelta] = MovementPhase.mergeShards(Vector(moveRes))
-      val allMoveDeltas: Vector[WorldDelta] = updatedCacheOpt match
-        case Some(cache) => moveDeltas :+ WorldDelta.SetFlowFieldCache(cache)
-        case None        => moveDeltas
+      val allMoveDeltas: Vector[WorldDelta] = moveDeltas ++ updatedCachesOpt.map(WorldDelta.SetFlowFieldCaches(_))
       val (afterMove, _) = Reducer.applyDeltas(afterEcon, allMoveDeltas, rules)
       val t4: Long = System.nanoTime()
 

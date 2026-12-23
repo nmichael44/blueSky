@@ -44,7 +44,6 @@ object StateHash:
     h.long(state.tick.value)
     h.long(state.rng.state)
     h.int(state.nextEntityId.value)
-    h.int(state.obstacleVersion)
     h.matchOutcome(state.outcome)
 
     h.int(SectionPlayers)

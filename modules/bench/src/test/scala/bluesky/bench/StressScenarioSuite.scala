@@ -36,7 +36,7 @@ final class StressScenarioSuite extends CatsEffectSuite:
     val (afterTick0, _) = Simulation.step(initial, tick0Orders, StressScenario.rules)
     assertEquals(afterTick0.harvesters.size, StressScenario.TotalWorkers)
     val goals = MovementPhase.collectGoals(afterTick0, StressScenario.rules)
-    assert(goals.size >= MinExpectedActiveGoals)
+    assert(goals.valuesIterator.map(_.size).sum >= MinExpectedActiveGoals)
 
   test("StressScenario exercises mining, production, building construction, and combat cleanly"):
     val (initial, _) = StressScenario.buildInitial()

@@ -5,7 +5,7 @@ import bluesky.core.model.*
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.sim.*
 import munit.FunSuite
-import scala.collection.immutable.BitSet
+import scala.collection.immutable.{ BitSet, IntMap }
 
 final class FlowFieldSuite extends FunSuite:
 
@@ -17,8 +17,6 @@ final class FlowFieldSuite extends FunSuite:
   private inline val StartX = 1
   private inline val StartY = 2
   private inline val MaxSteps = 60
-  private inline val ObstacleVer0 = 0
-  private inline val ObstacleVer1 = 1
   private inline val ExtraEntriesBeyondCap = 10
   private inline val DeterminismTicks = 25
 
@@ -72,20 +70,23 @@ final class FlowFieldSuite extends FunSuite:
     val fromDynamic: FlowField = FlowField.compute(openMap, dynamicWall, goal)
     assertEquals(fromDynamic, fromStatic)
 
-  test("FlowFieldCache hits on matching obstacleVersion and invalidates when obstacleVersion advances"):
+  test("FlowFieldCache keeps its entries for the same blocked tiles and drops them for any others"):
     val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
     val goal: TileCoord = TileCoord(GoalX, GoalY)
     val goalKey: Int = openMap.indexOf(goal.x, goal.y)
     val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
 
     val populated: FlowFieldCache =
-      FlowFieldCache.Empty.putAll(ObstacleVer0, 0L, Vector(goal -> field), Vector(goalKey), openMap)
+      FlowFieldCache.Empty.forBlocked(BitSet(3)).putAll(0L, Vector(field), Vector(goalKey), openMap)
 
-    assertEquals(populated.get(goalKey, ObstacleVer0), Some(field))
-    assertEquals(populated.get(goalKey, ObstacleVer1), None)
+    assertEquals(populated.get(goalKey), Some(field))
+    // Equal as a set, although it is stored in more words.
+    assert(populated.forBlocked(BitSet(3, 500) - 500) eq populated)
+    Vector(BitSet.empty, BitSet(4), BitSet(3, 4)).foreach: other =>
+      assertEquals(populated.forBlocked(other), FlowFieldCache(other, IntMap.empty, IntMap.empty))
 
     val unchanged: FlowFieldCache =
-      populated.putAll(ObstacleVer0, 1L, Vector.empty, Vector(goalKey), openMap)
+      populated.putAll(1L, Vector.empty, Vector(goalKey), openMap)
     assert(unchanged eq populated, "Hit-only tick should reuse existing FlowFieldCache instance without allocation")
 
   test("FlowFieldCache bounds entries to MaxEntries while preserving active goals"):
@@ -98,12 +99,12 @@ final class FlowFieldSuite extends FunSuite:
       val goal: TileCoord = TileCoord(i % GridSize, i / GridSize)
       val key: Int = openMap.indexOf(goal.x, goal.y)
       val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
-      cache = cache.putAll(ObstacleVer0, i.toLong, Vector(goal -> field), Vector(key), openMap)
+      cache = cache.putAll(i.toLong, Vector(field), Vector(key), openMap)
       lastGoalKey = key
 
     assertEquals(cache.size, FlowFieldCache.MaxEntries)
-    assert(cache.get(lastGoalKey, ObstacleVer0).isDefined, "Most recently active goal must not be evicted")
-    assert(cache.get(0, ObstacleVer0).isEmpty, "Oldest inactive goal should be evicted first")
+    assert(cache.get(lastGoalKey).isDefined, "Most recently active goal must not be evicted")
+    assert(cache.get(0).isEmpty, "Oldest inactive goal should be evicted first")
 
   test("FlowFieldCache is excluded from StateHash and cached vs uncached ticks stay bit-identical"):
     val rules: GameRules = Skirmish80x56.rules
@@ -126,13 +127,16 @@ final class FlowFieldSuite extends FunSuite:
     for t <- 0 until DeterminismTicks do
       val cmds: Vector[PlayerCommand] = if t == 0 then tick0Cmds else Vector.empty
       cachedState = Simulation.step(cachedState, cmds, rules)._1
-      uncachedState = Simulation.step(uncachedState.copy(flowFieldCache = FlowFieldCache.Empty), cmds, rules)._1
+      uncachedState = Simulation.step(uncachedState.copy(flowFieldCaches = IntMap.empty), cmds, rules)._1
 
-    assert(cachedState.flowFieldCache.size > 0, "Expected FlowFieldCache to be populated after movement ticks")
+    assert(
+      cachedState.flowFieldCaches.valuesIterator.exists(!_.isEmpty),
+      "Expected FlowFieldCache to be populated after movement ticks",
+    )
     assertEquals(StateHash.compute(cachedState), StateHash.compute(uncachedState))
     assertEquals(
       StateHash.compute(cachedState),
-      StateHash.compute(cachedState.copy(flowFieldCache = FlowFieldCache.Empty)),
+      StateHash.compute(cachedState.copy(flowFieldCaches = IntMap.empty)),
     )
 
 end FlowFieldSuite

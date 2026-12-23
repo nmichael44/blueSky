@@ -121,8 +121,8 @@ enum WorldDelta(val tag: Int):
       extends WorldDelta(WorldDelta.SetSpatialGridTag)
   case SetFogOfWar(grids: IntMap[VisionGrid], rememberedBuildings: IntMap[IntMap[RememberedBuilding]])
       extends WorldDelta(WorldDelta.SetFogOfWarTag)
-  case SetFlowFieldCache(cache: FlowFieldCache)
-      extends WorldDelta(WorldDelta.SetFlowFieldCacheTag)
+  case SetFlowFieldCaches(caches: IntMap[FlowFieldCache])
+      extends WorldDelta(WorldDelta.SetFlowFieldCachesTag)
   case SetMatchOutcome(outcome: MatchOutcome)
       extends WorldDelta(WorldDelta.SetMatchOutcomeTag)
   case AdvanceTick
@@ -152,7 +152,7 @@ object WorldDelta:
   inline val SetFogOfWarTag = 19
   inline val SetMatchOutcomeTag = 20
   inline val AdvanceTickTag = 21
-  inline val SetFlowFieldCacheTag = 22
+  inline val SetFlowFieldCachesTag = 22
   inline val RemoveProductionItemTag = 23
   inline val SetCargoTag = 24
 end WorldDelta

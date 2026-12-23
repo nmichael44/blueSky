@@ -9,7 +9,6 @@ final case class GameState(
   tick: Tick,
   rng: DeterministicRng,
   nextEntityId: EntityId,
-  obstacleVersion: Int,
   dropoffVersion: Int,
   players: IntMap[PlayerState],
   entities: IntMap[EntityBase],
@@ -29,7 +28,7 @@ final case class GameState(
   fogOfWar: IntMap[VisionGrid],
   rememberedBuildings: IntMap[IntMap[RememberedBuilding]],
   outcome: MatchOutcome,
-  flowFieldCache: FlowFieldCache,
+  flowFieldCaches: IntMap[FlowFieldCache],
 ) derives CanEqual:
   def entityCount: Int = entities.size
   def playerOf(id: PlayerId): Option[PlayerState] = players.get(id.value)
@@ -70,8 +69,6 @@ final case class GameState(
 end GameState
 
 object GameState:
-  private inline val InitialObstacleVersion = 0
-
   def initial(seed: Long, players: Vector[PlayerState]): GameState =
     val playerTable: IntMap[PlayerState] =
       players.foldLeft(IntMap.empty[PlayerState]): (acc, player) =>
@@ -80,7 +77,6 @@ object GameState:
       tick = Tick.Zero,
       rng = DeterministicRng.fromSeed(seed),
       nextEntityId = EntityId.First,
-      obstacleVersion = InitialObstacleVersion,
       dropoffVersion = 0,
       players = playerTable,
       entities = IntMap.empty,
@@ -100,7 +96,7 @@ object GameState:
       fogOfWar = IntMap.empty,
       rememberedBuildings = IntMap.empty,
       outcome = MatchOutcome.Ongoing,
-      flowFieldCache = FlowFieldCache.Empty,
+      flowFieldCaches = IntMap.empty,
     )
   end initial
 end GameState
