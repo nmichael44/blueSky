@@ -40,11 +40,23 @@ object SunLight:
     val depthScale: Double = 2.0 / (far - near)
     val depthOffset: Double = -(far + near) / (far - near)
     Array(
-      Right.x * rightScale, Up.x * upScale, Forward.x * depthScale, 0.0,
-      Right.y * rightScale, Up.y * upScale, Forward.y * depthScale, 0.0,
-      Right.z * rightScale, Up.z * upScale, Forward.z * depthScale, 0.0,
-      rightOffset, upOffset, depthOffset, 1.0,
-    ).map(_.toFloat)
+      (Right.x * rightScale).toFloat,
+      (Up.x * upScale).toFloat,
+      (Forward.x * depthScale).toFloat,
+      0.0f,
+      (Right.y * rightScale).toFloat,
+      (Up.y * upScale).toFloat,
+      (Forward.y * depthScale).toFloat,
+      0.0f,
+      (Right.z * rightScale).toFloat,
+      (Up.z * upScale).toFloat,
+      (Forward.z * depthScale).toFloat,
+      0.0f,
+      rightOffset.toFloat,
+      upOffset.toFloat,
+      depthOffset.toFloat,
+      1.0f,
+    )
   end viewProjection
 
   /** Scale and offset mapping the points' extent along `axis` to clip space.
