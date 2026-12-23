@@ -5,7 +5,7 @@ import bluesky.core.model.*
 import bluesky.core.world.{ FlowField, FlowFieldCache, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.BitSet
-import scala.collection.mutable.{ ArrayBuilder, Builder }
+import scala.collection.mutable
 
 final case class MovementShardResult(
   transforms: Vector[(Int, Transform)],
@@ -47,7 +47,7 @@ object MovementPhase:
 
   /** Collects distinct destination tiles required by moving ground units in deterministic `(y, x)` order. */
   def collectGoals(state: GameState, rules: GameRules): Vector[TileCoord] =
-    val seen = scala.collection.mutable.HashSet.empty[TileCoord]
+    val seen = mutable.HashSet.empty[TileCoord]
     val builder = Vector.newBuilder[TileCoord]
 
     state.orders.foreach: (rawId, queue) =>
@@ -147,13 +147,13 @@ object MovementPhase:
     rules: GameRules,
     flowFields: Map[TileCoord, FlowField],
   ):
-    private val transformUpdates: Builder[(Int, Transform), Vector[(Int, Transform)]] =
+    private val transformUpdates: mutable.Builder[(Int, Transform), Vector[(Int, Transform)]] =
       Vector.newBuilder[(Int, Transform)]
-    private val velocityUpdates: Builder[(Int, Vec2), Vector[(Int, Vec2)]] = Vector.newBuilder[(Int, Vec2)]
-    private val orderUpdates: Builder[(Int, OrderQueue), Vector[(Int, OrderQueue)]] =
+    private val velocityUpdates: mutable.Builder[(Int, Vec2), Vector[(Int, Vec2)]] = Vector.newBuilder[(Int, Vec2)]
+    private val orderUpdates: mutable.Builder[(Int, OrderQueue), Vector[(Int, OrderQueue)]] =
       Vector.newBuilder[(Int, OrderQueue)]
-    private val acquiredAttackers: ArrayBuilder.ofInt = new ArrayBuilder.ofInt
-    private val acquiredEnemyIds: ArrayBuilder.ofInt = new ArrayBuilder.ofInt
+    private val acquiredAttackers: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
+    private val acquiredEnemyIds: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
 
     def stepEntity(rawId: Int): Unit =
       state.entities.get(rawId) match

@@ -4,7 +4,7 @@ import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
-import scala.collection.mutable.Builder
+import scala.collection.mutable
 
 /** Workers putting up buildings; runs as part of `EconomyPhase`.
   *
@@ -96,8 +96,8 @@ object ConstructionPhase:
   private[sim] def step(
     state: GameState,
     rules: GameRules,
-    deltas: Builder[WorldDelta, Vector[WorldDelta]],
-    events: Builder[GameEvent, Vector[GameEvent]],
+    deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
+    events: mutable.Builder[GameEvent, Vector[GameEvent]],
   ): Unit =
     val builders: IntMap[EntityId] = stepWorkers(state, rules, deltas, events)
     state.underConstruction.foreach: (rawId, construction) =>
@@ -126,8 +126,8 @@ object ConstructionPhase:
   private def stepWorkers(
     state: GameState,
     rules: GameRules,
-    deltas: Builder[WorldDelta, Vector[WorldDelta]],
-    events: Builder[GameEvent, Vector[GameEvent]],
+    deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
+    events: mutable.Builder[GameEvent, Vector[GameEvent]],
   ): IntMap[EntityId] =
     var builders: IntMap[EntityId] = IntMap.empty
     state.orders.foreach: (rawId, queue) =>
@@ -194,7 +194,7 @@ object ConstructionPhase:
   private def advance(
     buildingId: EntityId,
     construction: ConstructionState,
-    deltas: Builder[WorldDelta, Vector[WorldDelta]],
+    deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
   ): Unit =
     val next: Option[ConstructionState] =
       if construction.ticksRemaining <= CompleteThreshold then None
@@ -209,7 +209,7 @@ object ConstructionPhase:
     builderId: EntityId,
     buildingId: EntityId,
     state: GameState,
-    deltas: Builder[WorldDelta, Vector[WorldDelta]],
+    deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
   ): Unit =
     val remaining: OrderQueue = state.orders.getOrElse(builderId.value, OrderQueue.Empty).pop
     val next: OrderQueue =

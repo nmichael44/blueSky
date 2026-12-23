@@ -5,7 +5,7 @@ import bluesky.core.model.*
 import bluesky.core.world.{ FlowFieldCache, SpatialGrid, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
-import scala.collection.mutable.Builder
+import scala.collection.mutable
 
 object Reducer:
   private inline val MinPlayersForVictory = 2
@@ -103,7 +103,7 @@ object Reducer:
     private var flowFieldCache: FlowFieldCache = initial.flowFieldCache
     private var mutated: Boolean = false
     private var buildingDestroyed: Boolean = false
-    private var events: Builder[GameEvent, Vector[GameEvent]] | Null = null
+    private var events: mutable.Builder[GameEvent, Vector[GameEvent]] | Null = null
 
     def result: (GameState, Vector[GameEvent]) =
       if buildingDestroyed && outcome.isOngoing && players.size >= MinPlayersForVictory then
@@ -136,7 +136,7 @@ object Reducer:
             outcome = outcome,
             flowFieldCache = flowFieldCache,
           )
-      val b: Builder[GameEvent, Vector[GameEvent]] | Null = events
+      val b: mutable.Builder[GameEvent, Vector[GameEvent]] | Null = events
       val emitted: Vector[GameEvent] = if b eq null then Vector.empty else b.result()
       (nextState, emitted)
     end result
@@ -168,9 +168,9 @@ object Reducer:
     end endMatch
 
     private def emit(event: GameEvent): Unit =
-      val existing: Builder[GameEvent, Vector[GameEvent]] | Null = events
+      val existing: mutable.Builder[GameEvent, Vector[GameEvent]] | Null = events
       if existing eq null then
-        val fresh: Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
+        val fresh: mutable.Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
         fresh += event
         events = fresh
       else existing += event
