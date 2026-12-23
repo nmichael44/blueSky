@@ -26,10 +26,10 @@ object ConstructionPhase:
   /** The ground a building takes up, or will take up. */
   private[sim] final case class Site(anchor: TileCoord, footprint: Int):
     def center: Vec2 = Reducer.footprintCenter(anchor, footprint)
-    def minX: Fixed = Fixed.fromInt(anchor.x)
-    def minY: Fixed = Fixed.fromInt(anchor.y)
-    def maxX: Fixed = Fixed.fromInt(anchor.x + footprint)
-    def maxY: Fixed = Fixed.fromInt(anchor.y + footprint)
+    val minX: Fixed = Fixed.fromInt(anchor.x)
+    val minY: Fixed = Fixed.fromInt(anchor.y)
+    val maxX: Fixed = Fixed.fromInt(anchor.x + footprint)
+    val maxY: Fixed = Fixed.fromInt(anchor.y + footprint)
   end Site
 
   /** Where a worker with this order has to go to build, or `None` when it is not a construction order or the building
