@@ -5,7 +5,9 @@ import bluesky.core.model.*
 import bluesky.core.sim.*
 import bluesky.core.world.{ StaticMap, Tile }
 import cats.effect.IO
+import cats.syntax.traverse.*
 import munit.CatsEffectSuite
+import scala.util.Random
 
 final class ParallelStepperSuite extends CatsEffectSuite:
 
@@ -189,5 +191,72 @@ final class ParallelStepperSuite extends CatsEffectSuite:
       assert(end.entityOf(depotId).isEmpty)
       assertEquals(memories.slice(80, 100).distinct, Vector(Set(depotId.value)))
       assertEquals(memories.last, Set.empty[Int])
+
+  test("both steppers agree on every tick while armies discover buildings that go up and down"):
+    val depotKind: UnitKindId = UnitKindId(3)
+    val depot: UnitSpec =
+      rules
+        .specOf(marineKind)
+        .get
+        .copy(kind = depotKind, weapon = None, moveSpeed = Fixed.Zero, radius = Fixed.One, footprintTiles = 2)
+    val battleRules: GameRules = GameRules.fromSpecs(rules.unitSpecs.values.toVector :+ depot, walledMap)
+    def commandsFor(state: GameState, random: Random): Vector[PlayerCommand] =
+      def command(owner: PlayerId, payload: CommandPayload): PlayerCommand = PlayerCommand(state.tick, owner, payload)
+      if state.tick == Tick.Zero then
+        Vector((player1, depotKind, 2, 30), (player2, depotKind, 30, 2)).map: (owner, kind, x, y) =>
+          command(owner, CommandPayload.SpawnUnit(kind, Vec2.fromInts(x, y)))
+        ++ Vector.tabulate(2 * UnitsPerGroup): i =>
+          val (owner, left) = if i % 2 == 0 then (player1, 2) else (player2, 20)
+          command(owner, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(left + (i / 2) % 10, 4 + i / 20)))
+      else if state.tick.value % 5L != 0L then Vector.empty
+      else
+        val owner: PlayerId = if random.nextBoolean() then player1 else player2
+        val units: Vector[EntityId] = state.entities.iterator
+          .collect { case (id, base) if base.owner == owner && !base.spec.isBuilding => EntityId(id) }
+          .filter(_ => random.nextInt(3) == 0)
+          .toVector
+        val target: Vec2 = Vec2.fromInts(2 + random.nextInt(MapSize - 4), 2 + random.nextInt(MapSize - 4))
+        val order: UnitOrder =
+          random.nextInt(3) match
+            case 0 => UnitOrder.MoveTo(target)
+            case 1 => UnitOrder.AttackMove(target)
+            case _ => UnitOrder.Patrol(target, None)
+        // The first two entities are the depots that keep the battle going.
+        val buildings: Vector[Int] =
+          state.entities.iterator.collect { case (id, base) if id > 2 && base.spec.isBuilding => id }.toVector
+        val change: Option[CommandPayload] =
+          if buildings.nonEmpty && random.nextBoolean() then
+            val victim: EntityId = EntityId(buildings(random.nextInt(buildings.size)))
+            Some(CommandPayload.DebugDealDamage(victim, Fixed.fromInt(UnitHp)))
+          else
+            Option.when(Placement.canPlace(state, walledMap, depot, walledMap.worldToTile(target)))(
+              CommandPayload.SpawnUnit(depotKind, target + Vec2(Fixed.One, Fixed.One)),
+            )
+        change.toVector.map(command(owner, _)) :+
+          command(owner, CommandPayload.IssueOrder(units, order, queued = random.nextInt(4) == 0))
+    end commandsFor
+
+    val stepper: ParallelStepper[IO] = ParallelStepper[IO](shardSize = TestShardSize)
+    /** How many buildings, apart from the first two, were discovered by an opponent in the course of the battle. */
+    def battle(seed: Long): IO[Int] =
+      val random: Random = Random(seed)
+      (0 until 200)
+        .foldLeft(IO.pure((initialMatch, initialMatch, Set.empty[Int]))): (acc, _) =>
+          for
+            previous <- acc
+            (sequential, parallel, discoveries) = previous
+            commands: Vector[PlayerCommand] = commandsFor(sequential, random)
+            (expected, expectedEvents) = Simulation.step(sequential, commands, battleRules)
+            result <- stepper.step(parallel, commands, battleRules)
+          yield
+            assertEquals(result._1, expected, s"seed $seed, tick ${sequential.tick.value}")
+            assertEquals(result._2, expectedEvents)
+            val known: Iterator[Int] = expected.rememberedBuildings.valuesIterator.flatMap(_.keysIterator)
+            (expected, result._1, discoveries ++ known.filter(_ > 2))
+        .map(_._3.size)
+    end battle
+    (1L to 4L).toVector
+      .traverse(battle)
+      .map(discoveries => assert(discoveries.forall(_ >= 3), s"Too little was discovered: $discoveries"))
 
 end ParallelStepperSuite
