@@ -1065,6 +1065,17 @@ final class EconomySuite extends FunSuite:
       assertEquals(events.count(_.tag == GameEvent.CommandRejectedTag), 1)
       assertEquals(after.harvesters(5).stage.tag, HarvestStage.MovingToResourceTag)
 
+  test("a loaded worker that dies takes its cargo with it"):
+    val loaded: GameState = carrier(ResourceKind.Minerals)
+    assert(loaded.cargo.contains(5))
+    val kill: PlayerCommand =
+      PlayerCommand(loaded.tick, player1, CommandPayload.DebugDealDamage(CarrierId, Fixed.fromInt(1000)))
+    val (after, _) = Simulation.step(loaded, Vector(kill), rules)
+    assert(after.entityOf(CarrierId).isEmpty)
+    assert(after.cargo.isEmpty, s"Cargo left behind: ${after.cargo}")
+    assert(!after.harvesters.contains(5))
+    assertEquals(after.playerOf(player1).map(_.minerals), Some(0))
+
   test("a loaded worker still delivers its cargo when the patch it was sent to runs out"):
     val (minedOut, _) = Reducer.applyDeltas(
       orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Gather(EntityId(2))),
