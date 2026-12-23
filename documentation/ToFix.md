@@ -32,3 +32,15 @@ A command that is refused right away (no money, spot taken, no way to the site) 
 - Or make a unit inside a building first walk out by the nearest side, then follow the flow field as usual. `ConstructionPhase.nearestWayOut` already does this for builders at work.
 
 **Test to add:** Units starting at several points inside a building reach targets on all four sides of it.
+
+## A unit pushed by a neighbor can step too far
+
+**Problem:** A ground unit that is pushed by a neighbor can occasionally move farther in one tick than its speed allows.
+
+**Seen with:** Seed `-4202897048686762` in `PathingPropertySuite`: a unit with a step of 0.2 tiles per tick moved 0.211 tiles.
+
+**Likely cause** (from reading the code, not confirmed by debugging): `MovementPhase` adds the push of the neighbors to the direction toward the goal and calls `Vec2.normalized`. When the two almost cancel out, the sum is very short. Its squared length then has only a few significant bits left in `Fixed`, so the computed length is too small and the result is longer than 1. For a sum shorter than about 1/256 the squared length can even become 0, and the unit does not move at all.
+
+**Possible fix:** Scale short vectors up in `Vec2.normalized` before computing the length, which does not change their direction. This changes the movement of units slightly, so tests with exact positions may need new values.
+
+**Test to add:** `Vec2.normalized` returns a length close to 1 for very short vectors in all directions. Then lower the limit in the `PathingPropertySuite` test "no unit ever walks into a wall or building, or jumps", which allows 1.5 times the normal step because of this problem.
