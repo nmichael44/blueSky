@@ -398,6 +398,9 @@ object GlClient:
             val act: CardAction.CancelProduction = action.asInstanceOf[CardAction.CancelProduction]
             val payload: CommandPayload = CommandPayload.CancelProduction(act.buildingId, act.queueIndex)
             submitCommand(PlayerCommand(state.tick, controlledPlayer, payload))
+          case CardAction.CancelConstructionTag =>
+            val buildingId: EntityId = action.asInstanceOf[CardAction.CancelConstruction].buildingId
+            submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.CancelConstruction(buildingId)))
           case other =>
             throw IllegalStateException(s"Unhandled CardAction tag: $other")
         syncCursorShape()
@@ -474,7 +477,7 @@ object GlClient:
                         else showToast(FogToggleDisabledMessage)
                       case UiKey.EscapeTag =>
                         if armedTargetOrder.isEmpty && pendingBuildKind.isEmpty then
-                          // Nothing to back out of: ESC falls through to the card (e.g. cancel last production).
+                          // Nothing to back out of: ESC falls through to the card (e.g. cancel production).
                           val (_, cardButtons) =
                             CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
                           cardButtons

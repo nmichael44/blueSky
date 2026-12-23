@@ -1,6 +1,7 @@
 package bluesky.ui
 
 import bluesky.core.model.*
+import bluesky.core.sim.CommandPhase
 
 /** Action triggered by clicking a Command Card button or pressing its hotkey. */
 enum CardAction(val tag: Int) derives CanEqual:
@@ -12,6 +13,7 @@ enum CardAction(val tag: Int) derives CanEqual:
   case HoldPositionSelected extends CardAction(CardAction.HoldPositionSelectedTag)
   case ArmPatrol extends CardAction(CardAction.ArmPatrolTag)
   case CancelProduction(buildingId: EntityId, queueIndex: Int) extends CardAction(CardAction.CancelProductionTag)
+  case CancelConstruction(buildingId: EntityId) extends CardAction(CardAction.CancelConstructionTag)
 end CardAction
 
 object CardAction:
@@ -23,6 +25,7 @@ object CardAction:
   inline val HoldPositionSelectedTag = 5
   inline val ArmPatrolTag = 6
   inline val CancelProductionTag = 7
+  inline val CancelConstructionTag = 8
 end CardAction
 
 /** Single button displayed in the bottom-right RTS Command Card HUD. */
@@ -233,9 +236,21 @@ object CommandCard:
                 ("Worker (Build)", buildButtons :+ attackMoveBtn :+ stopBtn)
 
               case None =>
-                val bName: String = selectedOwned.head._3.name
-                val constructing: Boolean = state.underConstruction.contains(selectedOwned.head._1.value)
-                (if constructing then s"$bName (Building...)" else bName, Vector.empty)
+                selectedOwned.find((id, _, _) => state.underConstruction.contains(id.value)) match
+                  case Some((buildingId, _, bSpec)) =>
+                    val (refundMinerals, refundGas) = CommandPhase.constructionRefund(bSpec)
+                    val cancelBtn: CardButton = CardButton(
+                      hotkey = UiKey.Escape,
+                      hotkeyLabel = UiKey.Escape.label,
+                      title = "Cancel",
+                      costLabel = s"+${formatCost(refundMinerals, refundGas)}",
+                      statusNote = None,
+                      enabled = true,
+                      action = CardAction.CancelConstruction(buildingId),
+                    )
+                    (s"${bSpec.name} (Building...)", Vector(cancelBtn))
+                  case None =>
+                    (selectedOwned.head._3.name, Vector.empty)
   end buttonsFor
 
   /** Returns `true` if `(screenX, screenY)` lies inside the Command Card panel bounds. */

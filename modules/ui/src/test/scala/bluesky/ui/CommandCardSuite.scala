@@ -250,4 +250,26 @@ final class CommandCardSuite extends FunSuite:
     assert(cancelBtn.enabled)
     assertEquals(cancelBtn.action, CardAction.CancelProduction(barracksId, 1))
 
+  test("a building under construction shows an ESC Cancel button with its 80% refund"):
+    val empty: GameState = GameState.initial(
+      1L,
+      Vector(PlayerState(player1, minerals = 150, gas = 0, supplyUsed = 0, supplyCap = 20, buildingCount = 0)),
+    )
+    val workerId: EntityId = EntityId(1)
+    val barracksId: EntityId = EntityId(2)
+    val (withWorker, _) = Simulation.step(
+      empty,
+      Vector(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(4, 4)))),
+      rules,
+    )
+    val place: CommandPayload = CommandPayload.PlaceBuilding(workerId, barracksKind, TileCoord(10, 10))
+    val (building, _) = Simulation.step(withWorker, Vector(PlayerCommand(withWorker.tick, player1, place)), rules)
+
+    val (header, btns) = CommandCard.buttonsFor(building, rules, player1, Set(barracksId), None)
+    assertEquals(header, "Barracks (Building...)")
+    assertEquals(btns.map(_.action), Vector(CardAction.CancelConstruction(barracksId)))
+    assertEquals(btns.map(_.hotkey), Vector(UiKey.Escape))
+    assertEquals(btns.map(_.costLabel), Vector("+120M"))
+    assert(btns.forall(_.enabled))
+
 end CommandCardSuite
