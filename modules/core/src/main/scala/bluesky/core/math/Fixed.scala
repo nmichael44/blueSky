@@ -28,11 +28,11 @@ object Fixed:
   val MaxValue: Fixed = Long.MaxValue
   val MinValue: Fixed = Long.MinValue
 
-  def fromRaw(raw: Long): Fixed = raw
+  inline def fromRaw(raw: Long): Fixed = raw
 
-  def fromInt(value: Int): Fixed = value.toLong << FractionalBits
+  inline def fromInt(value: Int): Fixed = value.toLong << FractionalBits
 
-  def fromLong(value: Long): Fixed = value << FractionalBits
+  inline def fromLong(value: Long): Fixed = value << FractionalBits
 
   def fromRatio(numerator: Long, denominator: Long): Fixed =
     if denominator == 0L then throw ArithmeticException("Fixed.fromRatio: division by zero")
@@ -52,32 +52,32 @@ object Fixed:
   given Ordering[Fixed] = Ordering.Long
 
   extension (a: Fixed)
-    def raw: Long = a
+    inline def raw: Long = a
 
-    def +(b: Fixed): Fixed = a + b
-    def -(b: Fixed): Fixed = a - b
-    def unary_- : Fixed = -a
+    inline def +(b: Fixed): Fixed = a + b
+    inline def -(b: Fixed): Fixed = a - b
+    inline def unary_- : Fixed = -a
 
-    def *(b: Fixed): Fixed = mul(a, b)
+    inline def *(b: Fixed): Fixed = mul(a, b)
 
-    def /(b: Fixed): Fixed = div(a, b)
+    inline def /(b: Fixed): Fixed = div(a, b)
 
-    def divOption(b: Fixed): Option[Fixed] =
+    inline def divOption(b: Fixed): Option[Fixed] =
       if b == 0L then None else Some(div(a, b))
     end divOption
 
-    def <(b: Fixed): Boolean = a < b
-    def <=(b: Fixed): Boolean = a <= b
-    def >(b: Fixed): Boolean = a > b
-    def >=(b: Fixed): Boolean = a >= b
+    inline def <(b: Fixed): Boolean = a < b
+    inline def <=(b: Fixed): Boolean = a <= b
+    inline def >(b: Fixed): Boolean = a > b
+    inline def >=(b: Fixed): Boolean = a >= b
 
-    def abs: Fixed =
+    inline def abs: Fixed =
       if a < 0L then -a else a
     end abs
 
-    def isZero: Boolean = a == 0L
-    def isPositive: Boolean = a > 0L
-    def isNegative: Boolean = a < 0L
+    inline def isZero: Boolean = a == 0L
+    inline def isPositive: Boolean = a > 0L
+    inline def isNegative: Boolean = a < 0L
 
     def clamp(low: Fixed, high: Fixed): Fixed =
       if a < low then low
@@ -85,7 +85,7 @@ object Fixed:
       else a
     end clamp
 
-    def squared: Fixed = mul(a, a)
+    inline def squared: Fixed = mul(a, a)
 
     /** Deterministic fixed-point square root. Throws `IllegalArgumentException` for negative inputs. */
     def sqrt: Fixed =
@@ -96,10 +96,10 @@ object Fixed:
     end sqrt
 
     /** Truncates toward zero. */
-    def toInt: Int = (a / Scale).toInt
+    inline def toInt: Int = (a / Scale).toInt
 
     /** Truncates toward negative infinity (floor). */
-    def floorInt: Int = (a >> FractionalBits).toInt
+    inline def floorInt: Int = (a >> FractionalBits).toInt
 
     /** Rounds toward positive infinity (ceil). */
     def ceilInt: Int =
@@ -109,13 +109,13 @@ object Fixed:
     end ceilInt
 
     /** Rounds to nearest integer (half up). */
-    def roundInt: Int = ((a + Half) >> FractionalBits).toInt
+    inline def roundInt: Int = ((a + (Scale >>> 1)) >> FractionalBits).toInt
 
     /** For rendering and debugging display ONLY — never use inside simulation logic. */
-    def toDouble: Double = a.toDouble / ScaleDouble
+    inline def toDouble: Double = a.toDouble / ScaleDouble
 
     /** For 32-bit GPU rendering ONLY — never use inside simulation logic. */
-    def toFloat: Float = a.toFloat / ScaleFloat
+    inline def toFloat: Float = a.toFloat / ScaleFloat
   end extension
 
   private def mul(a: Long, b: Long): Long =
