@@ -87,7 +87,8 @@ final case class Camera(
   /** Clamps zoom and focus so the view stays on the map.
     *
     * The visible ground is a trapezoid, wider at the top. Clamping by its narrow bottom edge keeps every map tile
-    * reachable, at the cost of some empty space beside the map's edge in the upper corners.
+    * reachable, at the cost of some empty space beside the map's edge in the upper corners. The view may also go
+    * slightly past the northern edge, so that the HUD bar does not cover units and buildings standing there.
     */
   def clampedToMap(mapWidth: Int, mapHeight: Int): Camera =
     val unit: Camera = Camera(0.0, 0.0, 1.0, viewport)
@@ -98,7 +99,11 @@ final case class Camera(
     val scale: Double = Math.clamp(math.max(pixelsPerTile, minFillScale), MinPixelsPerTile, MaxPixelsPerTile)
 
     val halfWidth: Double = eastAtUnitScale / scale
-    val north: Double = -northAtUnitScale / scale
+    // A body at the northern edge is drawn above its ground point, as if it stood this much further north.
+    val topRaySlope: Double = (centerY - viewport.topInsetPx) / focalPx
+    val headroom: Double =
+      NorthHeadroomTiles * (CosPitch + topRaySlope * SinPitch) / (SinPitch - topRaySlope * CosPitch)
+    val north: Double = -northAtUnitScale / scale - headroom
     val south: Double = southAtUnitScale / scale
     copy(
       focusX = clampOrCenter(focusX, halfWidth, mapWidth.toDouble - halfWidth),
@@ -152,6 +157,8 @@ object Camera:
 
   private inline val PitchDegrees = 56.0
   private inline val VerticalFovDegrees = 35.0
+  // As tall as the tallest building (see `BodyHeight`)
+  private inline val NorthHeadroomTiles = 2.0
   private inline val MinDepth = 1e-3
   private inline val MinRaySlope = 1e-3
   // Depth range as fractions of the eye-to-focus distance

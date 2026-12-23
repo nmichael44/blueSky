@@ -8,6 +8,7 @@ final class CameraSuite extends FunSuite:
   private inline val PixelTolerance = 1e-2
   private inline val MapWidth = 80
   private inline val MapHeight = 56
+  private inline val MaxNorthOverscroll = 3.0
 
   private val viewport: Viewport = Viewport(1280.0, 820.0, 40.0)
   private val cam: Camera = Camera(focusX = 40.0, focusY = 28.0, pixelsPerTile = 44.0, viewport = viewport)
@@ -63,7 +64,7 @@ final class CameraSuite extends FunSuite:
     assertEqualsDouble(x, grabbedX, Tolerance)
     assertEqualsDouble(y, grabbedY, Tolerance)
 
-  test("clampedToMap keeps the view on the map at every zoom, while map corners stay reachable"):
+  test("clampedToMap keeps the view close to the map at every zoom, while map corners stay reachable"):
     for scale <- Vector(5.0, 20.0, 44.0, 140.0) do
       val northWest: Camera =
         cam.copy(focusX = -100.0, focusY = -100.0, pixelsPerTile = scale).clampedToMap(MapWidth, MapHeight)
@@ -72,10 +73,17 @@ final class CameraSuite extends FunSuite:
       val top: (Double, Double) = northWest.groundFootprint(0)
       val bottomLeft: (Double, Double) = northWest.groundFootprint(3)
       val bottomRight: (Double, Double) = southEast.groundFootprint(2)
-      assert(top._2 >= -Tolerance, s"scale $scale shows space north of the map")
+      assert(top._2 >= -MaxNorthOverscroll, s"scale $scale shows too much space north of the map")
       assert(bottomRight._2 <= MapHeight + Tolerance, s"scale $scale shows space south of the map")
       assert(top._1 <= Tolerance && bottomLeft._1 <= Tolerance, s"scale $scale hides the west edge")
       assert(bottomRight._1 >= MapWidth - Tolerance, s"scale $scale hides the east edge")
+
+  test("the HUD bar does not cover units and buildings at the northern edge of the map"):
+    for scale <- Vector(20.0, 44.0, 140.0) do
+      val north: Camera =
+        cam.copy(focusX = 40.0, focusY = -100.0, pixelsPerTile = scale).clampedToMap(MapWidth, MapHeight)
+      val highest: ScreenPoint = north.project(40.0, 0.0, 2.0)
+      assert(highest.y >= viewport.topInsetPx - Tolerance, s"Covered at scale $scale: ${highest.y}")
 
   test("clampedToMap zooms in on a wide window so the map still fills it"):
     val wide: Camera = Camera(40.0, 28.0, 10.0, Viewport(2560.0, 1080.0, 40.0)).clampedToMap(MapWidth, MapHeight)
