@@ -4,7 +4,7 @@ import bluesky.core.model.{ EntityId, GameState, PlayerId }
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.{ Camera, HeadingCache, SpriteKind, Viewport }
+import bluesky.ui.{ Camera, HeadingCache, Rotation, SpriteKind, Viewport }
 import java.nio.FloatBuffer
 import munit.FunSuite
 
@@ -53,7 +53,8 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       .foreach((actual, expected) => assertEqualsDouble(actual.toDouble, expected, Tol))
 
     val models: ModelBatches = new ModelBatches()
-    models.push(ModelLibrary.Marine, 0f, 0f, 0f, 1f, TeamColor(0f, 0f, 0f), 1f, quarterTurn, -quarterTurn, 0.5f)
+    val black: TeamColor = TeamColor(0f, 0f, 0f)
+    models.push(ModelLibrary.Marine, 0f, 0f, 0f, 1f, black, 1f, Rotation(0f, 1f), Rotation(0f, -1f), 0.5f)
     val packedModel: Vector[Float] = (8 to 12).toVector.map(models.batchFor(ModelLibrary.Marine).rawFloatAt)
     packedModel
       .zip(Vector(0.0, 1.0, 0.0, -1.0, 0.5))
