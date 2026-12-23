@@ -1714,5 +1714,44 @@
       "visionGrid": 0.1722,
       "total": 2.8008
     }
+  },
+  {
+    "sha": "e671736829d1b82d355d2d02e3ee6197a03f8c6e",
+    "shortSha": "e671736",
+    "date": "2026-12-23T21:02:09+02:00",
+    "message": "feat: remember enemy buildings and find paths by what a player knows (#99)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 534,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "6712690338981859575",
+    "sequential": {
+      "avgMs": 2.9253,
+      "p50Ms": 2.5332,
+      "p95Ms": 5.1684,
+      "p99Ms": 11.7944,
+      "maxMs": 13.4013
+    },
+    "parallel": {
+      "avgMs": 2.2293,
+      "p50Ms": 1.7441,
+      "p95Ms": 4.2709,
+      "p99Ms": 7.4611,
+      "maxMs": 8.0045
+    },
+    "phasesMs": {
+      "command": 0.049,
+      "economy": 0.0824,
+      "flowFields": 0.3845,
+      "movement": 1.8982,
+      "combat": 0.1556,
+      "resolution": 0.0147,
+      "spatialGrid": 0.0419,
+      "visionGrid": 0.1685,
+      "total": 2.7947
+    }
   }
 ]
