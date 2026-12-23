@@ -8,25 +8,19 @@ import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Pure, deterministic 64-bit hashing for `GameState` (desync detection) and `GameRules` (match handshake).
   *
-  * Uses FNV-1a 64-bit accumulation over strict ascending `IntMap` / `BitSet` order with a SplitMix64 finalizer.
+  * Mixes in one whole value at a time, in strict ascending `IntMap` / `BitSet` order, with a SplitMix64 finalizer.
   * Local mutation is strictly confined to the private `Hasher` inside `compute` / `rulesHash`.
   */
 object StateHash:
-  private inline val FnvOffsetBasis = 0xcbf29ce484222325L
-  private inline val FnvPrime = 0x100000001b3L
+  private inline val InitialHash = 0xcbf29ce484222325L
+  private inline val FoldShift = 32
   private inline val MixShift1 = 30
   private inline val MixShift2 = 27
   private inline val MixShift3 = 31
   private inline val MixMul1 = 0xbf58476d1ce4e5b9L
   private inline val MixMul2 = 0x94d049bb133111ebL
-  private inline val ByteMask = 0xffL
-  private inline val BitsPerByte = 8
-  private inline val BytesPerInt = 4
-  private inline val BytesPerLong = 8
   private inline val NoneTag = 0
   private inline val SomeTag = 1
-  private inline val FalseTag = 0
-  private inline val TrueTag = 1
   private inline val SectionPlayers = 1
   private inline val SectionEntities = 2
   private inline val SectionVitals = 3
@@ -207,36 +201,25 @@ object StateHash:
   end rulesHash
 
   private final class Hasher:
-    private var acc: Long = FnvOffsetBasis
+    private var acc: Long = InitialHash
 
-    private def feedByte(b: Long): Unit =
-      acc = (acc ^ (b & ByteMask)) * FnvPrime
-    end feedByte
+    def int(value: Int): Unit = long(value.toLong)
 
-    def int(value: Int): Unit =
-      var i: Int = 0
-      while i < BytesPerInt do
-        feedByte((value >>> (i * BitsPerByte)).toLong)
-        i += 1
-    end int
-
+    // The multiplication only carries changes to higher bits, so the high half is folded back into the low half.
     def long(value: Long): Unit =
-      var i: Int = 0
-      while i < BytesPerLong do
-        feedByte(value >>> (i * BitsPerByte))
-        i += 1
+      val mixed: Long = (acc ^ value) * MixMul1
+      acc = mixed ^ (mixed >>> FoldShift)
     end long
 
     def bool(value: Boolean): Unit =
-      int(if value then TrueTag else FalseTag)
+      int(if value then 1 else 0)
     end bool
 
     def string(value: String): Unit =
-      val bytes: Array[Byte] = value.getBytes(java.nio.charset.StandardCharsets.UTF_8).nn
-      int(bytes.length)
+      int(value.length)
       var i: Int = 0
-      while i < bytes.length do
-        feedByte(bytes(i).toLong)
+      while i < value.length do
+        int(value.charAt(i).toInt)
         i += 1
     end string
 

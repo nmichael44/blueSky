@@ -273,7 +273,7 @@ sequenceDiagram
 - **Natural Lockstep Stalls:** Because `SimulationEngine[F]` calls `commandSource.commandsForTick(prev.tick)` every tick, if `TurnBundle(T)` has not yet arrived (e.g., due to a TCP retransmit or lagging peer), `NetworkCommandSource[F]` semantically suspends the simulation fiber until `TurnBundle(T)` arrives—never skipping tick `T`—while the client keeps rendering at 60+ FPS and displays the current `NetworkStatus` (`Connected`, `WaitingForTurn`, `Desynced`, `Disconnected`).
 
 ### 7.4 Deterministic `StateHash` (`modules/core`)
-- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (e.g., FNV-1a / SplitMix-mixed) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `outcome`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `cargo`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
+- `StateHash.compute(state: GameState): Long` computes a pure, deterministic 64-bit hash (one multiply and shift per value, with a SplitMix64 finalizer) over `tick`, `rng`, `nextEntityId`, `obstacleVersion`, `outcome`, and all authoritative `IntMap` tables (`players`, `entities`, `vitals`, `velocities`, `orders`, `combat`, `harvesters`, `cargo`, `producers`, `underConstruction`, `resources`, `projectiles`, `dynamicBlocked`) in strict ascending key order.
 - Clients report `stateHash` every `hashIntervalTicks` (default `20` ticks = 1 second) inside `SubmitTurn`.
 
 ---
