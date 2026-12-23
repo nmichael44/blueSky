@@ -11,7 +11,7 @@ final class StressScenarioSuite extends CatsEffectSuite:
   private inline val One = 1
   private inline val SmokeTicks = 5
   // Long enough for a worker to walk to the first building site and finish the building
-  private inline val FullGameVerifyTicks = 300
+  private inline val FullGameVerifyTicks = 400
   private inline val MinExpectedActiveGoals = StressScenario.LaneCount * 2
 
   private def runTicks(initial: GameState, ticks: Int): (GameState, Vector[GameEvent]) =

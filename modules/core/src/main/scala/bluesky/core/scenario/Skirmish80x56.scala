@@ -59,11 +59,11 @@ object Skirmish80x56 extends Scenario:
   private inline val MarineBuildTicks = 80
   private inline val ScoutBuildTicks = 100
   private inline val TankBuildTicks = 140
-  private inline val BaseBuildTicks = 200
-  private inline val BarracksBuildTicks = 120
-  private inline val DepotBuildTicks = 80
-  private inline val FactoryBuildTicks = 160
-  private inline val RefineryBuildTicks = 80
+  private inline val BaseBuildTicks = 360
+  private inline val BarracksBuildTicks = 240
+  private inline val DepotBuildTicks = 160
+  private inline val FactoryBuildTicks = 280
+  private inline val RefineryBuildTicks = 200
   private inline val BaseSupplyProvided = 40
   private inline val DepotSupplyProvided = 12
   private inline val BaseFootprint = 4
