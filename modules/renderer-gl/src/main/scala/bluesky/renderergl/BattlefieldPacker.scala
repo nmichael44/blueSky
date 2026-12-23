@@ -181,6 +181,7 @@ object BattlefieldPacker:
     selected: Set[EntityId],
     timeSeconds: Float,
   ): Unit =
+    // Shared by all buildings; only models with a turning part (the command base's radar) react to it
     val radarYaw: Rotation = Rotation.ofAngle(timeSeconds * RadarRadPerSec)
     state.entities.foreach: (rawId, base) =>
       val spec: UnitSpec = base.spec
