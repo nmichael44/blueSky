@@ -1,6 +1,7 @@
 package bluesky.core.world
 
 import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.math.HashCodes.HashPrime
 import bluesky.core.model.TileCoord
 
 enum TerrainKind(val tag: Int) derives CanEqual:
@@ -141,9 +142,7 @@ end StaticMap
 object StaticMap:
   private inline val MinCoord = 0
   private inline val CoordStep = 1
-  private inline val HashPrime = 31
   inline val DefaultArenaSize = 64
-
 
   def fromBuilder(width: Int, height: Int)(buildTile: (Int, Int) => Tile): StaticMap =
     require(width > MinCoord && height > MinCoord, s"Map dimensions must be positive: ${width}x$height")

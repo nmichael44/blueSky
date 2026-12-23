@@ -1,6 +1,7 @@
 package bluesky.core.world
 
 import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.math.HashCodes.HashPrime
 import bluesky.core.model.{ EntityBase, EntityId }
 import scala.collection.immutable.IntMap
 import scala.collection.mutable.ArrayBuffer
@@ -109,7 +110,6 @@ object SpatialGrid:
   inline val DefaultCellSize = 4
   private inline val ZeroIndex = 0
   private inline val IndexStep = 1
-  private inline val HashPrime = 31
   private inline val MaxEntityMarginTiles = 2
 
   private val MaxIndexedEntityMargin: Fixed = Fixed.fromInt(MaxEntityMarginTiles)

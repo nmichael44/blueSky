@@ -1,6 +1,7 @@
 package bluesky.core.world
 
 import bluesky.core.math.{ Fixed, Vec2 }
+import bluesky.core.math.HashCodes.HashPrime
 import bluesky.core.model.TileCoord
 import java.util.Arrays
 import scala.collection.immutable.BitSet
@@ -75,7 +76,6 @@ end FlowField
 object FlowField:
   private inline val ZeroCoord = 0
   private inline val StepOne = 1
-  private inline val HashPrime = 31
   private inline val OrthogonalCost = 10
   private inline val DiagonalCost = 14
   private inline val GoalCost = 0
