@@ -25,6 +25,9 @@ final case class Camera(
   private def centerX: Double = viewport.width * 0.5
   private def centerY: Double = (viewport.topInsetPx + viewport.height) * 0.5
 
+  /** World position of the viewer. */
+  def eye: (Double, Double, Double) = (focusX, focusY + distance * CosPitch, distance * SinPitch)
+
   /** Projects a world point at height `wz` to the screen. */
   def project(wx: Double, wy: Double, wz: Double): ScreenPoint =
     val south: Double = wy - focusY
@@ -140,6 +143,9 @@ final case class Camera(
 end Camera
 
 object Camera:
+  /** Height-to-width ratio of a flat ground circle as seen on screen. */
+  val GroundForeshortening: Double = math.sin(math.toRadians(PitchDegrees))
+
   inline val DefaultPixelsPerTile = 44.0
   inline val MinPixelsPerTile = 10.0
   inline val MaxPixelsPerTile = 140.0

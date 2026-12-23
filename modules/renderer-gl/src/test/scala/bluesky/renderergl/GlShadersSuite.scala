@@ -12,10 +12,14 @@ final class GlShadersSuite extends FunSuite:
       GlShaders.SpriteFrag,
       GlShaders.FogVert,
       GlShaders.FogFrag,
+      GlShaders.ModelVert,
+      GlShaders.ModelFrag,
+      GlShaders.ModelShadowFrag,
     )
     shaders.foreach: src =>
       assert(src.startsWith("#version 460 core"))
       assert(src.contains("void main()"))
+      assert(!src.contains("#include"), "includes are expanded")
 
     assert(GlShaders.SpriteFrag.contains("switch (shape)"))
     // Explicit locations/bindings must match the constants GlBattlefieldRenderer passes to glProgramUniform*.

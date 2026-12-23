@@ -120,7 +120,7 @@ object WorldPicking:
   end screenDistance
 
   private def projectBody(base: EntityBase, camera: Camera): ScreenPoint =
-    camera.project(base.transform.position.x.toDouble, base.transform.position.y.toDouble, 0.0)
+    camera.project(base.transform.position.x.toDouble, base.transform.position.y.toDouble, BodyHeight.center(base))
   end projectBody
   /** Converts a continuous world coordinate `Double` to 48.16 `Fixed`. */
   def doubleToFixed(value: Double): Fixed =

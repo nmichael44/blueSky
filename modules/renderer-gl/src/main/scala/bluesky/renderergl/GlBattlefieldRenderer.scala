@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 import org.lwjgl.opengl.GL46C.*
 import org.lwjgl.system.MemoryUtil
 
-/** OpenGL 4.6 Core GPU renderer drawing procedural terrain, batched SDF instances, and smooth Fog of War.
+/** OpenGL 4.6 Core GPU renderer drawing procedural terrain, 3D models with sun shadows, SDF overlays, and Fog of War.
   *
   * Uses Direct State Access throughout: objects are created with `glCreate*` and edited by name
   * (`glNamedBufferStorage`, `glTextureSubImage2D`, `glVertexArray*`, `glProgramUniform*`), so correctness never
@@ -24,15 +24,17 @@ final class GlBattlefieldRenderer private (
   instanceRing: InstanceRingBuffer,
   terrainTex: Int,
   fogTex: Int,
+  modelRenderer: GlModelRenderer,
 ):
   import GlBattlefieldRenderer.*
 
   private inline val UninitializedTick = -1L
   private inline val QuadIndexCount = 6
-  private inline val WorldBatchIndex = 0
+  private inline val GroundBatchIndex = 0
   private inline val OverlayBatchIndex = 1
   private inline val MinimapBatchIndex = 2
-  private inline val BatchesPerFrame = 3
+  private inline val FirstModelBatchIndex = 3
+  private inline val BatchesPerFrame = FirstModelBatchIndex + ModelLibrary.Count
 
   private val fogScratch: Array[Byte] = new Array[Byte](mapWidth * mapHeight)
   private val fogBuffer: ByteBuffer = MemoryUtil.memAlloc(mapWidth * mapHeight)
@@ -51,58 +53,87 @@ final class GlBattlefieldRenderer private (
       lastFogTick = tick
   end updateFogIfNeeded
 
-  /** Renders terrain, world-space instanced battlefield sprites, smooth Fog of War, overlays, and GPU minimap. */
+  /** Renders shadows, terrain, ground markings, Fog of War, 3D models, screen-space overlays and the minimap. */
   def renderFrame(
     fbWidth: Int,
     fbHeight: Int,
     camera: Camera,
-    worldBatch: InstanceBatch,
+    groundBatch: InstanceBatch,
+    models: ModelBatches,
     overlayBatch: InstanceBatch,
     minimapRect: MinimapRect,
     minimapBatch: InstanceBatch,
     fogEnabled: Boolean,
   ): Unit =
-    // Reset GL state modified by NanoVG on the previous frame
+    // Reset GL state modified by NanoVG or left by the previous frame
     glDisable(GL_STENCIL_TEST)
     glDisable(GL_CULL_FACE)
     glDisable(GL_DEPTH_TEST)
-
-    glViewport(0, 0, fbWidth, fbHeight)
-    glClearColor(0.04f, 0.05f, 0.07f, 1.0f)
-    glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
+    glDepthMask(true)
 
     val worldMatrix: Array[Float] = camera.viewProjection
+    val lightMatrix: Array[Float] = SunLight.viewProjection(camera.groundFootprint)
     val screenMatrix: Array[Float] = flatProjection(0.0, 0.0, 1.0, camera.viewport)
     val minimapMatrix: Array[Float] =
       flatProjection(minimapRect.mapX, minimapRect.mapY, minimapRect.pxPerTile, camera.viewport)
 
     // Stream every batch of this frame into its ring region (waits only if the GPU is behind), then attach the
     // ring's current buffer: it changes when the ring grows, and re-attaching costs one call.
-    frameBatches(WorldBatchIndex) = worldBatch
+    frameBatches(GroundBatchIndex) = groundBatch
     frameBatches(OverlayBatchIndex) = overlayBatch
     frameBatches(MinimapBatchIndex) = minimapBatch
+    var model: Int = 0
+    while model < ModelLibrary.Count do
+      frameBatches(FirstModelBatchIndex + model) = models.batchFor(model)
+      model += 1
     instanceRing.uploadFrame(frameBatches)
     glVertexArrayVertexBuffer(quadVao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
+    modelRenderer.attachInstances(instanceRing.vbo)
 
+    // Pass 1: model depths as seen from the sun
+    modelRenderer.renderShadows(lightMatrix, models, modelBaseInstance)
+
+    glViewport(0, 0, fbWidth, fbHeight)
+    glClearColor(0.04f, 0.05f, 0.07f, 1.0f)
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
     glBindVertexArray(quadVao)
 
-    // Pass 1: Procedural terrain with high-ground elevation shadows & ramps (1 quad)
+    // Pass 2: procedural terrain receiving those shadows (1 quad)
     glDisable(GL_BLEND)
+    glBindTextureUnit(ShadowTextureUnit, modelRenderer.shadowTexture)
+    glProgramUniformMatrix4fv(terrainProgram, LightMatrixLoc, false, lightMatrix)
+    glProgramUniform1f(terrainProgram, ShadowStrengthLoc, TerrainShadowStrength)
     drawMapQuad(terrainProgram, terrainTex, worldMatrix)
 
-    // Pass 2: Single-draw-call GPU-instanced SDF resources, buildings, units, bars, order lines & VFX
+    // Pass 3: flat ground markings (selection rings, order lines, placement tiles, blast waves)
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    drawInstancedBatch(worldBatch, WorldBatchIndex, worldMatrix)
+    drawInstancedBatch(groundBatch, GroundBatchIndex, worldMatrix)
 
-    // Pass 3: Smooth multi-tap GPU Fog of War shader
+    // Pass 4: Fog of War over the ground; models apply the same fog themselves
     if fogEnabled then drawMapQuad(fogProgram, fogTex, worldMatrix)
 
-    // Pass 4: Screen-space overlays (drag selection box & minimap dark backing)
+    // Pass 5: 3D models, the only pass that needs the depth buffer
+    modelRenderer.renderScene(
+      camera,
+      worldMatrix,
+      lightMatrix,
+      models,
+      modelBaseInstance,
+      fogTex,
+      fogEnabled,
+      mapWidth,
+      mapHeight,
+    )
+    glBindVertexArray(quadVao)
+    glEnable(GL_BLEND)
+
+    // Pass 6: screen-space overlays (health bars, shots, drag selection box, minimap dark backing)
     drawInstancedBatch(overlayBatch, OverlayBatchIndex, screenMatrix)
 
-    // Pass 5: GPU Minimap (reuses terrainTex + fogTex with minimap projection + instanced blips)
+    // Pass 7: GPU Minimap (reuses terrainTex + fogTex with minimap projection + instanced blips)
     glDisable(GL_BLEND)
+    glProgramUniform1f(terrainProgram, ShadowStrengthLoc, 0.0f)
     drawMapQuad(terrainProgram, terrainTex, minimapMatrix)
 
     glEnable(GL_BLEND)
@@ -115,6 +146,8 @@ final class GlBattlefieldRenderer private (
     // Fence after the last draw reading this frame's region, so the ring knows when it may be rewritten.
     instanceRing.endFrame()
   end renderFrame
+
+  private def modelBaseInstance(model: Int): Int = instanceRing.baseInstanceOf(FirstModelBatchIndex + model)
 
   /** Draws one map-sized quad (terrain or fog program) sampling `texture` with the given projection matrix. */
   private def drawMapQuad(program: Int, texture: Int, matrix: Array[Float]): Unit =
@@ -141,6 +174,7 @@ final class GlBattlefieldRenderer private (
     glDeleteProgram(fogProgram)
     glDeleteTextures(terrainTex)
     glDeleteTextures(fogTex)
+    modelRenderer.dispose()
     instanceRing.dispose()
     glDeleteBuffers(quadEbo)
     glDeleteBuffers(quadVbo)
@@ -162,6 +196,10 @@ object GlBattlefieldRenderer:
   // Explicit uniform locations / sampler bindings (match `layout(location|binding = N) uniform` in the shaders)
   private inline val MapSizeLoc = 0
   private inline val ViewProjLoc = 1
+  private inline val LightMatrixLoc = 2
+  private inline val ShadowStrengthLoc = 3
+  private inline val ShadowTextureUnit = 1
+  private inline val TerrainShadowStrength = 0.55f
   private inline val MapTextureUnit = 0
 
   private inline val CornerComponents = 2
@@ -230,6 +268,7 @@ object GlBattlefieldRenderer:
       instanceRing = instanceRing,
       terrainTex = terrainTex,
       fogTex = fogTex,
+      modelRenderer = GlModelRenderer.create(ModelLibrary.loadAll()),
     )
   end create
 

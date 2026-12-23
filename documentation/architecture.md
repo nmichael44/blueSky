@@ -313,7 +313,7 @@ blueSky/
     │                          # Camera, Interpolation, WorldPicking, CommandCard, Minimap, SelectionPanel,
     │                          # ControlGroups, HeadingCache, SpriteKind, UiKey (no LWJGL / GPU code).
     ├── renderer-gl/           # Depends on: core, engine, ui. LWJGL 3 (GLFW + OpenGL 4.6 Core + NanoVG) client:
-    │                          # DSA, persistent-mapped fenced instance ring, base-instance SDF sprites, terrain &
+    │                          # DSA, persistent-mapped fenced instance ring, instanced 3D models with sun shadows, terrain &
     │                          # fog shaders, GPU minimap, NanoVG HUD, opt-in KHR_debug output (--gl-debug).
     └── app/                   # Depends on: core, protocol, engine, ai, ui, renderer-gl.
                                # IOApp entry point: local skirmish, networked multiplayer, opt-in --replay-dir,
@@ -543,7 +543,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - [x] Ray picking: unproject the cursor to a world ray and intersect the ground plane at the terrain height (the flat plane until 7b, then the heightfield). `selectSingleAt`, `findEnemyAt` and `findResourceAt` use the picked ground point. Air units are picked by projected screen distance at their flight altitude.
 - [x] Box-select: project each candidate entity's interpolated world position to screen space and test it against the drag rectangle, as SC2 does. Today's world-space AABB is wrong under perspective.
 - [x] Camera clamping, WASD / edge-scroll / middle-drag panning and cursor-anchored zoom operate on the ground plane. The visible ground footprint (the frustum's intersection with the ground) is a trapezoid. It drives the map clamp and the minimap viewport outline.
-- [ ] Enable a depth buffer (comes with the 3D models in 7c: until then every sprite lies flat on the ground, so painter's order is enough). Units, buildings and resources stay as today's SDF shapes, drawn as ground-aligned decals or camera-facing billboards with proper depth, so the game stays playable before any models exist.
+- [x] Depth buffer, added together with the 3D models in 7c. Only the model pass uses it; ground markings and screen-space overlays rely on draw order.
 - [x] Tests: matrix round-trips (`project ∘ unproject`), ray / plane and ray / heightfield picking, footprint clamping at every zoom level, and box-select under perspective.
 
 #### 7b — Heightfield Terrain, Cliffs & Projected Fog of War (`renderer-gl`, `ui`)
@@ -553,11 +553,13 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - [ ] Fog of War moves into the terrain and model shaders as a projected texture over the same `R8` `VisionGrid` texture (uploaded only when the tick advances, as today). Shroud desaturates and darkens; unexplored is black.
 
 #### 7c — Asset Pipeline & Static 3D Models (`renderer-gl`)
-- [ ] glTF 2.0 loading (LWJGL's bundled Assimp binding, or a small dedicated glTF loader) into a single shared vertex / index arena, preserving the node hierarchy and named rigid parts so 7d can animate them. A `ModelRegistry` maps `SpriteKind` / `UnitKindId` to mesh, scale, pivot, flight altitude and selection-ring radius, and fails fast on missing assets as `SpriteKind` does today.
-- [ ] Instanced drawing grouped by mesh: per-instance model matrix (interpolated position, terrain height, `HeadingCache` facing) plus team color, with all meshes submitted in one `glMultiDrawElementsIndirect` call per pass through the existing persistently mapped `InstanceRingBuffer`.
-- [ ] Building construction progress (rising from the ground or a scaffold-to-final blend), resource nodes, and in-flight projectiles as models.
-- [ ] A style-test spike first: one generated tank and one base structure, rendered as Blender previews and then loaded in-game, to approve the art direction before generating the full roster.
-- [ ] Procedural Blender model scripts under `tools/assets/` for every building, mechanical unit, resource node and prop, plus CC0 packs for infantry and workers. Generated and third-party `.glb` files live under `renderer-gl` resources, and `ASSETS.md` records every third-party asset's license (see the art & asset strategy above).
+- [x] glTF 2.0 loading with a small dedicated loader (`ModelMesh`, `Json`) into a single shared vertex / index buffer. Materials are baked into the vertices, and one named part per model (`turret`, `radar`) can turn around its pivot; 7d extends this to more parts. `ModelLibrary` maps `SpriteKind` and `ResourceKind` to a model and fails at startup on missing assets; `ui.BodyHeight` holds flight altitude and body heights.
+- [x] Instanced drawing grouped by mesh: interpolated position, height, `HeadingCache` facing and team color per instance, through the persistently mapped `InstanceRingBuffer`. One `glDrawElementsInstancedBaseVertexBaseInstance` call per model and pass (at most 12); a single `glMultiDrawElementsIndirect` is only worth it with many more models.
+- [x] Building construction progress (the model grows from the ground up with a glowing edge) and resource nodes as models.
+- [ ] In-flight projectiles as models (still screen-space glows).
+- [x] A style-test spike first: one generated tank and one base structure, rendered as Blender previews and then loaded in-game, to approve the art direction before generating the full roster.
+- [x] Procedural Blender model scripts under `tools/assets/` for every current unit, building and resource node; the generated `.glb` files live under `renderer-gl` resources.
+- [ ] Props, and CC0 packs for infantry if skeletal animation needs them. `ASSETS.md` records every third-party asset's license (see the art & asset strategy above).
 
 #### 7d — Rigid-Part & Skeletal Animation (`renderer-gl`)
 - [ ] **Rigid-part animation first:** per-instance transforms for named model parts (turret yaw toward the current target, barrel recoil on `WeaponFired`, walker leg cycles scaled by speed, hover bob, rotating radar dishes and production-building details). This covers the machine-heavy first faction with no skeletons.
@@ -566,14 +568,15 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 - [ ] A renderer-owned remnant list so dying units play their death animation and leave short-lived corpses or wreckage after the entity has left `GameState`.
 
 #### 7e — Lighting, Shadows & Materials (`renderer-gl`)
-- [ ] A single-cascade shadow map fitted to the camera's ground footprint (the RTS camera rarely needs more cascades), with PCF filtering.
-- [ ] Metallic-roughness PBR-lite materials with a team-color mask, HDR rendering with tonemapping, SSAO, bloom, and MSAA (or FXAA / SMAA).
+- [x] A single-cascade shadow map fitted to the camera's ground footprint (the RTS camera rarely needs more cascades), with PCF filtering.
+- [x] Metallic-roughness PBR-lite materials with a team-color mask, tonemapped in the model shader.
+- [ ] HDR render target, SSAO, bloom, and MSAA (or FXAA / SMAA).
 - [ ] Quality presets (shadow resolution, SSAO, MSAA, render scale) exposed as CLI flags first, then in a settings menu.
 
 #### 7f — Decals, VFX & In-World Overlays (`renderer-gl`)
 - [ ] Projected decals for selection rings, the move / attack-move / patrol order markers, the building placement ghost with per-tile validity (already computed in `ui`), and scorch marks.
 - [ ] GPU particles for muzzle flashes, impacts, AoE splash, explosions, projectile trails and dust, all driven by `GameEvent`s and fog-filtered as today's combat VFX are.
-- [ ] Health / shield / progress bars as screen-space billboards anchored to projected model tops.
+- [x] Health / progress bars as screen-space billboards anchored to projected model tops.
 
 #### 7g — Performance Budget & Polish (`renderer-gl`)
 - [ ] Frustum culling (on the CPU over the interpolated snapshot, or GPU-driven), mesh LODs by camera distance, and GPU timer queries in a `--gl-debug` overlay.

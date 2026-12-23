@@ -1,8 +1,13 @@
 #version 460 core
 in vec2 vWorldPos;
 layout(binding = 0) uniform sampler2D uTerrainTex;
+layout(binding = 1) uniform sampler2DShadow uShadowMap;
 layout(location = 0) uniform vec2 uMapSize;
+layout(location = 2) uniform mat4 uLightViewProj;
+layout(location = 3) uniform float uShadowStrength; // 0 for the minimap
 out vec4 FragColor;
+
+#include "shadow_sample.glsl"
 
 vec4 sampleTile(ivec2 tc) {
   ivec2 clamped = clamp(tc, ivec2(0), ivec2(uMapSize) - ivec2(1));
@@ -58,6 +63,11 @@ void main() {
   vec2 gridLine = 1.0 - smoothstep(vec2(0.0), fw * 1.25, gridDist);
   float gridAlpha = max(gridLine.x, gridLine.y) * 0.14;
   col = mix(col, vec3(0.32, 0.40, 0.52), gridAlpha);
+
+  if (uShadowStrength > 0.0) {
+    float sun = sunVisibility(uShadowMap, uLightViewProj * vec4(vWorldPos, 0.0, 1.0));
+    col *= mix(1.0 - uShadowStrength, 1.0, sun);
+  }
 
   FragColor = vec4(col, 1.0);
 }

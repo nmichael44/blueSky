@@ -45,6 +45,8 @@ object GlClient:
   private inline val OpenGlMinorVersion = 6
   private inline val MsaaSamples = 4
   private inline val StencilBits = 8
+  private inline val DefaultShotHeight = 0.6f
+  private inline val ShotAboveCenter = 0.25f
   private inline val DragBoxOutlinePx = 2.0f
   private inline val FogToggleDisabledMessage = "Fog toggle is disabled in multiplayer"
 
@@ -197,8 +199,9 @@ object GlClient:
       val hudRenderer: GlHudRenderer = GlHudRenderer.create()
       hudRendererOpt = Some(hudRenderer)
 
-      val worldBatch: InstanceBatch = new InstanceBatch()
-      val overlayBatch: InstanceBatch = new InstanceBatch(16)
+      val groundBatch: InstanceBatch = new InstanceBatch()
+      val models: ModelBatches = new ModelBatches()
+      val overlayBatch: InstanceBatch = new InstanceBatch(256)
       val minimapBatch: InstanceBatch = new InstanceBatch(256)
       val pressedKeys = scala.collection.mutable.HashSet.empty[Int]
       val headings: HeadingCache = new HeadingCache()
@@ -744,7 +747,7 @@ object GlClient:
 
         // Drain combat VFX & feedback toast events
         val (nextTracers, nextSplashes, nextToast) =
-          drainVfxEvents(vfxEvents, tracers, splashes, toastState, controlledPlayer, nowNanos)
+          drainVfxEvents(vfxEvents, tracers, splashes, toastState, state, controlledPlayer, nowNanos)
         tracers = nextTracers
         splashes = nextSplashes
         toastState = nextToast.filter(_._2 > nowNanos)
@@ -760,8 +763,12 @@ object GlClient:
         val cursorWorld: (Double, Double) = camera.screenToWorld(cursorScreen._1, cursorScreen._2)
         val mmRect: MinimapRect = Minimap.layoutFor(vw, vh, rules.map.width, rules.map.height)
 
+        overlayBatch.clear()
         BattlefieldPacker.pack(
-          batch = worldBatch,
+          ground = groundBatch,
+          models = models,
+          overlay = overlayBatch,
+          camera = camera,
           frame = frame,
           rules = rules,
           spriteKinds = spriteKinds,
@@ -778,7 +785,6 @@ object GlClient:
           headings = headings,
         )
 
-        overlayBatch.clear()
         // Minimap dark frame backing
         overlayBatch.push(
           (mmRect.panelX + mmRect.panelW * 0.5).toFloat,
@@ -832,7 +838,8 @@ object GlClient:
           fbW,
           fbH,
           camera,
-          worldBatch,
+          groundBatch,
+          models,
           overlayBatch,
           mmRect,
           minimapBatch,
@@ -938,6 +945,7 @@ object GlClient:
     currentTracers: Vector[GlTracer],
     currentSplashes: Vector[GlSplash],
     currentToast: Option[(String, Long)],
+    state: GameState,
     controlledPlayer: PlayerId,
     nowNanos: Long,
   ): (Vector[GlTracer], Vector[GlSplash], Option[(String, Long)]) =
@@ -953,8 +961,10 @@ object GlClient:
           tracers = tracers :+ GlTracer(
             wf.from.x.toFloat,
             wf.from.y.toFloat,
+            shotHeight(state, wf.attackerId),
             wf.to.x.toFloat,
             wf.to.y.toFloat,
+            shotHeight(state, wf.targetId),
             nowNanos + TracerLifetimeNanos,
           )
         case GameEvent.ProjectileImpactedTag =>
@@ -989,6 +999,11 @@ object GlClient:
       polled = vfxEvents.poll()
     (tracers, splashes, toast)
   end drainVfxEvents
+
+  /** Where a shot leaves or hits `id`; the entity may already be gone when its event is drawn. */
+  private def shotHeight(state: GameState, id: EntityId): Float =
+    state.entityOf(id).fold(DefaultShotHeight)(BodyHeight.center(_).toFloat + ShotAboveCenter)
+  end shotHeight
 
   private def formatWindowTitle(
     baseTitle: String,

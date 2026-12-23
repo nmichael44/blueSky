@@ -3,6 +3,7 @@ package bluesky.renderergl
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import org.lwjgl.opengl.GL46C.*
+import scala.util.matching.Regex
 
 /** Loads and compiles OpenGL 4.60 Core GLSL shaders from classpath resources under `shaders/`. */
 object GlShaders:
@@ -11,6 +12,10 @@ object GlShaders:
   private inline val SpriteVertPath = "/shaders/sprite.vert"
   private inline val SpriteFragPath = "/shaders/sprite.frag"
   private inline val FogFragPath = "/shaders/fog.frag"
+  private inline val ModelVertPath = "/shaders/model.vert"
+  private inline val ModelFragPath = "/shaders/model.frag"
+  private inline val ModelShadowFragPath = "/shaders/model_shadow.frag"
+  private val IncludeLine: Regex = """(?m)^#include "([^"]+)"$""".r
 
   val TerrainVert: String = loadResource(TerrainVertPath)
   val TerrainFrag: String = loadResource(TerrainFragPath)
@@ -18,6 +23,9 @@ object GlShaders:
   val SpriteFrag: String = loadResource(SpriteFragPath)
   val FogVert: String = TerrainVert
   val FogFrag: String = loadResource(FogFragPath)
+  val ModelVert: String = loadResource(ModelVertPath)
+  val ModelFrag: String = loadResource(ModelFragPath)
+  val ModelShadowFrag: String = loadResource(ModelShadowFragPath)
 
   /** Compiles vertex + fragment sources into a linked OpenGL 4.6 program, failing fast on shader errors. */
   def compileProgram(vertexSrc: String, fragmentSrc: String, label: String): Int =
@@ -36,11 +44,14 @@ object GlShaders:
     program
   end compileProgram
 
+  /** Reads a shader and expands its `#include "file"` lines from the same folder (GLSL has no includes of its own). */
   private def loadResource(path: String): String =
     val stream: InputStream | Null = getClass.getResourceAsStream(path)
     if stream eq null then throw IllegalStateException(s"Missing shader resource: $path")
-    try new String(stream.readAllBytes(), StandardCharsets.UTF_8)
-    finally stream.close()
+    val source: String =
+      try new String(stream.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n").nn
+      finally stream.close()
+    IncludeLine.replaceAllIn(source, m => Regex.quoteReplacement(loadResource(s"/shaders/${m.group(1)}")))
   end loadResource
 
   private def compileStage(stage: Int, source: String, label: String): Int =

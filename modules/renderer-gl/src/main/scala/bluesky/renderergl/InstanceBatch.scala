@@ -1,8 +1,6 @@
 package bluesky.renderergl
 
-import bluesky.ui.SpriteKind
 import java.nio.FloatBuffer
-import scala.annotation.switch
 
 /** Reusable zero-GC CPU instance buffer packing `glDrawElementsInstanced` quads (12 floats / 48 bytes each).
   *
@@ -109,31 +107,7 @@ object InstanceBatch:
   inline val SolidRectShape = 0
   inline val RingShape = 1
   inline val LineBeamShape = 2
-  inline val MineralCrystalShape = 3
-  inline val GasGeyserShape = 4
-  inline val WorkerShape = 5
-  inline val MarineShape = 6
-  inline val ScoutShape = 7
-  inline val ArtilleryTankShape = 8
-  inline val CommandBaseShape = 9
-  inline val BarracksShape = 10
-  inline val SupplyDepotShape = 11
-  inline val FactoryShape = 12
-  inline val ProjectileShape = 13
-  inline val SoftShadowShape = 14
-  inline val HollowRectShape = 15
-
-  def shapeIdFor(kind: SpriteKind): Int =
-    (kind.tag: @switch) match
-      case SpriteKind.WorkerTag        => WorkerShape
-      case SpriteKind.MarineTag        => MarineShape
-      case SpriteKind.ScoutTag         => ScoutShape
-      case SpriteKind.ArtilleryTankTag => ArtilleryTankShape
-      case SpriteKind.CommandBaseTag   => CommandBaseShape
-      case SpriteKind.BarracksTag      => BarracksShape
-      case SpriteKind.SupplyDepotTag   => SupplyDepotShape
-      case SpriteKind.FactoryTag       => FactoryShape
-      case other                       => throw IllegalStateException(s"Unhandled SpriteKind tag: $other")
-  end shapeIdFor
+  inline val ProjectileShape = 3
+  inline val HollowRectShape = 4
 
 end InstanceBatch
