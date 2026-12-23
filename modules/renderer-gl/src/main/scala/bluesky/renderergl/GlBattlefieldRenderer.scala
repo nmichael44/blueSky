@@ -238,11 +238,23 @@ object GlBattlefieldRenderer:
     val sx: Double = 2.0 / viewport.width
     val sy: Double = -2.0 / viewport.height
     Array(
-      sx * scale, 0.0, 0.0, 0.0,
-      0.0, sy * scale, 0.0, 0.0,
-      0.0, 0.0, 1.0, 0.0,
-      sx * leftPx - 1.0, sy * topPx + 1.0, 0.0, 1.0,
-    ).map(_.toFloat)
+      (sx * scale).toFloat,
+      0.0f,
+      0.0f,
+      0.0f,
+      0.0f,
+      (sy * scale).toFloat,
+      0.0f,
+      0.0f,
+      0.0f,
+      0.0f,
+      1.0f,
+      0.0f,
+      (sx * leftPx - 1.0).toFloat,
+      (sy * topPx + 1.0).toFloat,
+      0.0f,
+      1.0f,
+    )
   end flatProjection
 
   /** Declares per-instance `vec4` attribute `attrib` as the `vec4Index`-th vec4 of each 48-byte instance record. */

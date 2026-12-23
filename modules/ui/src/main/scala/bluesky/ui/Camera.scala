@@ -115,11 +115,23 @@ final case class Camera(
     val depthOffset: Double = -2.0 * far * near / (far - near)
     val wOffset: Double = distance + focusY * CosPitch
     IArray(
-      sx, 0.0, 0.0, 0.0,
-      0.0, -sy * SinPitch - shift * CosPitch, -depthScale * CosPitch, -CosPitch,
-      0.0, sy * CosPitch - shift * SinPitch, -depthScale * SinPitch, -SinPitch,
-      -sx * focusX, sy * SinPitch * focusY + shift * wOffset, depthScale * wOffset + depthOffset, wOffset,
-    ).map(_.toFloat)
+      sx.toFloat,
+      0.0f,
+      0.0f,
+      0.0f,
+      0.0f,
+      (-sy * SinPitch - shift * CosPitch).toFloat,
+      (-depthScale * CosPitch).toFloat,
+      (-CosPitch).toFloat,
+      0.0f,
+      (sy * CosPitch - shift * SinPitch).toFloat,
+      (-depthScale * SinPitch).toFloat,
+      (-SinPitch).toFloat,
+      (-sx * focusX).toFloat,
+      (sy * SinPitch * focusY + shift * wOffset).toFloat,
+      (depthScale * wOffset + depthOffset).toFloat,
+      wOffset.toFloat,
+    )
   end viewProjection
 
 end Camera
