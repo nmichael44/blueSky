@@ -4,49 +4,72 @@ import bluesky.core.math.Vec2
 import bluesky.core.model.*
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.{ CommandCard, FogFilter, HeadingCache, Interpolation, SpriteKind }
+import bluesky.ui.*
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
-/** Transient visual weapon tracer beam tracked in renderer-local state. */
-final case class GlTracer(fromX: Float, fromY: Float, toX: Float, toY: Float, expiresAtNanos: Long)
+/** Transient visual weapon tracer beam tracked in renderer-local state; heights are in tiles above the ground. */
+final case class GlTracer(
+  fromX: Float,
+  fromY: Float,
+  fromZ: Float,
+  toX: Float,
+  toY: Float,
+  toZ: Float,
+  expiresAtNanos: Long,
+)
 
 /** Transient visual AoE explosion ring tracked in renderer-local state. */
 final case class GlSplash(x: Float, y: Float, radiusTiles: Float, startedAtNanos: Long, expiresAtNanos: Long)
 
-/** Packs an entire `RenderFrame` (resources, buildings, units, bars, order lines, VFX) into one `InstanceBatch`. */
+/** Packs a `RenderFrame` for the GPU: 3D models, flat markings on the ground, and overlays placed in screen pixels.
+  *
+  * Overlays (health bars, shots) are projected with the camera on the CPU, so they face the viewer at any height.
+  */
 object BattlefieldPacker:
   private inline val SelectionExpandTiles = 0.14f
-  private inline val HpBarHeightTiles = 0.13f
-  private inline val HpBarOffsetTiles = 0.22f
-  private inline val ProgressBarOffsetTiles = 0.16f
+  private inline val BarHalfHeightPx = 2.6f
+  private inline val BarSpacingPx = 7.0f
+  private inline val UnitBarWidthPerRadius = 2.1f
+  private inline val BuildingBarWidthShare = 0.8f
   private inline val OrderLineThickness = 0.08f
   private inline val WaypointRadiusTiles = 0.14f
-  private inline val TracerThickness = 0.13f
+  private inline val TracerThicknessTiles = 0.09f
   private inline val ProjectileRadiusTiles = 0.24f
+  private inline val ProjectileHeight = 0.6
   private inline val MinResourceScale = 0.65f
   private inline val MaxResourceAmount = 1500.0f
-  private inline val GroundShadowScale = 1.05f
-  private inline val ConstructionAlpha = 0.62f
-  private inline val GhostAlpha = 0.55f
-  private inline val RingStrokeUnit = 0.18f
+  private inline val ResourceTurnPerId = 2.4f
+  private inline val GhostOpacity = 0.8f
+  private inline val PlacementTileAlpha = 0.32f
+  private inline val RingStrokeUnit = 0.14f
   private inline val RingStrokeSplash = 0.14f
-  private inline val BorderStrokeBuildingTiles = 0.09f
+  private inline val BorderStrokeBuildingTiles = 0.07f
+  private inline val RadarTurnsRadPerSec = 0.9f
+  private inline val FullyBuilt = 1.0f
+  // Worker cargo: a miniature resource model on the rear tray
+  private inline val CargoBackOffsetTiles = 0.15f
+  private inline val CargoHeight = 0.24f
+  private inline val MineralCargoScale = 0.24f
+  private inline val GasCargoScale = 0.17f
 
   private final case class Rgb(r: Float, g: Float, b: Float)
-  private final case class ShadowStyle(offsetX: Float, offsetY: Float, alpha: Float)
 
-  private val GroundShadow: ShadowStyle = ShadowStyle(0.10f, 0.12f, 0.44f)
-  private val AirShadow: ShadowStyle = ShadowStyle(0.32f, 0.38f, 0.32f)
-
-  private val Player1Color: Rgb = Rgb(0.25f, 0.77f, 1.0f)
-  private val Player2Color: Rgb = Rgb(1.0f, 0.36f, 0.36f)
-  private val NeutralColor: Rgb = Rgb(0.82f, 0.82f, 0.47f)
+  private val Player1Team: TeamColor = TeamColor(0.008f, 0.15f, 0.80f)
+  private val Player2Team: TeamColor = TeamColor(0.80f, 0.045f, 0.03f)
+  private val NeutralTeam: TeamColor = TeamColor(0.55f, 0.55f, 0.25f)
   private val PlacementOkColor: Rgb = Rgb(0.25f, 0.92f, 0.45f)
   private val PlacementBlockedColor: Rgb = Rgb(1.0f, 0.28f, 0.28f)
+  private val HealthColor: Rgb = Rgb(0.31f, 0.86f, 0.39f)
+  private val ConstructionColor: Rgb = Rgb(1.0f, 0.77f, 0.25f)
+  private val ProductionColor: Rgb = Rgb(0.31f, 0.82f, 1.0f)
 
+  /** Clears `ground` and `models` and packs them; appends to `overlay`, which the caller clears. */
   def pack(
-    batch: InstanceBatch,
+    ground: InstanceBatch,
+    models: ModelBatches,
+    overlay: InstanceBatch,
+    camera: Camera,
     frame: RenderFrame,
     rules: GameRules,
     spriteKinds: IntMap[SpriteKind],
@@ -62,16 +85,39 @@ object BattlefieldPacker:
     splashes: Vector[GlSplash],
     headings: HeadingCache,
   ): Unit =
-    batch.clear()
+    ground.clear()
+    models.clear()
     val state: GameState = frame.current
 
-    packResources(batch, state, timeSeconds)
-    packBuildings(batch, state, spriteKinds, controlledPlayer, visionOpt, selected, timeSeconds)
-    packPlacementPreview(batch, state, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorWorld, timeSeconds)
-    packOrderLines(batch, frame, controlledPlayer, visionOpt, alpha, selected, timeSeconds)
-    packUnits(batch, frame, spriteKinds, controlledPlayer, visionOpt, selected, alpha, timeSeconds, headings, false)
-    packUnits(batch, frame, spriteKinds, controlledPlayer, visionOpt, selected, alpha, timeSeconds, headings, true)
-    packCombatVfx(batch, frame, visionOpt, alpha, tracers, splashes, nowNanos, timeSeconds)
+    packResources(models, state)
+    packBuildings(
+      ground,
+      models,
+      overlay,
+      camera,
+      state,
+      spriteKinds,
+      controlledPlayer,
+      visionOpt,
+      selected,
+      timeSeconds,
+    )
+    packPlacementPreview(ground, models, state, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorWorld)
+    packOrderLines(ground, frame, controlledPlayer, visionOpt, alpha, selected, timeSeconds)
+    packUnits(
+      ground,
+      models,
+      overlay,
+      camera,
+      frame,
+      spriteKinds,
+      controlledPlayer,
+      visionOpt,
+      selected,
+      alpha,
+      headings,
+    )
+    packCombatVfx(ground, overlay, camera, frame, visionOpt, alpha, tracers, splashes, nowNanos, timeSeconds)
   end pack
 
   private def isVisibleTo(base: EntityBase, controlledPlayer: PlayerId, visionOpt: Option[VisionGrid]): Boolean =
@@ -80,69 +126,41 @@ object BattlefieldPacker:
       visionOpt.forall(v => v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
   end isVisibleTo
 
-  private def teamRgb(owner: PlayerId): Rgb =
+  private def teamColor(owner: PlayerId): TeamColor =
     owner.value match
-      case 1 => Player1Color
-      case 2 => Player2Color
-      case _ => NeutralColor
-  end teamRgb
+      case 1 => Player1Team
+      case 2 => Player2Team
+      case _ => NeutralTeam
+  end teamColor
 
-  private def packResources(batch: InstanceBatch, state: GameState, timeSeconds: Float): Unit =
+  /** Buildings have a front: player 2 starts in the east, so theirs faces west. */
+  private def buildingHeading(owner: PlayerId): Float =
+    if owner.value == 2 then math.Pi.toFloat else 0.0f
+  end buildingHeading
+
+  private def packResources(models: ModelBatches, state: GameState): Unit =
     state.resources.foreach: (rawId, resNode) =>
       state.entities.get(rawId).foreach: base =>
-        val wx: Float = base.transform.position.x.toFloat
-        val wy: Float = base.transform.position.y.toFloat
         val ratio: Float = Math.clamp(resNode.remaining.toFloat / MaxResourceAmount, 0.0f, 1.0f)
-        val scale: Float = MinResourceScale + (1.0f - MinResourceScale) * ratio
-        val r: Float = base.transform.radius.toFloat * scale
-        batch.push(
-          wx + GroundShadow.offsetX,
-          wy + GroundShadow.offsetY,
-          r * 1.1f,
-          r * 0.9f,
-          0.02f,
-          0.03f,
-          0.05f,
-          0.42f,
-          0.0f,
-          InstanceBatch.SoftShadowShape,
-          0.0f,
-          timeSeconds,
+        models.push(
+          model = ModelLibrary.modelForResource(resNode.kind, rawId),
+          x = base.transform.position.x.toFloat,
+          y = base.transform.position.y.toFloat,
+          z = 0.0f,
+          scale = MinResourceScale + (1.0f - MinResourceScale) * ratio,
+          team = NeutralTeam,
+          opacity = 1.0f,
+          heading = rawId * ResourceTurnPerId,
+          partYaw = 0.0f,
+          built = FullyBuilt,
         )
-        if resNode.kind.tag == ResourceKind.MineralsTag then
-          batch.push(
-            wx,
-            wy,
-            r * 1.15f,
-            r * 1.15f,
-            0.33f,
-            0.91f,
-            1.0f,
-            1.0f,
-            0.0f,
-            InstanceBatch.MineralCrystalShape,
-            ratio,
-            timeSeconds,
-          )
-        else
-          batch.push(
-            wx,
-            wy,
-            r * 1.15f,
-            r * 1.15f,
-            0.35f,
-            0.96f,
-            0.57f,
-            1.0f,
-            0.0f,
-            InstanceBatch.GasGeyserShape,
-            ratio,
-            timeSeconds,
-          )
   end packResources
 
   private def packBuildings(
-    batch: InstanceBatch,
+    ground: InstanceBatch,
+    models: ModelBatches,
+    overlay: InstanceBatch,
+    camera: Camera,
     state: GameState,
     spriteKinds: IntMap[SpriteKind],
     controlledPlayer: PlayerId,
@@ -153,36 +171,31 @@ object BattlefieldPacker:
     state.entities.foreach: (rawId, base) =>
       val spec: UnitSpec = base.spec
       if !spec.isResource && spec.isBuilding && isVisibleTo(base, controlledPlayer, visionOpt) then
-        val entityId: EntityId = EntityId(rawId)
         val wx: Float = base.transform.position.x.toFloat
         val wy: Float = base.transform.position.y.toFloat
+        val kind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
         val halfSide: Float = spec.footprintTiles.toFloat * 0.5f
-        val isSelected: Boolean = selected.contains(entityId)
-        val underBuild: Boolean = state.underConstruction.contains(rawId)
-        val team: Rgb = teamRgb(base.owner)
-        val shapeId: Int = InstanceBatch.shapeIdFor(SpriteKind.require(spriteKinds, base.kind))
-        val buildFlag: Float = if underBuild then 1.0f else 0.0f
-        val bodyAlpha: Float = if underBuild then ConstructionAlpha else 1.0f
+        val isSelected: Boolean = selected.contains(EntityId(rawId))
+        val built: Float = state.underConstruction.get(rawId) match
+          case Some(c) if c.totalTicks > 0 => 1.0f - c.ticksRemaining.toFloat / c.totalTicks.toFloat
+          case _                           => FullyBuilt
 
-        batch.push(
-          wx + halfSide * 0.1f,
-          wy + halfSide * 0.1f,
-          halfSide * 1.04f,
-          halfSide * 1.04f,
-          0.02f,
-          0.03f,
-          0.05f,
-          0.45f,
-          0.0f,
-          InstanceBatch.SolidRectShape,
-          0.0f,
-          timeSeconds,
+        models.push(
+          model = ModelLibrary.modelFor(kind),
+          x = wx,
+          y = wy,
+          z = 0.0f,
+          scale = 1.0f,
+          team = teamColor(base.owner),
+          opacity = 1.0f,
+          heading = buildingHeading(base.owner),
+          partYaw = if built < FullyBuilt then 0.0f else timeSeconds * RadarTurnsRadPerSec,
+          built = built,
         )
-        batch.push(wx, wy, halfSide, halfSide, team.r, team.g, team.b, bodyAlpha, 0.0f, shapeId, buildFlag, timeSeconds)
 
         if isSelected then
           val pad: Float = halfSide + SelectionExpandTiles
-          batch.push(
+          ground.push(
             wx,
             wy,
             pad,
@@ -197,71 +210,72 @@ object BattlefieldPacker:
             timeSeconds,
           )
 
+        val barWidth: Float = spec.footprintTiles.toFloat * BuildingBarWidthShare
+        val barAt: ScreenPoint = camera.project(wx.toDouble, wy.toDouble, BodyHeight.top(base, kind))
         state.vitals.get(rawId).foreach: vitals =>
           if vitals.hp < vitals.maxHp || isSelected then
-            val hpRatio: Float =
-              if vitals.maxHp.isPositive then vitals.hp.raw.toFloat / vitals.maxHp.raw.toFloat else 0.0f
-            packBar(batch, wx, wy - halfSide - HpBarOffsetTiles, halfSide * 2.0f, hpRatio, 0.31f, 0.86f, 0.39f)
+            packBar(overlay, barAt, 0, barWidth, hpRatio(vitals), HealthColor)
 
-        state.underConstruction.get(rawId).foreach: c =>
-          val pct: Float =
-            if c.totalTicks > 0 then 1.0f - (c.ticksRemaining.toFloat / c.totalTicks.toFloat) else 1.0f
-          packBar(batch, wx, wy + halfSide + ProgressBarOffsetTiles, halfSide * 2.0f, pct, 1.0f, 0.77f, 0.25f)
-
-        state.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
-          val pct: Float =
-            if item.totalTicks > 0 then 1.0f - (item.ticksRemaining.toFloat / item.totalTicks.toFloat) else 1.0f
-          packBar(batch, wx, wy + halfSide + ProgressBarOffsetTiles, halfSide * 2.0f, pct, 0.31f, 0.82f, 1.0f)
+        if built < FullyBuilt then packBar(overlay, barAt, 1, barWidth, built, ConstructionColor)
+        else
+          state.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
+            val done: Float =
+              if item.totalTicks > 0 then 1.0f - (item.ticksRemaining.toFloat / item.totalTicks.toFloat) else 1.0f
+            packBar(overlay, barAt, 1, barWidth, done, ProductionColor)
   end packBuildings
 
   private def packPlacementPreview(
-    batch: InstanceBatch,
+    ground: InstanceBatch,
+    models: ModelBatches,
     state: GameState,
     rules: GameRules,
     spriteKinds: IntMap[SpriteKind],
     controlledPlayer: PlayerId,
     pendingBuildKind: Option[UnitKindId],
     cursorWorld: (Double, Double),
-    timeSeconds: Float,
   ): Unit =
     pendingBuildKind.flatMap(rules.specOf).foreach: bSpec =>
       val anchor: TileCoord = CommandCard.placementAnchorFor(cursorWorld._1, cursorWorld._2, bSpec.footprintTiles)
       val fp: Int = bSpec.footprintTiles
-      val shapeId: Int = InstanceBatch.shapeIdFor(SpriteKind.require(spriteKinds, bSpec.kind))
-      val team: Rgb = teamRgb(controlledPlayer)
-      val cx: Float = anchor.x.toFloat + fp.toFloat * 0.5f
-      val cy: Float = anchor.y.toFloat + fp.toFloat * 0.5f
 
       var dy: Int = 0
       while dy < fp do
         val ty: Int = anchor.y + dy
-        val tileCy: Float = ty.toFloat + 0.5f
         var dx: Int = 0
         while dx < fp do
           val tx: Int = anchor.x + dx
           val ok: Boolean = rules.map.isBuildable(tx, ty) && !state.dynamicBlocked.contains(rules.map.indexOf(tx, ty))
           val col: Rgb = if ok then PlacementOkColor else PlacementBlockedColor
-          batch.push(
+          ground.push(
             tx.toFloat + 0.5f,
-            tileCy,
+            ty.toFloat + 0.5f,
             0.47f,
             0.47f,
             col.r,
             col.g,
             col.b,
-            0.35f,
+            PlacementTileAlpha,
             0.0f,
             InstanceBatch.SolidRectShape,
             0.0f,
-            timeSeconds,
+            0.0f,
           )
           dx += 1
         dy += 1
 
-      val halfFp: Float = fp.toFloat * 0.5f
-      batch.push(cx, cy, halfFp, halfFp, team.r, team.g, team.b, GhostAlpha, 0.0f, shapeId, 1.0f, timeSeconds)
+      models.push(
+        model = ModelLibrary.modelFor(SpriteKind.require(spriteKinds, bSpec.kind)),
+        x = anchor.x.toFloat + fp.toFloat * 0.5f,
+        y = anchor.y.toFloat + fp.toFloat * 0.5f,
+        z = 0.0f,
+        scale = 1.0f,
+        team = teamColor(controlledPlayer),
+        opacity = GhostOpacity,
+        heading = buildingHeading(controlledPlayer),
+        partYaw = 0.0f,
+        built = FullyBuilt,
+      )
   end packPlacementPreview
-
   private def packOrderLines(
     batch: InstanceBatch,
     frame: RenderFrame,
@@ -358,74 +372,114 @@ object BattlefieldPacker:
   end packOrderLines
 
   private def packUnits(
-    batch: InstanceBatch,
+    ground: InstanceBatch,
+    models: ModelBatches,
+    overlay: InstanceBatch,
+    camera: Camera,
     frame: RenderFrame,
     spriteKinds: IntMap[SpriteKind],
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
     selected: Set[EntityId],
     alpha: Double,
-    timeSeconds: Float,
     headings: HeadingCache,
-    airLayer: Boolean,
   ): Unit =
     val state: GameState = frame.current
-    val shadow: ShadowStyle = if airLayer then AirShadow else GroundShadow
     state.entities.foreach: (rawId, base) =>
       val spec: UnitSpec = base.spec
-      val isAir: Boolean = spec.layer == MovementLayer.Air
-      if !spec.isResource && !spec.isBuilding && isAir == airLayer && isVisibleTo(base, controlledPlayer, visionOpt)
-      then
-        val entityId: EntityId = EntityId(rawId)
+      if !spec.isResource && !spec.isBuilding && isVisibleTo(base, controlledPlayer, visionOpt) then
         val (wxD, wyD) = Interpolation.interpolatedPosition(rawId, base, frame, alpha)
         val wx: Float = wxD.toFloat
         val wy: Float = wyD.toFloat
+        val kind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
         val radius: Float = base.transform.radius.toFloat
-        val isSelected: Boolean = selected.contains(entityId)
-        val team: Rgb = teamRgb(base.owner)
+        val isSelected: Boolean = selected.contains(EntityId(rawId))
         val heading: Float = headings.resolve(rawId, base, state).toFloat
-        val shapeId: Int = InstanceBatch.shapeIdFor(SpriteKind.require(spriteKinds, base.kind))
 
-        // Selection ring
-        if isSelected then
-          val ringR: Float = radius + SelectionExpandTiles
-          batch.push(wx, wy, ringR, ringR, 0.31f, 1.0f, 0.47f, 0.95f, 0.0f, InstanceBatch.RingShape, RingStrokeUnit, 0f)
-
-        // Drop shadow
-        batch.push(
-          wx + shadow.offsetX,
-          wy + shadow.offsetY,
-          radius * GroundShadowScale,
-          radius * 0.92f,
-          0.02f,
-          0.03f,
-          0.05f,
-          shadow.alpha,
-          0.0f,
-          InstanceBatch.SoftShadowShape,
-          0.0f,
-          timeSeconds,
+        models.push(
+          model = ModelLibrary.modelFor(kind),
+          x = wx,
+          y = wy,
+          z = BodyHeight.base(base).toFloat,
+          scale = 1.0f,
+          team = teamColor(base.owner),
+          opacity = 1.0f,
+          heading = heading,
+          partYaw = 0.0f,
+          built = FullyBuilt,
         )
+        state.harvesters
+          .get(rawId)
+          .filter(_.carryingAmount > 0)
+          .flatMap(_.carryingKind)
+          .foreach(packCargo(models, _, rawId, wx, wy, heading))
 
-        // Unit SDF sprite
-        val cargoParam: Float =
-          state.harvesters.get(rawId).filter(_.carryingAmount > 0).flatMap(_.carryingKind) match
-            case Some(ResourceKind.Minerals) => 1.0f
-            case Some(ResourceKind.Gas)      => 2.0f
-            case None                        => 0.0f
-        val spriteR: Float = radius * 1.15f
-        batch.push(wx, wy, spriteR, spriteR, team.r, team.g, team.b, 1.0f, heading, shapeId, cargoParam, timeSeconds)
+        if isSelected then
+          if spec.layer == MovementLayer.Air then packAirRing(overlay, camera, base, wxD, wyD, radius)
+          else
+            val ringR: Float = radius + SelectionExpandTiles
+            ground
+              .push(wx, wy, ringR, ringR, 0.31f, 1.0f, 0.47f, 0.95f, 0.0f, InstanceBatch.RingShape, RingStrokeUnit, 0f)
 
-        // HP bar when damaged or selected
         state.vitals.get(rawId).foreach: vitals =>
           if vitals.hp < vitals.maxHp || isSelected then
-            val hpRatio: Float =
-              if vitals.maxHp.isPositive then vitals.hp.raw.toFloat / vitals.maxHp.raw.toFloat else 0.0f
-            packBar(batch, wx, wy - radius - HpBarOffsetTiles, radius * 2.1f, hpRatio, 0.31f, 0.86f, 0.39f)
+            val barAt: ScreenPoint = camera.project(wxD, wyD, BodyHeight.top(base, kind))
+            packBar(overlay, barAt, 0, radius * UnitBarWidthPerRadius, hpRatio(vitals), HealthColor)
   end packUnits
 
+  private def packCargo(
+    models: ModelBatches,
+    kind: ResourceKind,
+    rawId: Int,
+    wx: Float,
+    wy: Float,
+    heading: Float,
+  ): Unit =
+    models.push(
+      model = ModelLibrary.modelForResource(kind, rawId),
+      x = wx - math.cos(heading.toDouble).toFloat * CargoBackOffsetTiles,
+      y = wy - math.sin(heading.toDouble).toFloat * CargoBackOffsetTiles,
+      z = CargoHeight,
+      scale = if kind.tag == ResourceKind.GasTag then GasCargoScale else MineralCargoScale,
+      team = NeutralTeam,
+      opacity = 1.0f,
+      heading = heading,
+      partYaw = 0.0f,
+      built = FullyBuilt,
+    )
+  end packCargo
+
+  /** Selection ring around a flying unit, at its altitude rather than on the ground below it. */
+  private def packAirRing(
+    overlay: InstanceBatch,
+    camera: Camera,
+    base: EntityBase,
+    wx: Double,
+    wy: Double,
+    radius: Float,
+  ): Unit =
+    val at: ScreenPoint = camera.project(wx, wy, BodyHeight.center(base))
+    val halfWidth: Float = ((radius + SelectionExpandTiles) * at.pixelsPerTile).toFloat
+    overlay.push(
+      at.x.toFloat,
+      at.y.toFloat,
+      halfWidth,
+      halfWidth * Camera.GroundForeshortening.toFloat,
+      0.31f,
+      1.0f,
+      0.47f,
+      0.95f,
+      0.0f,
+      InstanceBatch.RingShape,
+      RingStrokeUnit,
+      0.0f,
+    )
+  end packAirRing
+
   private def packCombatVfx(
-    batch: InstanceBatch,
+    ground: InstanceBatch,
+    overlay: InstanceBatch,
+    camera: Camera,
     frame: RenderFrame,
     visionOpt: Option[VisionGrid],
     alpha: Double,
@@ -436,26 +490,39 @@ object BattlefieldPacker:
   ): Unit =
     tracers.foreach: t =>
       if FogFilter.isSegmentVisible(visionOpt, t.fromX, t.fromY, t.toX, t.toY) then
-        batch.pushLine(t.fromX, t.fromY, t.toX, t.toY, TracerThickness, 1.0f, 0.92f, 0.48f, 0.95f, 1.0f, timeSeconds)
+        val from: ScreenPoint = camera.project(t.fromX.toDouble, t.fromY.toDouble, t.fromZ.toDouble)
+        val to: ScreenPoint = camera.project(t.toX.toDouble, t.toY.toDouble, t.toZ.toDouble)
+        overlay.pushLine(
+          from.x.toFloat,
+          from.y.toFloat,
+          to.x.toFloat,
+          to.y.toFloat,
+          TracerThicknessTiles * from.pixelsPerTile.toFloat,
+          1.0f,
+          0.92f,
+          0.48f,
+          0.95f,
+          1.0f,
+          timeSeconds,
+        )
 
     frame.current.projectiles.foreach: (rawId, proj) =>
-      val (sxD, syD) = Interpolation.interpolatedProjectilePosition(rawId, proj, frame, alpha)
-      if FogFilter.isPointVisible(visionOpt, sxD, syD) then
-        val sx: Float = sxD.toFloat
-        val sy: Float = syD.toFloat
-        val tx: Float = proj.targetPos.x.toFloat
-        val ty: Float = proj.targetPos.y.toFloat
-        val heading: Float = math.atan2((ty - sy).toDouble, (tx - sx).toDouble).toFloat
-        batch.push(
-          sx,
-          sy,
-          ProjectileRadiusTiles * 1.4f,
-          ProjectileRadiusTiles,
+      val (sx, sy) = Interpolation.interpolatedProjectilePosition(rawId, proj, frame, alpha)
+      if FogFilter.isPointVisible(visionOpt, sx, sy) then
+        val at: ScreenPoint = camera.project(sx, sy, ProjectileHeight)
+        val target: ScreenPoint =
+          camera.project(proj.targetPos.x.toDouble, proj.targetPos.y.toDouble, ProjectileHeight)
+        val radiusPx: Float = ProjectileRadiusTiles * at.pixelsPerTile.toFloat
+        overlay.push(
+          at.x.toFloat,
+          at.y.toFloat,
+          radiusPx * 1.4f,
+          radiusPx,
           1.0f,
           0.65f,
           0.22f,
           1.0f,
-          heading,
+          math.atan2(target.y - at.y, target.x - at.x).toFloat,
           InstanceBatch.ProjectileShape,
           1.0f,
           timeSeconds,
@@ -467,27 +534,55 @@ object BattlefieldPacker:
         val progress: Float = Math.clamp((nowNanos - s.startedAtNanos).toFloat / span, 0.0f, 1.0f)
         val r: Float = s.radiusTiles * (0.35f + 0.65f * progress)
         val fade: Float = (1.0f - progress) * 0.9f
-        batch.push(s.x, s.y, r, r, 1.0f, 0.56f, 0.18f, fade, 0.0f, InstanceBatch.RingShape, RingStrokeSplash, progress)
+        ground.push(s.x, s.y, r, r, 1.0f, 0.56f, 0.18f, fade, 0.0f, InstanceBatch.RingShape, RingStrokeSplash, progress)
   end packCombatVfx
 
+  private def hpRatio(vitals: Vitals): Float =
+    if vitals.maxHp.isPositive then vitals.hp.raw.toFloat / vitals.maxHp.raw.toFloat else 0.0f
+  end hpRatio
+
+  /** Horizontal bar in screen pixels; `row` 0 is at the anchor, later rows go below it. */
   private def packBar(
-    batch: InstanceBatch,
-    cx: Float,
-    cy: Float,
-    width: Float,
+    overlay: InstanceBatch,
+    anchor: ScreenPoint,
+    row: Int,
+    widthTiles: Float,
     ratio: Float,
-    r: Float,
-    g: Float,
-    b: Float,
+    color: Rgb,
   ): Unit =
     val clamped: Float = Math.clamp(ratio, 0.0f, 1.0f)
-    val hw: Float = width * 0.5f
-    val hh: Float = HpBarHeightTiles * 0.5f
-    batch.push(cx, cy, hw, hh, 0.10f, 0.11f, 0.14f, 0.88f, 0.0f, InstanceBatch.SolidRectShape, 0.0f, 0.0f)
+    val cx: Float = anchor.x.toFloat
+    val cy: Float = anchor.y.toFloat + row * BarSpacingPx
+    val hw: Float = widthTiles * anchor.pixelsPerTile.toFloat * 0.5f
+    overlay.push(
+      cx,
+      cy,
+      hw + 1.0f,
+      BarHalfHeightPx + 1.0f,
+      0.05f,
+      0.06f,
+      0.08f,
+      0.88f,
+      0.0f,
+      InstanceBatch.SolidRectShape,
+      0.0f,
+      0.0f,
+    )
     if clamped > 0.0f then
-      val fillW: Float = width * clamped
-      val fillCx: Float = cx - hw + fillW * 0.5f
-      batch.push(fillCx, cy, fillW * 0.5f, hh, r, g, b, 0.96f, 0.0f, InstanceBatch.SolidRectShape, 0.0f, 0.0f)
+      overlay.push(
+        cx - hw * (1.0f - clamped),
+        cy,
+        hw * clamped,
+        BarHalfHeightPx,
+        color.r,
+        color.g,
+        color.b,
+        0.96f,
+        0.0f,
+        InstanceBatch.SolidRectShape,
+        0.0f,
+        0.0f,
+      )
   end packBar
 
 end BattlefieldPacker

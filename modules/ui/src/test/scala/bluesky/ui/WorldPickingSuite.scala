@@ -58,7 +58,7 @@ final class WorldPickingSuite extends FunSuite:
 
   test("selectInBox uses the screen rectangle, not the ground trapezoid under it"):
     val state: GameState = stateWithEntities()
-    val p: ScreenPoint = cam.project(4.0, 4.0, 0.0)
+    val p: ScreenPoint = cam.project(4.0, 4.0, BodyHeight.center(state.entities(1)))
     val hit: Set[EntityId] =
       WorldPicking.selectInBox(p.x - 3.0, p.y - 3.0, p.x + 3.0, p.y + 3.0, cam, state, player1)
     assertEquals(hit, Set(EntityId(1)))

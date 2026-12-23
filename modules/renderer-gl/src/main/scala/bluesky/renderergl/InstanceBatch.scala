@@ -1,15 +1,17 @@
 package bluesky.renderergl
 
-import bluesky.ui.SpriteKind
 import java.nio.FloatBuffer
-import scala.annotation.switch
 
-/** Reusable zero-GC CPU instance buffer packing `glDrawElementsInstanced` quads (12 floats / 48 bytes each).
+/** Reusable zero-GC CPU instance buffer packing `glDrawElementsInstanced` quads (16 floats / 64 bytes each).
   *
   * Per-instance attribute layout:
   * - `aRect`   (`vec4`, floats 0..3):  `centerX, centerY, halfW, halfH`
   * - `aColor`  (`vec4`, floats 4..7):  `r, g, b, a`
-  * - `aParams` (`vec4`, floats 8..11): `headingRad, shapeId, param1, param2`
+  * - `aParams` (`vec4`, floats 8..11): `cos(heading), sin(heading), shapeId, param1`
+  * - floats 12..15: `param2`, then unused by sprites
+  *
+  * Rotations are stored as cosine and sine, computed once per instance here instead of once per vertex on the GPU.
+  * `ModelBatches` fills the same record with a different meaning.
   */
 final class InstanceBatch(initialCapacity: Int = InstanceBatch.DefaultInitialCapacity):
   import InstanceBatch.*
@@ -39,22 +41,49 @@ final class InstanceBatch(initialCapacity: Int = InstanceBatch.DefaultInitialCap
     param1: Float,
     param2: Float,
   ): Unit =
+    // Most sprites are not rotated
+    val turned: Boolean = headingRad != 0.0f
+    val c: Float = if turned then math.cos(headingRad.toDouble).toFloat else 1.0f
+    val s: Float = if turned then math.sin(headingRad.toDouble).toFloat else 0.0f
+    pushRecord(cx, cy, hw, hh, r, g, b, a, c, s, shapeId.toFloat, param1, param2)
+  end push
+
+  /** Packs one raw record; its last three floats are always 0. */
+  private[renderergl] def pushRecord(
+    f0: Float,
+    f1: Float,
+    f2: Float,
+    f3: Float,
+    f4: Float,
+    f5: Float,
+    f6: Float,
+    f7: Float,
+    f8: Float,
+    f9: Float,
+    f10: Float,
+    f11: Float,
+    f12: Float,
+  ): Unit =
     val base: Int = instanceCount * FloatsPerInstance
     if base + FloatsPerInstance > data.length then grow()
-    data(base) = cx
-    data(base + 1) = cy
-    data(base + 2) = hw
-    data(base + 3) = hh
-    data(base + 4) = r
-    data(base + 5) = g
-    data(base + 6) = b
-    data(base + 7) = a
-    data(base + 8) = headingRad
-    data(base + 9) = shapeId.toFloat
-    data(base + 10) = param1
-    data(base + 11) = param2
+    data(base) = f0
+    data(base + 1) = f1
+    data(base + 2) = f2
+    data(base + 3) = f3
+    data(base + 4) = f4
+    data(base + 5) = f5
+    data(base + 6) = f6
+    data(base + 7) = f7
+    data(base + 8) = f8
+    data(base + 9) = f9
+    data(base + 10) = f10
+    data(base + 11) = f11
+    data(base + 12) = f12
+    data(base + 13) = 0.0f
+    data(base + 14) = 0.0f
+    data(base + 15) = 0.0f
     instanceCount += 1
-  end push
+  end pushRecord
 
   /** Packs an oriented line segment `(x0, y0) -> (x1, y1)` with world-space width `thickness`. */
   def pushLine(
@@ -76,8 +105,9 @@ final class InstanceBatch(initialCapacity: Int = InstanceBatch.DefaultInitialCap
     if len > MinLineLength then
       val cx: Float = (x0 + x1) * 0.5f
       val cy: Float = (y0 + y1) * 0.5f
-      val angle: Float = math.atan2(dy.toDouble, dx.toDouble).toFloat
-      push(cx, cy, len * 0.5f, thickness * 0.5f, r, g, b, a, angle, LineBeamShape, glow, timeSeconds)
+      val shape: Float = LineBeamShape.toFloat
+      // The normalized direction already is the cosine and sine of the line's angle
+      pushRecord(cx, cy, len * 0.5f, thickness * 0.5f, r, g, b, a, dx / len, dy / len, shape, glow, timeSeconds)
   end pushLine
 
   /** Appends all packed instances at `target`'s current position (one bulk copy, advancing the position).
@@ -100,7 +130,7 @@ final class InstanceBatch(initialCapacity: Int = InstanceBatch.DefaultInitialCap
 end InstanceBatch
 
 object InstanceBatch:
-  inline val FloatsPerInstance = 12
+  inline val FloatsPerInstance = 16
   inline val BytesPerInstance = FloatsPerInstance * 4
   inline val DefaultInitialCapacity = 2048
   private inline val MinLineLength = 1e-4f
@@ -109,31 +139,7 @@ object InstanceBatch:
   inline val SolidRectShape = 0
   inline val RingShape = 1
   inline val LineBeamShape = 2
-  inline val MineralCrystalShape = 3
-  inline val GasGeyserShape = 4
-  inline val WorkerShape = 5
-  inline val MarineShape = 6
-  inline val ScoutShape = 7
-  inline val ArtilleryTankShape = 8
-  inline val CommandBaseShape = 9
-  inline val BarracksShape = 10
-  inline val SupplyDepotShape = 11
-  inline val FactoryShape = 12
-  inline val ProjectileShape = 13
-  inline val SoftShadowShape = 14
-  inline val HollowRectShape = 15
-
-  def shapeIdFor(kind: SpriteKind): Int =
-    (kind.tag: @switch) match
-      case SpriteKind.WorkerTag        => WorkerShape
-      case SpriteKind.MarineTag        => MarineShape
-      case SpriteKind.ScoutTag         => ScoutShape
-      case SpriteKind.ArtilleryTankTag => ArtilleryTankShape
-      case SpriteKind.CommandBaseTag   => CommandBaseShape
-      case SpriteKind.BarracksTag      => BarracksShape
-      case SpriteKind.SupplyDepotTag   => SupplyDepotShape
-      case SpriteKind.FactoryTag       => FactoryShape
-      case other                       => throw IllegalStateException(s"Unhandled SpriteKind tag: $other")
-  end shapeIdFor
+  inline val ProjectileShape = 3
+  inline val HollowRectShape = 4
 
 end InstanceBatch

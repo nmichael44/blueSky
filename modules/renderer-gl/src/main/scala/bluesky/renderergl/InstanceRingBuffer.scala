@@ -129,7 +129,7 @@ end InstanceRingBuffer
 object InstanceRingBuffer:
   /** Frames in flight: the CPU may run this many frames ahead of the GPU before reusing a region. */
   inline val RegionCount = 3
-  inline val MaxBatchesPerFrame = 4
+  inline val MaxBatchesPerFrame = 16
   private inline val FenceWaitSliceNanos = 100_000_000L
   private val PersistentFlags: Int = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT
 

@@ -4,10 +4,9 @@ import bluesky.core.model.{ EntityId, GameState, PlayerId }
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.{ HeadingCache, SpriteKind }
+import bluesky.ui.{ Camera, HeadingCache, SpriteKind, Viewport }
 import java.nio.FloatBuffer
 import munit.FunSuite
-import scala.collection.immutable.IntMap
 
 final class InstanceBatchAndPackerSuite extends FunSuite:
   private inline val Tol = 1e-4
@@ -16,7 +15,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     val batch: InstanceBatch = new InstanceBatch(initialCapacity = 16)
     var i: Int = 0
     while i < 20 do
-      batch.push(i.toFloat, 2.0f, 0.5f, 0.5f, 1f, 0f, 0f, 1f, 0f, InstanceBatch.MarineShape, 0f, 0f)
+      batch.push(i.toFloat, 2.0f, 0.5f, 0.5f, 1f, 0f, 0f, 1f, 0f, InstanceBatch.RingShape, 0f, 0f)
       i += 1
     assertEquals(batch.count, 20)
     assert(batch.capacity >= 32)
@@ -28,11 +27,13 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     assertEqualsDouble(batch.rawFloatAt(lineBase + 1).toDouble, 2.0, Tol)
     assertEqualsDouble(batch.rawFloatAt(lineBase + 2).toDouble, 2.5, Tol)
     assertEqualsDouble(batch.rawFloatAt(lineBase + 3).toDouble, 0.1, Tol)
-    assertEqualsDouble(batch.rawFloatAt(lineBase + 9).toDouble, InstanceBatch.LineBeamShape.toDouble, Tol)
+    assertEqualsDouble(batch.rawFloatAt(lineBase + 8).toDouble, 0.6, Tol)
+    assertEqualsDouble(batch.rawFloatAt(lineBase + 9).toDouble, 0.8, Tol)
+    assertEqualsDouble(batch.rawFloatAt(lineBase + 10).toDouble, InstanceBatch.LineBeamShape.toDouble, Tol)
 
     // Two batches appended back-to-back, as InstanceRingBuffer does into a mapped region.
     val second: InstanceBatch = new InstanceBatch(initialCapacity = 16)
-    second.push(7f, 8f, 0.5f, 0.5f, 1f, 0f, 0f, 1f, 0f, InstanceBatch.ScoutShape, 0f, 0f)
+    second.push(7f, 8f, 0.5f, 0.5f, 1f, 0f, 0f, 1f, 0f, InstanceBatch.RingShape, 0f, 0f)
     val buf: FloatBuffer = FloatBuffer.allocate(batch.floatCount + second.floatCount)
     batch.appendTo(buf)
     assertEquals(buf.position(), batch.floatCount)
@@ -40,33 +41,45 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     assertEquals(buf.position(), batch.floatCount + second.floatCount)
     assertEqualsDouble(buf.get(batch.floatCount).toDouble, 7.0, Tol)
 
-  test("InstanceBatch.shapeIdFor maps every SpriteKind without falling back"):
-    assertEquals(InstanceBatch.shapeIdFor(SpriteKind.Worker), InstanceBatch.WorkerShape)
-    assertEquals(InstanceBatch.shapeIdFor(SpriteKind.Marine), InstanceBatch.MarineShape)
-    assertEquals(InstanceBatch.shapeIdFor(SpriteKind.Scout), InstanceBatch.ScoutShape)
-    assertEquals(InstanceBatch.shapeIdFor(SpriteKind.ArtilleryTank), InstanceBatch.ArtilleryTankShape)
-    assertEquals(InstanceBatch.shapeIdFor(SpriteKind.CommandBase), InstanceBatch.CommandBaseShape)
-    assertEquals(InstanceBatch.shapeIdFor(SpriteKind.Barracks), InstanceBatch.BarracksShape)
-    assertEquals(InstanceBatch.shapeIdFor(SpriteKind.SupplyDepot), InstanceBatch.SupplyDepotShape)
-    assertEquals(InstanceBatch.shapeIdFor(SpriteKind.Factory), InstanceBatch.FactoryShape)
+  test("rotations are packed as cosine and sine"):
+    val quarterTurn: Float = (math.Pi / 2.0).toFloat
+    val sprites: InstanceBatch = new InstanceBatch()
+    sprites.push(0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f, InstanceBatch.RingShape, 0f, 0f)
+    sprites.push(0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, quarterTurn, InstanceBatch.RingShape, 0f, 0f)
+    val second: Int = InstanceBatch.FloatsPerInstance
+    val turns: Vector[Float] = Vector(8, 9, second + 8, second + 9).map(sprites.rawFloatAt)
+    turns
+      .zip(Vector(1.0, 0.0, 0.0, 1.0))
+      .foreach((actual, expected) => assertEqualsDouble(actual.toDouble, expected, Tol))
 
-  test("BattlefieldPacker packs Skirmish80x56 entities, respects Fog of War, and includes VFX"):
+    val models: ModelBatches = new ModelBatches()
+    models.push(ModelLibrary.Marine, 0f, 0f, 0f, 1f, TeamColor(0f, 0f, 0f), 1f, quarterTurn, -quarterTurn, 0.5f)
+    val packedModel: Vector[Float] = (8 to 12).toVector.map(models.batchFor(ModelLibrary.Marine).rawFloatAt)
+    packedModel
+      .zip(Vector(0.0, 1.0, 0.0, -1.0, 0.5))
+      .foreach((actual, expected) => assertEqualsDouble(actual.toDouble, expected, Tol))
+
+  /** Ground, model and overlay batches for the skirmish start with one of player 1's units selected. */
+  private def packed(
+    visionOpt: Option[VisionGrid],
+    tracers: Vector[GlTracer],
+  ): (InstanceBatch, ModelBatches, InstanceBatch) =
     val state: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
-    val frame: RenderFrame = RenderFrame(state, state, 0L)
-    val spriteKinds: IntMap[SpriteKind] = SpriteKind.resolveAll(Skirmish80x56.rules, SpriteKind.DefaultCatalog)
     val p1: PlayerId = Skirmish80x56.Player1
-    val visionOpt: Option[VisionGrid] = state.fogOfWar.get(p1.value)
-    val headings: HeadingCache = new HeadingCache()
     val p1UnitId: EntityId = EntityId(
       state.entities.collectFirst { case (id, b) if b.owner == p1 && !b.spec.isBuilding => id }.get,
     )
-
-    val batchWithFog: InstanceBatch = new InstanceBatch()
+    val ground: InstanceBatch = new InstanceBatch()
+    val models: ModelBatches = new ModelBatches()
+    val overlay: InstanceBatch = new InstanceBatch()
     BattlefieldPacker.pack(
-      batch = batchWithFog,
-      frame = frame,
+      ground = ground,
+      models = models,
+      overlay = overlay,
+      camera = Camera(10.0, 28.0, Camera.DefaultPixelsPerTile, Viewport(1280.0, 820.0, 40.0)),
+      frame = RenderFrame(state, state, 0L),
       rules = Skirmish80x56.rules,
-      spriteKinds = spriteKinds,
+      spriteKinds = SpriteKind.resolveAll(Skirmish80x56.rules, SpriteKind.DefaultCatalog),
       controlledPlayer = p1,
       visionOpt = visionOpt,
       selected = Set(p1UnitId),
@@ -75,32 +88,26 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       alpha = 1.0,
       timeSeconds = 1.0f,
       nowNanos = 100L,
-      tracers = Vector(GlTracer(10f, 10f, 15f, 10f, 500L)),
-      splashes = Vector(GlSplash(15f, 10f, 2.0f, 50L, 500L)),
-      headings = headings,
-    )
-
-    val batchNoFog: InstanceBatch = new InstanceBatch()
-    BattlefieldPacker.pack(
-      batch = batchNoFog,
-      frame = frame,
-      rules = Skirmish80x56.rules,
-      spriteKinds = spriteKinds,
-      controlledPlayer = p1,
-      visionOpt = None,
-      selected = Set(p1UnitId),
-      pendingBuildKind = None,
-      cursorWorld = (10.0, 10.0),
-      alpha = 1.0,
-      timeSeconds = 1.0f,
-      nowNanos = 100L,
-      tracers = Vector.empty,
+      tracers = tracers,
       splashes = Vector.empty,
-      headings = headings,
+      headings = new HeadingCache(),
     )
+    (ground, models, overlay)
+  end packed
 
-    assert(batchWithFog.count > 0)
-    // Without Fog of War, P2's base & army across the map are also packed -> strictly more instances
-    assert(batchNoFog.count > batchWithFog.count)
+  test("BattlefieldPacker packs one model per visible entity and hides enemies in the Fog of War"):
+    val state: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
+    val (ground, noFog, _) = packed(None, Vector.empty)
+    assertEquals(noFog.totalCount, state.entities.size)
+    assert(ground.count > 0, "the selected unit has a ring")
+
+    val (_, withFog, _) = packed(state.fogOfWar.get(Skirmish80x56.Player1.value), Vector.empty)
+    assert(withFog.totalCount < noFog.totalCount)
+    assert(withFog.totalCount > 0)
+
+  test("BattlefieldPacker draws shots as screen-space lines"):
+    val (_, _, without) = packed(None, Vector.empty)
+    val (_, _, withShot) = packed(None, Vector(GlTracer(10f, 28f, 0.5f, 15f, 28f, 0.5f, 500L)))
+    assertEquals(withShot.count, without.count + 1)
 
 end InstanceBatchAndPackerSuite
