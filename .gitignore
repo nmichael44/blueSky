@@ -58,3 +58,6 @@ project/metals.sbt
 ### Local Replays ###
 replays/
 *.bsrep
+
+### Python (Blender asset scripts) ###
+__pycache__/
