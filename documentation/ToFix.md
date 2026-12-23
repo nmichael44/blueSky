@@ -11,7 +11,9 @@ Known problems that are not fixed yet, and things that are still missing. Remove
 - The worker arrives and the spot is taken, for example by a building that was hidden in the fog of war (`GameEvent.PlacementBlocked`).
 - The worker finds out on the way that nothing leads to the site (`GameEvent.SiteUnreachable`).
 
-Both events already reach the client, which shows their messages in `GlClient.drainVfxEvents`. They are also emitted when a command is refused right away, so decide whether that should sound the same.
+Both events already reach the client, which shows their messages in `GlClient.drainVfxEvents`.
+
+A command that is refused right away (no money, spot taken, no way to the site) gets a different sound: a short, quiet error click, because the player is already looking there. The same two events are emitted in that case, so the client first needs a way to tell a refused command from a later failure.
 
 ## A unit inside a building can get stuck when ordered across it
 
