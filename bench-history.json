@@ -1597,5 +1597,44 @@
       "visionGrid": 0.1078,
       "total": 2.1933
     }
+  },
+  {
+    "sha": "e870f29cac7b880aea32c650c02e54e06e00992c",
+    "shortSha": "e870f29",
+    "date": "2026-12-23T13:35:29+02:00",
+    "message": "feat: require a Refinery on a geyser to harvest gas (#96)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 540,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "8994812954923478563",
+    "sequential": {
+      "avgMs": 2.2007,
+      "p50Ms": 1.7388,
+      "p95Ms": 3.0601,
+      "p99Ms": 14.4289,
+      "maxMs": 16.9037
+    },
+    "parallel": {
+      "avgMs": 1.6511,
+      "p50Ms": 1.3259,
+      "p95Ms": 2.4259,
+      "p99Ms": 7.3327,
+      "maxMs": 8.0835
+    },
+    "phasesMs": {
+      "command": 0.0083,
+      "economy": 0.0478,
+      "flowFields": 0.5089,
+      "movement": 1.3669,
+      "combat": 0.1123,
+      "resolution": 0.0099,
+      "spatialGrid": 0.0291,
+      "visionGrid": 0.1044,
+      "total": 2.1876
+    }
   }
 ]
