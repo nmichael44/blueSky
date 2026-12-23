@@ -104,8 +104,11 @@ final case class Camera(
     )
   end clampedToMap
 
-  /** Column-major OpenGL matrix from world space `(x, y, z, 1)` to clip space; agrees exactly with `project`. */
-  def viewProjection: IArray[Float] =
+  /** Column-major OpenGL matrix from world space `(x, y, z, 1)` to clip space; agrees exactly with `project`.
+    *
+    * Returns a new array on every call, so it can go to OpenGL without a defensive copy.
+    */
+  def viewProjection: Array[Float] =
     val near: Double = distance * NearFraction
     val far: Double = distance * FarFraction
     val sx: Double = 2.0 * focalPx / viewport.width
@@ -114,7 +117,7 @@ final case class Camera(
     val depthScale: Double = (far + near) / (far - near)
     val depthOffset: Double = -2.0 * far * near / (far - near)
     val wOffset: Double = distance + focusY * CosPitch
-    IArray(
+    Array(
       sx.toFloat,
       0.0f,
       0.0f,

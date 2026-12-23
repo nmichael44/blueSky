@@ -71,7 +71,7 @@ final class GlBattlefieldRenderer private (
     glClearColor(0.04f, 0.05f, 0.07f, 1.0f)
     glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
 
-    val worldMatrix: Array[Float] = IArray.genericWrapArray(camera.viewProjection).toArray
+    val worldMatrix: Array[Float] = camera.viewProjection
     val screenMatrix: Array[Float] = flatProjection(0.0, 0.0, 1.0, camera.viewport)
     val minimapMatrix: Array[Float] =
       flatProjection(minimapRect.mapX, minimapRect.mapY, minimapRect.pxPerTile, camera.viewport)

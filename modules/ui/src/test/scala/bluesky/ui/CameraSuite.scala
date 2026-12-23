@@ -36,7 +36,7 @@ final class CameraSuite extends FunSuite:
     assert(cam.project(40.0, 28.0, 2.0).y < cam.project(40.0, 28.0, 0.0).y)
 
   test("viewProjection maps every point to the same pixel as project, with depth inside the clip range"):
-    val m: IArray[Float] = cam.viewProjection
+    val m: Array[Float] = cam.viewProjection
     for
       wx <- Vector(28.0, 40.0, 51.0)
       wy <- Vector(16.0, 28.0, 36.0)
