@@ -625,6 +625,7 @@ object BinaryCodec:
         out.writeInt(p.workerId.value)
         out.writeInt(p.buildingKind.value)
         writeTileCoord(out, p.anchor)
+        out.writeBoolean(p.queued)
 
       case CommandPayload.DebugDealDamageTag =>
         val p: CommandPayload.DebugDealDamage = payload.asInstanceOf[CommandPayload.DebugDealDamage]
@@ -641,6 +642,10 @@ object BinaryCodec:
 
       case CommandPayload.ReturnCargoTag =>
         val p: CommandPayload.ReturnCargo = payload.asInstanceOf[CommandPayload.ReturnCargo]
+        writeVector(out, p.entityIds)((o, eid) => o.writeInt(eid.value))
+
+      case CommandPayload.HaltConstructionTag =>
+        val p: CommandPayload.HaltConstruction = payload.asInstanceOf[CommandPayload.HaltConstruction]
         writeVector(out, p.entityIds)((o, eid) => o.writeInt(eid.value))
 
       case other =>
@@ -660,6 +665,7 @@ object BinaryCodec:
         case CommandPayload.CancelProductionTag   => readCancelProduction(in)
         case CommandPayload.CancelConstructionTag => readCancelConstruction(in)
         case CommandPayload.ReturnCargoTag        => readReturnCargo(in)
+        case CommandPayload.HaltConstructionTag   => readHaltConstruction(in)
         case other                                => Left(CodecError.UnknownTag("CommandPayload", other))
   end readCommandPayload
 
@@ -703,7 +709,8 @@ object BinaryCodec:
       workerId <- in.readInt("PlaceBuilding.workerId")
       buildingKind <- in.readInt("PlaceBuilding.buildingKind")
       anchor <- in.readTileCoord("PlaceBuilding.anchor")
-    yield CommandPayload.PlaceBuilding(EntityId(workerId), UnitKindId(buildingKind), anchor)
+      queued <- in.readBoolean("PlaceBuilding.queued")
+    yield CommandPayload.PlaceBuilding(EntityId(workerId), UnitKindId(buildingKind), anchor, queued)
   end readPlaceBuilding
 
   private def readDebugDealDamage(in: ByteReader): Either[CodecError, CommandPayload] =
@@ -728,6 +735,11 @@ object BinaryCodec:
     in.readVector("ReturnCargo.entityIds", IntBytes)(_.readInt("EntityId").map(EntityId(_)))
       .map(CommandPayload.ReturnCargo(_))
   end readReturnCargo
+
+  private def readHaltConstruction(in: ByteReader): Either[CodecError, CommandPayload] =
+    in.readVector("HaltConstruction.entityIds", IntBytes)(_.readInt("EntityId").map(EntityId(_)))
+      .map(CommandPayload.HaltConstruction(_))
+  end readHaltConstruction
 
   private def writeUnitOrder(out: DataOutputStream, order: UnitOrder): Unit =
     out.writeByte(order.tag)
@@ -754,6 +766,8 @@ object BinaryCodec:
           case Some(origin) =>
             out.writeByte(SomeTag)
             writeVec2(out, origin)
+      case UnitOrder.ConstructTag =>
+        out.writeInt(order.asInstanceOf[UnitOrder.Construct].buildingId.value)
       case other =>
         throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
   end writeUnitOrder
@@ -769,6 +783,7 @@ object BinaryCodec:
         case UnitOrder.BuildTag        => readBuildOrder(in)
         case UnitOrder.HoldPositionTag => RightUnitOrderHoldPosition
         case UnitOrder.PatrolTag       => readPatrolOrder(in)
+        case UnitOrder.ConstructTag    => readConstructOrder(in)
         case other                     => Left(CodecError.UnknownTag("UnitOrder", other))
   end readUnitOrder
 
@@ -794,6 +809,10 @@ object BinaryCodec:
       anchor <- in.readTileCoord("UnitOrder.Build.anchor")
     yield UnitOrder.Build(UnitKindId(buildingKind), anchor)
   end readBuildOrder
+
+  private def readConstructOrder(in: ByteReader): Either[CodecError, UnitOrder] =
+    in.readInt("UnitOrder.Construct").map(id => UnitOrder.Construct(EntityId(id)))
+  end readConstructOrder
 
   private def readPatrolOrder(in: ByteReader): Either[CodecError, UnitOrder] =
     for

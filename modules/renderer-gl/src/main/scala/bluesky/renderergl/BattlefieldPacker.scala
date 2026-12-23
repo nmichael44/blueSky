@@ -109,7 +109,8 @@ object BattlefieldPacker:
       timeSeconds,
     )
     packPlacementPreview(ground, models, state, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorWorld)
-    packOrderLines(ground, frame, controlledPlayer, visionOpt, alpha, selected, timeSeconds)
+    packPlannedBuildings(models, state, rules, spriteKinds, controlledPlayer)
+    packOrderLines(ground, frame, rules, controlledPlayer, visionOpt, alpha, selected, timeSeconds)
     packUnits(
       ground,
       models,
@@ -296,23 +297,53 @@ object BattlefieldPacker:
           dx += 1
         dy += 1
 
-      models.push(
-        model = ModelLibrary.modelFor(SpriteKind.require(spriteKinds, bSpec.kind)),
-        x = anchor.x.toFloat + fp.toFloat * 0.5f,
-        y = anchor.y.toFloat + fp.toFloat * 0.5f,
-        z = 0.0f,
-        scale = 1.0f,
-        team = teamColor(controlledPlayer),
-        opacity = GhostOpacity,
-        heading = buildingHeading(controlledPlayer),
-        partYaw = Rotation.Unturned,
-        built = FullyBuilt,
-      )
+      packGhost(models, SpriteKind.require(spriteKinds, bSpec.kind), anchor, fp, controlledPlayer)
   end packPlacementPreview
+
+  /** Shows the player's own buildings that are paid for but whose worker has not arrived yet. */
+  private def packPlannedBuildings(
+    models: ModelBatches,
+    state: GameState,
+    rules: GameRules,
+    spriteKinds: IntMap[SpriteKind],
+    controlledPlayer: PlayerId,
+  ): Unit =
+    state.orders.foreach: (rawId, queue) =>
+      if queue.orders.exists(_.tag == UnitOrder.BuildTag) &&
+        state.entities.get(rawId).exists(_.owner == controlledPlayer)
+      then
+        queue.orders.foreach:
+          case UnitOrder.Build(kind, anchor) =>
+            rules.specOf(kind).foreach: spec =>
+              packGhost(models, SpriteKind.require(spriteKinds, kind), anchor, spec.footprintTiles, controlledPlayer)
+          case _ => ()
+  end packPlannedBuildings
+
+  private def packGhost(
+    models: ModelBatches,
+    kind: SpriteKind,
+    anchor: TileCoord,
+    footprint: Int,
+    owner: PlayerId,
+  ): Unit =
+    models.push(
+      model = ModelLibrary.modelFor(kind),
+      x = anchor.x.toFloat + footprint.toFloat * 0.5f,
+      y = anchor.y.toFloat + footprint.toFloat * 0.5f,
+      z = 0.0f,
+      scale = 1.0f,
+      team = teamColor(owner),
+      opacity = GhostOpacity,
+      heading = buildingHeading(owner),
+      partYaw = Rotation.Unturned,
+      built = FullyBuilt,
+    )
+  end packGhost
 
   private def packOrderLines(
     batch: InstanceBatch,
     frame: RenderFrame,
+    rules: GameRules,
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
     alpha: Double,
@@ -401,7 +432,25 @@ object BattlefieldPacker:
                   batch.pushLine(nx, ny, rx, ry, OrderLineThickness, 0.37f, 0.75f, 1.0f, 0.55f, 0.0f, timeSeconds)
                 prevX = nx
                 prevY = ny
-              case UnitOrder.StopTag | UnitOrder.BuildTag | UnitOrder.HoldPositionTag => ()
+              case UnitOrder.BuildTag =>
+                val build: UnitOrder.Build = order.asInstanceOf[UnitOrder.Build]
+                rules.specOf(build.buildingKind).foreach: spec =>
+                  val nx: Float = build.anchor.x.toFloat + spec.footprintTiles.toFloat * 0.5f
+                  val ny: Float = build.anchor.y.toFloat + spec.footprintTiles.toFloat * 0.5f
+                  batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.77f, 0.25f, 0.75f, 0.0f, timeSeconds)
+                  prevX = nx
+                  prevY = ny
+              case UnitOrder.ConstructTag =>
+                state.entityOf(order.asInstanceOf[UnitOrder.Construct].buildingId).foreach: building =>
+                  val nx: Float = building.transform.position.x.toFloat
+                  val ny: Float = building.transform.position.y.toFloat
+                  // A builder already at work needs no line, but its queued orders start from the building.
+                  if !state.isConstructing(id) then
+                    batch
+                      .pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.77f, 0.25f, 0.75f, 0.0f, timeSeconds)
+                  prevX = nx
+                  prevY = ny
+              case UnitOrder.StopTag | UnitOrder.HoldPositionTag => ()
               case other => throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
   end packOrderLines
 

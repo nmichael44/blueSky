@@ -45,9 +45,16 @@ enum UnitOrder(val tag: Int):
   case Attack(targetId: EntityId) extends UnitOrder(UnitOrder.AttackTag)
   case AttackMove(target: Vec2) extends UnitOrder(UnitOrder.AttackMoveTag)
   case Gather(resourceId: EntityId) extends UnitOrder(UnitOrder.GatherTag)
+
+  /** Walk to the site and start the building there. It is already paid for: only `PlaceBuilding` may give this order,
+    * and `Reducer` refunds it when it is dropped.
+    */
   case Build(buildingKind: UnitKindId, anchor: TileCoord) extends UnitOrder(UnitOrder.BuildTag)
   case HoldPosition extends UnitOrder(UnitOrder.HoldPositionTag)
   case Patrol(target: Vec2, returnPoint: Option[Vec2] = None) extends UnitOrder(UnitOrder.PatrolTag)
+
+  /** Work on a building that has been started, until it is finished. */
+  case Construct(buildingId: EntityId) extends UnitOrder(UnitOrder.ConstructTag)
 end UnitOrder
 
 object UnitOrder:
@@ -59,6 +66,7 @@ object UnitOrder:
   inline val BuildTag = 5
   inline val HoldPositionTag = 6
   inline val PatrolTag = 7
+  inline val ConstructTag = 8
 end UnitOrder
 
 final case class WeaponSpec(
@@ -106,6 +114,12 @@ final case class OrderQueue(orders: Vector[UnitOrder]):
   def pop: OrderQueue =
     if orders.isEmpty then this else OrderQueue(orders.tail)
   end pop
+
+  /** The `Build` orders that are in this queue but not in `next`. */
+  def buildsMissingFrom(next: OrderQueue): Vector[UnitOrder.Build] =
+    if !orders.exists(_.tag == UnitOrder.BuildTag) then Vector.empty
+    else orders.diff(next.orders).collect { case build: UnitOrder.Build => build }
+  end buildsMissingFrom
 end OrderQueue
 
 object OrderQueue:
@@ -194,6 +208,23 @@ object ProductionQueue:
   val Empty: ProductionQueue = ProductionQueue(Vector.empty, None, Vector.empty)
 end ProductionQueue
 
+/** What a building needs from the worker that starts it. */
+enum ConstructionStyle(val tag: Int) derives CanEqual:
+  /** A worker has to stay and work on the building until it is finished (SC2 Terran). */
+  case BuilderStays extends ConstructionStyle(ConstructionStyle.BuilderStaysTag)
+
+  /** The worker only starts the building, which then finishes by itself (SC2 Protoss). */
+  case BuilderLeaves extends ConstructionStyle(ConstructionStyle.BuilderLeavesTag)
+end ConstructionStyle
+
+object ConstructionStyle:
+  inline val BuilderStaysTag = 0
+  inline val BuilderLeavesTag = 1
+end ConstructionStyle
+
+/** Progress of an unfinished building. `builderId` is the worker on the job, if any; without one, a building with
+  * `ConstructionStyle.BuilderStays` is paused.
+  */
 final case class ConstructionState(
   ticksRemaining: Int,
   totalTicks: Int,

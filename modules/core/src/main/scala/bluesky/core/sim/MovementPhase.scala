@@ -27,6 +27,8 @@ object MovementPhase:
   private inline val SeparationWeightDen = 2L
   private inline val IdleSeparationScaleNum = 1L
   private inline val IdleSeparationScaleDen = 2L
+  private inline val WorkSpeedScaleNum = 1L
+  private inline val WorkSpeedScaleDen = 3L
   private inline val SeparationMarginNum = 1L
   private inline val SeparationMarginDen = 8L
   private inline val ClearanceMarginNum = 1L
@@ -38,6 +40,7 @@ object MovementPhase:
   private val ArrivalThresholdSq: Fixed = ArrivalThreshold.squared
   private val SeparationWeight: Fixed = Fixed.fromRatio(SeparationWeightNum, SeparationWeightDen)
   private val IdleSeparationScale: Fixed = Fixed.fromRatio(IdleSeparationScaleNum, IdleSeparationScaleDen)
+  private val WorkSpeedScale: Fixed = Fixed.fromRatio(WorkSpeedScaleNum, WorkSpeedScaleDen)
   private val SeparationMargin: Fixed = Fixed.fromRatio(SeparationMarginNum, SeparationMarginDen)
   private val ClearanceMargin: Fixed = Fixed.fromRatio(ClearanceMarginNum, ClearanceMarginDen)
   private val OverlapNudgeUnit: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
@@ -60,6 +63,13 @@ object MovementPhase:
               target <- state.entityOf(targetId)
               if state.fogOfWar.get(attacker.owner.value).forall(_.isPositionVisible(target.transform.position))
             yield target.transform.position
+          case UnitOrder.BuildTag | UnitOrder.ConstructTag =>
+            // A worker that has arrived walks along the walls without a flow field.
+            for
+              worker <- state.entities.get(rawId)
+              site <- ConstructionPhase.siteOf(order, state, rules)
+              if !ConstructionPhase.isInReach(worker, site)
+            yield site.center
           case _ => None
       targetOpt.foreach: target =>
         state.entities.get(rawId).foreach: base =>
@@ -181,6 +191,15 @@ object MovementPhase:
                       orderUpdates += (rawId -> queue.pop)
                       clearVelocity(rawId)
 
+                case UnitOrder.BuildTag | UnitOrder.ConstructTag =>
+                  ConstructionPhase.siteOf(order, state, rules) match
+                    case Some(site) if ConstructionPhase.isInReach(base, site) =>
+                      workAlongWalls(rawId, base, site)
+                    case Some(site) =>
+                      moveToward(rawId, base, site.center, base.transform.position.distanceSquaredTo(site.center))
+                    case None =>
+                      idleSeparate(rawId, base)
+
                 case _ =>
                   idleSeparate(rawId, base)
         case _ => ()
@@ -272,6 +291,13 @@ object MovementPhase:
         else toTargetDistSq.sqrt
       applyStep(rawId, base, dir * stepLen)
     end moveToward
+
+    /** Walks slowly around the building, without making way for others. */
+    private def workAlongWalls(rawId: Int, base: EntityBase, site: ConstructionPhase.Site): Unit =
+      val pos: Vec2 = base.transform.position
+      val toTarget: Vec2 = ConstructionPhase.workTarget(pos, base.transform.radius, site, state.tick) - pos
+      applyStep(rawId, base, toTarget.clampLength(base.spec.maxStepPerTick * WorkSpeedScale))
+    end workAlongWalls
 
     private def idleSeparate(rawId: Int, base: EntityBase): Unit =
       val spec: UnitSpec = base.spec

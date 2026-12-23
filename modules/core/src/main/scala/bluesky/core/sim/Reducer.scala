@@ -200,7 +200,8 @@ object Reducer:
 
         case WorldDelta.SetOrderQueueTag =>
           val d: WorldDelta.SetOrderQueue = delta.asInstanceOf[WorldDelta.SetOrderQueue]
-          if entities.contains(d.entityId.value) then
+          entities.get(d.entityId.value).foreach: base =>
+            refundDroppedBuilds(d.entityId, base.owner, d.queue)
             orders = orders.updated(d.entityId.value, d.queue)
             mutated = true
 
@@ -470,9 +471,22 @@ object Reducer:
     ): Unit =
       rules.specOf(kind) match
         case Some(spec) if spec.isBuilding =>
+          // The order this building was paid with, unless it is placed without a worker's order.
+          val paidQueue: Option[(EntityId, OrderQueue)] =
+            for
+              id <- builderId
+              queue <- orders.get(id.value)
+              if queue.current.contains(UnitOrder.Build(kind, anchor))
+            yield (id, queue)
           if !Placement.canPlace(dynamicBlocked, resources, entities, rules.map, spec, anchor) then
             emit(GameEvent.PlacementBlocked(owner, anchor))
+            paidQueue.foreach: (id, queue) =>
+              refundDroppedBuilds(id, owner, queue.pop)
+              orders = orders.updated(id.value, queue.pop)
+              mutated = true
           else
+            val staysOnSite: Boolean =
+              spec.constructionStyle == ConstructionStyle.BuilderStays && spec.buildTicks > 0
             val entityId: EntityId = nextEntityId
             val key: Int = entityId.value
             val centerPos: Vec2 = footprintCenter(anchor, spec.footprintTiles)
@@ -491,6 +505,9 @@ object Reducer:
             dynamicBlocked = markFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
             flowFieldCache = FlowFieldCache.Empty
             if spec.isRefinery then attachRefinery(entityId, anchor, spec.footprintTiles)
+            paidQueue.foreach: (id, queue) =>
+              val next: OrderQueue = if staysOnSite then queue.replaceHead(UnitOrder.Construct(entityId)) else queue.pop
+              orders = orders.updated(id.value, next)
             mutated = true
             emit(GameEvent.BuildingStarted(entityId, kind, owner, anchor))
             if spec.buildTicks <= 0 then
@@ -500,12 +517,25 @@ object Reducer:
                 ticksRemaining = spec.buildTicks,
                 totalTicks = spec.buildTicks,
                 anchor = anchor,
-                builderId = builderId,
+                builderId = if staysOnSite then builderId else None,
               )
               underConstruction = underConstruction.updated(key, construction)
         case _ =>
           emit(GameEvent.CommandRejected(owner, s"Not a building kind: ${kind.value}"))
     end startBuilding
+
+    /** Gives back the full price of buildings that were paid for but will not be started, because their `Build` orders
+      * are missing from the worker's `next` orders. Movement never drops `Build` orders, so it does not check.
+      */
+    private def refundDroppedBuilds(workerId: EntityId, owner: PlayerId, next: OrderQueue): Unit =
+      orders
+        .get(workerId.value)
+        .foreach: current =>
+          current
+            .buildsMissingFrom(next)
+            .flatMap(build => rules.specOf(build.buildingKind))
+            .foreach(spec => updatePlayer(owner, _.addResources(spec.mineralCost, spec.gasCost)))
+    end refundDroppedBuilds
 
     private def attachRefinery(refineryId: EntityId, anchor: TileCoord, footprint: Int): Unit =
       Placement
@@ -568,6 +598,7 @@ object Reducer:
           if spec.isDropoff && !underConstruction.contains(key) then
             dropoffs = removeDropoff(dropoffs, base.owner, entityId)
             dropoffVersion += 1
+          refundDroppedBuilds(entityId, base.owner, OrderQueue.Empty)
           entities = entities - key
           vitals = vitals - key
           velocities = velocities - key

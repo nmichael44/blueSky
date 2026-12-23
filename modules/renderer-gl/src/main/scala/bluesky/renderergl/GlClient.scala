@@ -392,6 +392,9 @@ object GlClient:
               armedTargetOrder = None
               pendingBuildKind = None
               submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.ReturnCargo(workers)))
+          case CardAction.HaltConstructionSelectedTag =>
+            val workers: Vector[EntityId] = CommandCard.ownedWorkers(state, controlledPlayer, selected)
+            submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.HaltConstruction(workers)))
           case CardAction.CancelBuildModeTag =>
             pendingBuildKind = None
           case CardAction.CancelProductionTag =>
@@ -590,8 +593,8 @@ object GlClient:
                             if !consumedBySelectionPanel then
                               pendingBuildKind match
                                 case Some(bKind) =>
-                                  val workerOpt: Option[EntityId] = selected.find: id =>
-                                    state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
+                                  val workerOpt: Option[EntityId] =
+                                    CommandCard.builderFor(state, controlledPlayer, selected, queued = shiftDown)
                                   (workerOpt, rules.specOf(bKind)) match
                                     case (Some(workerId), Some(bSpec)) =>
                                       val (wx, wy) = camera.screenToWorld(cx, cy)
@@ -601,7 +604,8 @@ object GlClient:
                                           PlayerCommand(
                                             tick = state.tick,
                                             playerId = controlledPlayer,
-                                            payload = CommandPayload.PlaceBuilding(workerId, bKind, anchor),
+                                            payload =
+                                              CommandPayload.PlaceBuilding(workerId, bKind, anchor, queued = shiftDown),
                                           ),
                                         )
                                         if !shiftDown then pendingBuildKind = None
@@ -646,6 +650,11 @@ object GlClient:
                           WorldPicking.findEnemyAtScreen(cx, cy, camera, state, controlledPlayer, activeVision(state))
                         val gatherTarget: Option[EntityId] =
                           WorldPicking.findGatherTargetAtScreen(cx, cy, camera, state, controlledPlayer)
+                        val hasWorkers: Boolean =
+                          CommandCard.ownedWorkers(state, controlledPlayer, selected).nonEmpty
+                        val pausedBuilding: Option[EntityId] =
+                          if !hasWorkers then None
+                          else WorldPicking.findPausedBuildingAtScreen(cx, cy, camera, state, controlledPlayer)
                         // Workers can only walk to a geyser without a refinery, so tell the player what is missing.
                         val isBareGeyser: Boolean =
                           clickedEnemy.isEmpty && gatherTarget.isEmpty &&
@@ -653,12 +662,12 @@ object GlClient:
                               .findResourceAtScreen(cx, cy, camera, state)
                               .flatMap(id => state.resources.get(id.value))
                               .exists(node => node.kind == ResourceKind.Gas && node.refineryId.isEmpty)
-                        if isBareGeyser && CommandCard.ownedWorkers(state, controlledPlayer, selected).nonEmpty then
-                          showToast(RefineryRequiredMessage)
+                        if isBareGeyser && hasWorkers then showToast(RefineryRequiredMessage)
                         val order: UnitOrder =
                           clickedEnemy
                             .map(UnitOrder.Attack(_))
                             .orElse(gatherTarget.map(UnitOrder.Gather(_)))
+                            .orElse(pausedBuilding.map(UnitOrder.Construct(_)))
                             .getOrElse(
                               UnitOrder.MoveTo(Vec2(WorldPicking.doubleToFixed(wx), WorldPicking.doubleToFixed(wy))),
                             )

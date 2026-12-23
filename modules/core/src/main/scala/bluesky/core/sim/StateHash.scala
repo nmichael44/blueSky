@@ -185,6 +185,7 @@ object StateHash:
       h.bool(spec.isDropoff)
       h.bool(spec.isWorker)
       h.bool(spec.isRefinery)
+      h.int(spec.constructionStyle.tag)
       h.int(spec.prerequisites.size)
       spec.prerequisites.foreach(k => h.int(k.value))
       h.int(spec.trainableKinds.size)
@@ -304,6 +305,8 @@ object StateHash:
             case Some(origin) =>
               int(SomeTag)
               vec2(origin)
+        case UnitOrder.ConstructTag =>
+          int(order.asInstanceOf[UnitOrder.Construct].buildingId.value)
         case other =>
           throw IllegalStateException(s"Unhandled UnitOrder tag: $other")
     end unitOrder

@@ -182,7 +182,7 @@ object CombatPhase:
             state.entityOf(targetId)
               .filter(other => isHostileLivingTarget(attackerBase.owner, targetId, other, state))
               .map(targetId -> _)
-          case UnitOrder.MoveToTag | UnitOrder.GatherTag | UnitOrder.BuildTag =>
+          case UnitOrder.MoveToTag | UnitOrder.GatherTag | UnitOrder.BuildTag | UnitOrder.ConstructTag =>
             None
           case UnitOrder.AttackMoveTag | UnitOrder.PatrolTag =>
             val cached: Int = preAcquiredTargets.lookup(attackerId.value)

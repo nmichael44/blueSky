@@ -39,6 +39,7 @@ final class ReplayCodecSuite extends ScalaCheckSuite:
         target <- genVec2
         ret <- Gen.option(genVec2)
       yield UnitOrder.Patrol(target, ret),
+      Arbitrary.arbitrary[Int].map(id => UnitOrder.Construct(EntityId(id))),
     )
 
   private val genCommandPayload: Gen[CommandPayload] =
@@ -71,7 +72,8 @@ final class ReplayCodecSuite extends ScalaCheckSuite:
         bKind <- Arbitrary.arbitrary[Int]
         x <- Arbitrary.arbitrary[Int]
         y <- Arbitrary.arbitrary[Int]
-      yield CommandPayload.PlaceBuilding(EntityId(wId), UnitKindId(bKind), TileCoord(x, y)),
+        queued <- Arbitrary.arbitrary[Boolean]
+      yield CommandPayload.PlaceBuilding(EntityId(wId), UnitKindId(bKind), TileCoord(x, y), queued),
       for
         target <- Arbitrary.arbitrary[Int]
         amount <- genFixed
@@ -82,6 +84,7 @@ final class ReplayCodecSuite extends ScalaCheckSuite:
       yield CommandPayload.CancelProduction(EntityId(bId), slot),
       Arbitrary.arbitrary[Int].map(id => CommandPayload.CancelConstruction(EntityId(id))),
       Arbitrary.arbitrary[Int].map(id => CommandPayload.ReturnCargo(Vector(EntityId(id)))),
+      Arbitrary.arbitrary[Int].map(id => CommandPayload.HaltConstruction(Vector(EntityId(id)))),
     )
 
   private val genReplayFile: Gen[ReplayFile] =

@@ -127,6 +127,25 @@ object CommandPhase:
     end setHarvester
 
     var pendingBalances: IntMap[PendingBalance] = IntMap.empty
+
+    def currentOrders(entityId: EntityId): OrderQueue =
+      pendingOrders.getOrElse(entityId.value, state.orders.getOrElse(entityId.value, OrderQueue.Empty))
+    end currentOrders
+
+    // `Reducer` refunds the paid `Build` orders this drops, and later commands this tick can spend that money.
+    def setOrders(entityId: EntityId, owner: PlayerId, queue: OrderQueue): Unit =
+      val (minerals, gas) = buildRefund(currentOrders(entityId).buildsMissingFrom(queue), rules)
+      if minerals != 0 || gas != 0 then
+        pendingBalances = creditRefund(state, owner, pendingBalances, minerals, gas)
+      pendingOrders = pendingOrders.updated(entityId.value, queue)
+      deltas += WorldDelta.SetOrderQueue(entityId, queue)
+    end setOrders
+
+    // A worker at work on a building, unless it was halted earlier this tick.
+    def isLocked(entityId: EntityId): Boolean =
+      state.isConstructing(entityId) && currentOrders(entityId).current.exists(_.tag == UnitOrder.ConstructTag)
+    end isLocked
+
     // Production queues as already modified by earlier commands this tick, so queue indices stay consistent.
     var pendingQueues: IntMap[ProductionQueue] = IntMap.empty
     // Buildings already cancelled this tick, so a repeated command cannot refund the same building twice.
@@ -152,15 +171,28 @@ object CommandPhase:
                     if p.order.tag == UnitOrder.StopTag then
                       deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
                       events += GameEvent.OrderIssued(entityId, UnitOrder.Stop, queued = false)
-                    else if p.order.tag != UnitOrder.BuildTag then
+                    else if p.order.tag != UnitOrder.BuildTag && p.order.tag != UnitOrder.ConstructTag then
                       val targetPosOpt: Option[Vec2] = rallyTargetPosition(p.order, state)
                       deltas += WorldDelta.SetRallyPoint(entityId, targetPosOpt, Vector(p.order), p.queued)
                       events += GameEvent.OrderIssued(entityId, p.order, p.queued)
+                else if p.order.tag == UnitOrder.BuildTag then
+                  // Accepting it would let a player collect refunds for buildings that were never paid for.
+                  events += GameEvent.CommandRejected(cmd.playerId, "Buildings are placed with PlaceBuilding")
+                else if isLocked(entityId) && !p.queued then ()
+                else if p.order.tag == UnitOrder.ConstructTag && base.spec.isWorker &&
+                  !state.isPausedConstruction(cmd.playerId, p.order.asInstanceOf[UnitOrder.Construct].buildingId)
+                then events += GameEvent.CommandRejected(cmd.playerId, s"Nothing to construct for ${entityId.value}")
                 else if p.order.tag == UnitOrder.GatherTag then
                   val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
                   val canGather: Boolean =
                     base.spec.isWorker && state.isHarvestableBy(cmd.playerId, gather.resourceId)
-                  if canGather then
+                  val waitsItsTurn: Boolean =
+                    p.queued && currentHarvester(entityId).isEmpty && !currentOrders(entityId).isEmpty
+                  if canGather && waitsItsTurn then
+                    setOrders(entityId, base.owner, currentOrders(entityId).enqueue(gather))
+                    events += GameEvent.OrderIssued(entityId, gather, queued = true)
+                  else if canGather then
+                    if !currentOrders(entityId).isEmpty then setOrders(entityId, base.owner, OrderQueue.Empty)
                     val harvester: HarvesterState = HarvesterState(
                       resourceId = gather.resourceId,
                       dropoffId = None,
@@ -173,14 +205,12 @@ object CommandPhase:
                     events += GameEvent.CommandRejected(cmd.playerId, s"Cannot gather with entity ${entityId.value}")
                 else
                   if !p.queued && currentHarvester(entityId).isDefined then setHarvester(entityId, None)
-                  val existing: OrderQueue =
-                    pendingOrders.getOrElse(entityId.value, state.orders.getOrElse(entityId.value, OrderQueue.Empty))
+                  val existing: OrderQueue = currentOrders(entityId)
                   val effectiveOrder: UnitOrder =
-                    resolveIssuedOrder(p.order, base.transform.position, existing, p.queued, state)
+                    resolveIssuedOrder(p.order, base, existing, p.queued, state)
                   val updated: OrderQueue =
                     if p.queued then existing.enqueue(effectiveOrder) else existing.replace(effectiveOrder)
-                  pendingOrders = pendingOrders.updated(entityId.value, updated)
-                  deltas += WorldDelta.SetOrderQueue(entityId, updated)
+                  setOrders(entityId, base.owner, updated)
                   events += GameEvent.OrderIssued(entityId, effectiveOrder, p.queued)
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot order entity ${entityId.value}")
@@ -189,12 +219,12 @@ object CommandPhase:
           val p: CommandPayload.StopUnits = cmd.payload.asInstanceOf[CommandPayload.StopUnits]
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
+              case Some(base) if base.owner == cmd.playerId && isLocked(entityId) => ()
               case Some(base) if base.owner == cmd.playerId =>
                 if state.producers.contains(entityId.value) then
                   deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
                 if currentHarvester(entityId).isDefined then setHarvester(entityId, None)
-                pendingOrders = pendingOrders.updated(entityId.value, OrderQueue.Empty)
-                deltas += WorldDelta.SetOrderQueue(entityId, OrderQueue.Empty)
+                setOrders(entityId, base.owner, OrderQueue.Empty)
                 events += GameEvent.OrderIssued(entityId, UnitOrder.Stop, queued = false)
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot stop entity ${entityId.value}")
@@ -203,8 +233,10 @@ object CommandPhase:
           val p: CommandPayload.ReturnCargo = cmd.payload.asInstanceOf[CommandPayload.ReturnCargo]
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
+              case Some(base) if base.owner == cmd.playerId && isLocked(entityId) => ()
               case Some(base) if base.owner == cmd.playerId && state.dropoffs.contains(cmd.playerId.value) =>
                 state.cargo.get(entityId.value).foreach: cargo =>
+                  if !currentOrders(entityId).isEmpty then setOrders(entityId, base.owner, OrderQueue.Empty)
                   val resourceId: EntityId = currentHarvester(entityId)
                     .map(_.resourceId)
                     .getOrElse(EconomyPhase.nodeAfterDelivery(state, base, cargo.kind))
@@ -217,6 +249,17 @@ object CommandPhase:
                   setHarvester(entityId, Some(returning))
               case _ =>
                 events += GameEvent.CommandRejected(cmd.playerId, s"Cannot return cargo of entity ${entityId.value}")
+
+        case CommandPayload.HaltConstructionTag =>
+          val p: CommandPayload.HaltConstruction = cmd.payload.asInstanceOf[CommandPayload.HaltConstruction]
+          p.entityIds.foreach: entityId =>
+            state.entityOf(entityId) match
+              case Some(base) if base.owner == cmd.playerId =>
+                if isLocked(entityId) then
+                  setOrders(entityId, base.owner, OrderQueue.Empty)
+                  events += GameEvent.OrderIssued(entityId, UnitOrder.Stop, queued = false)
+              case _ =>
+                events += GameEvent.CommandRejected(cmd.playerId, s"Cannot halt entity ${entityId.value}")
 
         case CommandPayload.TrainUnitTag =>
           val p: CommandPayload.TrainUnit = cmd.payload.asInstanceOf[CommandPayload.TrainUnit]
@@ -283,17 +326,25 @@ object CommandPhase:
 
         case CommandPayload.PlaceBuildingTag =>
           val p: CommandPayload.PlaceBuilding = cmd.payload.asInstanceOf[CommandPayload.PlaceBuilding]
-          pendingBalances = handlePlaceBuilding(
-            state,
-            cmd.playerId,
-            p.workerId,
-            p.buildingKind,
-            p.anchor,
-            rules,
-            pendingBalances,
-            deltas,
-            events,
-          )
+          val isHarvesting: Boolean = currentHarvester(p.workerId).isDefined
+          // The orders of a harvesting worker are its trips between node and base, so there is nothing to wait for.
+          val keepsOrders: Boolean = p.queued && !isHarvesting
+          val before: OrderQueue = currentOrders(p.workerId)
+          val kept: OrderQueue = if keepsOrders then before else OrderQueue.Empty
+          val refund: (Int, Int) = buildRefund(before.buildsMissingFrom(kept), rules)
+          val build: UnitOrder.Build = UnitOrder.Build(p.buildingKind, p.anchor)
+          if isLocked(p.workerId) && !p.queued then
+            events += GameEvent.CommandRejected(cmd.playerId, s"Worker ${p.workerId.value} is constructing")
+          else if kept.orders.contains(build) then events += GameEvent.PlacementBlocked(cmd.playerId, p.anchor)
+          else
+            affordableBuilding(state, cmd.playerId, p, rules, pendingBalances, refund, events).foreach: spec =>
+              if isHarvesting then setHarvester(p.workerId, None)
+              if !keepsOrders && !before.isEmpty then setOrders(p.workerId, cmd.playerId, kept)
+              setOrders(p.workerId, cmd.playerId, kept.enqueue(build))
+              deltas += WorldDelta.SpendResources(cmd.playerId, spec.mineralCost, spec.gasCost)
+              pendingBalances =
+                creditRefund(state, cmd.playerId, pendingBalances, -spec.mineralCost, -spec.gasCost)
+              events += GameEvent.OrderIssued(p.workerId, build, p.queued)
 
         case CommandPayload.DebugDealDamageTag =>
           val p: CommandPayload.DebugDealDamage = cmd.payload.asInstanceOf[CommandPayload.DebugDealDamage]
@@ -307,7 +358,7 @@ object CommandPhase:
 
   private def resolveIssuedOrder(
     order: UnitOrder,
-    unitPos: Vec2,
+    unit: EntityBase,
     existing: OrderQueue,
     queued: Boolean,
     state: GameState,
@@ -317,9 +368,13 @@ object CommandPhase:
       if patrol.returnPoint.isDefined then patrol
       else
         val origin: Vec2 =
-          if queued then existing.orders.lastOption.flatMap(rallyTargetPosition(_, state)).getOrElse(unitPos)
-          else unitPos
+          if queued then
+            existing.orders.lastOption.flatMap(rallyTargetPosition(_, state)).getOrElse(unit.transform.position)
+          else unit.transform.position
         UnitOrder.Patrol(patrol.target, Some(origin))
+    else if order.tag == UnitOrder.ConstructTag && !unit.spec.isWorker then
+      // Only workers can build, so other units in the group just go there.
+      rallyTargetPosition(order, state).fold(UnitOrder.Stop)(UnitOrder.MoveTo(_))
     else order
   end resolveIssuedOrder
 
@@ -332,6 +387,8 @@ object CommandPhase:
         state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
       case UnitOrder.GatherTag =>
         state.entityOf(order.asInstanceOf[UnitOrder.Gather].resourceId).map(_.transform.position)
+      case UnitOrder.ConstructTag =>
+        state.entityOf(order.asInstanceOf[UnitOrder.Construct].buildingId).map(_.transform.position)
       case _ => None
   end rallyTargetPosition
 
@@ -422,6 +479,14 @@ object CommandPhase:
     )
   end constructionRefund
 
+  /** The full price `(minerals, gas)` of buildings that were paid for but never started. */
+  private def buildRefund(builds: Vector[UnitOrder.Build], rules: GameRules): (Int, Int) =
+    if builds.isEmpty then (0, 0)
+    else
+      val specs: Vector[UnitSpec] = builds.flatMap(build => rules.specOf(build.buildingKind))
+      (specs.map(_.mineralCost).sum, specs.map(_.gasCost).sum)
+  end buildRefund
+
   /** Adds a refund to the player's pending balance so later commands this tick can spend it. */
   private def creditRefund(
     state: GameState,
@@ -440,55 +505,43 @@ object CommandPhase:
         throw IllegalStateException(s"Refund for unknown player ${playerId.value}")
   end creditRefund
 
-  private def handlePlaceBuilding(
+  /** The spec of the building to place, or `None` after reporting why it cannot be placed. `refund` is what the worker
+    * gets back for buildings it will no longer start, which can be spent on this one.
+    */
+  private def affordableBuilding(
     state: GameState,
     playerId: PlayerId,
-    workerId: EntityId,
-    buildingKind: UnitKindId,
-    anchor: TileCoord,
+    command: CommandPayload.PlaceBuilding,
     rules: GameRules,
     pendingBalances: IntMap[PendingBalance],
-    deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
+    refund: (Int, Int),
     events: scala.collection.mutable.Builder[GameEvent, Vector[GameEvent]],
-  ): IntMap[PendingBalance] =
-    (state.entityOf(workerId), rules.specOf(buildingKind), state.playerOf(playerId)) match
-      case (Some(worker), Some(buildingSpec), Some(player))
-          if worker.owner == playerId && worker.spec.isWorker && buildingSpec.isBuilding =>
+  ): Option[UnitSpec] =
+    (state.entityOf(command.workerId), rules.specOf(command.buildingKind), state.playerOf(playerId)) match
+      case (Some(worker), Some(spec), Some(player))
+          if worker.owner == playerId && worker.spec.isWorker && spec.isBuilding =>
         val missingPrereq: Option[UnitKindId] =
-          buildingSpec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
-        var availMinerals: Int = player.minerals
-        var availGas: Int = player.gas
-        pendingBalances.get(playerId.value) match
-          case Some(b) =>
-            availMinerals = b.minerals
-            availGas = b.gas
-          case None => ()
-        if missingPrereq.isDefined then
-          events += GameEvent.TechPrerequisiteMissing(playerId, missingPrereq.get)
-          pendingBalances
-        else if availMinerals < buildingSpec.mineralCost then
-          events += GameEvent.InsufficientResources(playerId, ResourceKind.Minerals)
-          pendingBalances
-        else if availGas < buildingSpec.gasCost then
-          events += GameEvent.InsufficientResources(playerId, ResourceKind.Gas)
-          pendingBalances
-        else if !Placement.canPlace(state, rules.map, buildingSpec, anchor) then
-          events += GameEvent.PlacementBlocked(playerId, anchor)
-          pendingBalances
-        else
-          deltas += WorldDelta.SpendResources(playerId, buildingSpec.mineralCost, buildingSpec.gasCost)
-          deltas += WorldDelta.StartBuilding(buildingKind, playerId, anchor, Some(workerId))
-          pendingBalances.updated(
-            playerId.value,
-            PendingBalance(availMinerals - buildingSpec.mineralCost, availGas - buildingSpec.gasCost),
-          )
+          spec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
+        val balance: PendingBalance =
+          pendingBalances.getOrElse(playerId.value, PendingBalance(player.minerals, player.gas))
+        val problem: Option[GameEvent] =
+          if missingPrereq.isDefined then Some(GameEvent.TechPrerequisiteMissing(playerId, missingPrereq.get))
+          else if balance.minerals + refund._1 < spec.mineralCost then
+            Some(GameEvent.InsufficientResources(playerId, ResourceKind.Minerals))
+          else if balance.gas + refund._2 < spec.gasCost then
+            Some(GameEvent.InsufficientResources(playerId, ResourceKind.Gas))
+          else if !Placement.canPlace(state, rules.map, spec, command.anchor) then
+            Some(GameEvent.PlacementBlocked(playerId, command.anchor))
+          else None
+        problem.foreach(events += _)
+        Option.when(problem.isEmpty)(spec)
       case _ =>
         events += GameEvent.CommandRejected(
           playerId,
-          s"Cannot place building ${buildingKind.value} with worker ${workerId.value}",
+          s"Cannot place building ${command.buildingKind.value} with worker ${command.workerId.value}",
         )
-        pendingBalances
-  end handlePlaceBuilding
+        None
+  end affordableBuilding
 
 end CommandPhase
 

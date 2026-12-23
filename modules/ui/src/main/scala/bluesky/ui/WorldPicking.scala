@@ -100,6 +100,21 @@ object WorldPicking:
     closest(targets, screenDistance(sx, sy, camera))
   end findGatherTargetAtScreen
 
+  /** Returns the closest paused building of `player` under screen coordinate `(sx, sy)` that a worker can resume. */
+  def findPausedBuildingAtScreen(
+    sx: Double,
+    sy: Double,
+    camera: Camera,
+    state: GameState,
+    player: PlayerId,
+  ): Option[EntityId] =
+    val paused: Iterator[(Int, EntityBase)] =
+      state.underConstruction.keysIterator
+        .filter(id => state.isPausedConstruction(player, EntityId(id)))
+        .flatMap(id => state.entities.get(id).map(id -> _))
+    closest(paused, screenDistance(sx, sy, camera))
+  end findPausedBuildingAtScreen
+
   private def visibleEnemies(
     state: GameState,
     player: PlayerId,

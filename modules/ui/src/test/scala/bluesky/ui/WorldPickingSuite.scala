@@ -132,4 +132,33 @@ final class WorldPickingSuite extends FunSuite:
     assertEquals(WorldPicking.formatNetBadge(NetworkStatus.WaitingForTurn(Tick(42L))), "[NET: WAIT T42]")
     assertEquals(WorldPicking.formatNetBadge(NetworkStatus.Desynced(Tick(10L), Vector.empty)), "[NET: DESYNC!]")
 
+  test("right-clicking finds paused buildings of the player, but not ones with a builder"):
+    val depot: UnitSpec = UnitSpec(
+      kind = UnitKindId(30),
+      name = "Depot",
+      maxHp = Fixed.fromInt(100),
+      moveSpeed = Fixed.Zero,
+      radius = Fixed.One,
+      supplyCost = 0,
+      layer = MovementLayer.Ground,
+      footprintTiles = 2,
+    )
+    val owner: PlayerId = PlayerId(1)
+    val base: EntityBase = EntityBase(depot, owner, Transform(Vec2.fromInts(9, 5), Fixed.Zero, depot.radius))
+    def withBuilder(builderId: Option[EntityId]): GameState =
+      GameState
+        .initial(1L, Vector.empty)
+        .copy(
+          entities = IntMap(3 -> base),
+          underConstruction = IntMap(3 -> ConstructionState(5, 10, TileCoord(8, 4), builderId)),
+        )
+    end withBuilder
+    def find(state: GameState, player: PlayerId): Option[EntityId] =
+      val (sx, sy) = cam.worldToScreen(9.0, 5.0)
+      WorldPicking.findPausedBuildingAtScreen(sx, sy, cam, state, player)
+    end find
+    assertEquals(find(withBuilder(None), owner), Some(EntityId(3)))
+    assertEquals(find(withBuilder(Some(EntityId(8))), owner), None)
+    assertEquals(find(withBuilder(None), PlayerId(2)), None)
+
 end WorldPickingSuite

@@ -6,7 +6,7 @@ import munit.FunSuite
 import scala.collection.immutable.IntMap
 
 final class VisionGridSuite extends FunSuite:
-  private inline val ExpectedUnitSpecArity = 22
+  private inline val ExpectedUnitSpecArity = 23
 
   private val player1: PlayerId = PlayerId(1)
   private val kindA: UnitKindId = UnitKindId(1)

@@ -13,7 +13,9 @@ enum CommandPayload(val tag: Int):
       extends CommandPayload(CommandPayload.IssueOrderTag)
   case StopUnits(entityIds: Vector[EntityId]) extends CommandPayload(CommandPayload.StopUnitsTag)
   case TrainUnit(buildingId: EntityId, unitKind: UnitKindId) extends CommandPayload(CommandPayload.TrainUnitTag)
-  case PlaceBuilding(workerId: EntityId, buildingKind: UnitKindId, anchor: TileCoord)
+
+  /** Pays for a building and sends the worker to build it, after its other orders when `queued`. */
+  case PlaceBuilding(workerId: EntityId, buildingKind: UnitKindId, anchor: TileCoord, queued: Boolean)
       extends CommandPayload(CommandPayload.PlaceBuildingTag)
   case DebugDealDamage(target: EntityId, amount: Fixed) extends CommandPayload(CommandPayload.DebugDealDamageTag)
 
@@ -28,6 +30,11 @@ enum CommandPayload(val tag: Int):
     * Workers without cargo ignore it.
     */
   case ReturnCargo(entityIds: Vector[EntityId]) extends CommandPayload(CommandPayload.ReturnCargoTag)
+
+  /** Takes workers off the buildings they are working on, which are paused until another worker resumes them. Other
+    * units ignore it.
+    */
+  case HaltConstruction(entityIds: Vector[EntityId]) extends CommandPayload(CommandPayload.HaltConstructionTag)
 end CommandPayload
 
 object CommandPayload:
@@ -41,6 +48,7 @@ object CommandPayload:
   inline val CancelProductionTag = 7
   inline val CancelConstructionTag = 8
   inline val ReturnCargoTag = 9
+  inline val HaltConstructionTag = 10
 end CommandPayload
 
 final case class PlayerCommand(
