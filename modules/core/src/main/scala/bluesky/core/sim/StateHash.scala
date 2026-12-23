@@ -20,8 +20,6 @@ object StateHash:
   private inline val MixMul1 = 0xbf58476d1ce4e5b9L
   private inline val MixMul2 = 0x94d049bb133111ebL
   private inline val ByteMask = 0xffL
-  private inline val ZeroIndex = 0
-  private inline val IndexStep = 1
   private inline val BitsPerByte = 8
   private inline val BytesPerInt = 4
   private inline val BytesPerLong = 8
@@ -216,17 +214,17 @@ object StateHash:
     end feedByte
 
     def int(value: Int): Unit =
-      var i: Int = ZeroIndex
+      var i: Int = 0
       while i < BytesPerInt do
         feedByte((value >>> (i * BitsPerByte)).toLong)
-        i += IndexStep
+        i += 1
     end int
 
     def long(value: Long): Unit =
-      var i: Int = ZeroIndex
+      var i: Int = 0
       while i < BytesPerLong do
         feedByte(value >>> (i * BitsPerByte))
-        i += IndexStep
+        i += 1
     end long
 
     def bool(value: Boolean): Unit =
@@ -236,10 +234,10 @@ object StateHash:
     def string(value: String): Unit =
       val bytes: Array[Byte] = value.getBytes(java.nio.charset.StandardCharsets.UTF_8).nn
       int(bytes.length)
-      var i: Int = ZeroIndex
+      var i: Int = 0
       while i < bytes.length do
         feedByte(bytes(i).toLong)
-        i += IndexStep
+        i += 1
     end string
 
     def fixed(value: Fixed): Unit = long(value.raw)
@@ -325,13 +323,13 @@ object StateHash:
     def staticMap(map: StaticMap): Unit =
       int(map.width)
       int(map.height)
-      var i: Int = ZeroIndex
+      var i: Int = 0
       val len: Int = map.tiles.length
       while i < len do
         val tile: Tile = map.tiles(i)
         int(tile.terrain.tag)
         int(tile.elevation)
-        i += IndexStep
+        i += 1
     end staticMap
 
     def finish: Long =
