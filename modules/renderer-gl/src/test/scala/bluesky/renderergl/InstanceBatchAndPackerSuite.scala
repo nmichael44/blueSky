@@ -27,7 +27,9 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     assertEqualsDouble(batch.rawFloatAt(lineBase + 1).toDouble, 2.0, Tol)
     assertEqualsDouble(batch.rawFloatAt(lineBase + 2).toDouble, 2.5, Tol)
     assertEqualsDouble(batch.rawFloatAt(lineBase + 3).toDouble, 0.1, Tol)
-    assertEqualsDouble(batch.rawFloatAt(lineBase + 9).toDouble, InstanceBatch.LineBeamShape.toDouble, Tol)
+    assertEqualsDouble(batch.rawFloatAt(lineBase + 8).toDouble, 0.6, Tol)
+    assertEqualsDouble(batch.rawFloatAt(lineBase + 9).toDouble, 0.8, Tol)
+    assertEqualsDouble(batch.rawFloatAt(lineBase + 10).toDouble, InstanceBatch.LineBeamShape.toDouble, Tol)
 
     // Two batches appended back-to-back, as InstanceRingBuffer does into a mapped region.
     val second: InstanceBatch = new InstanceBatch(initialCapacity = 16)
@@ -38,6 +40,24 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     second.appendTo(buf)
     assertEquals(buf.position(), batch.floatCount + second.floatCount)
     assertEqualsDouble(buf.get(batch.floatCount).toDouble, 7.0, Tol)
+
+  test("rotations are packed as cosine and sine"):
+    val quarterTurn: Float = (math.Pi / 2.0).toFloat
+    val sprites: InstanceBatch = new InstanceBatch()
+    sprites.push(0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 0f, InstanceBatch.RingShape, 0f, 0f)
+    sprites.push(0f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, quarterTurn, InstanceBatch.RingShape, 0f, 0f)
+    val second: Int = InstanceBatch.FloatsPerInstance
+    val turns: Vector[Float] = Vector(8, 9, second + 8, second + 9).map(sprites.rawFloatAt)
+    turns
+      .zip(Vector(1.0, 0.0, 0.0, 1.0))
+      .foreach((actual, expected) => assertEqualsDouble(actual.toDouble, expected, Tol))
+
+    val models: ModelBatches = new ModelBatches()
+    models.push(ModelLibrary.Marine, 0f, 0f, 0f, 1f, TeamColor(0f, 0f, 0f), 1f, quarterTurn, -quarterTurn, 0.5f)
+    val packedModel: Vector[Float] = (8 to 12).toVector.map(models.batchFor(ModelLibrary.Marine).rawFloatAt)
+    packedModel
+      .zip(Vector(0.0, 1.0, 0.0, -1.0, 0.5))
+      .foreach((actual, expected) => assertEqualsDouble(actual.toDouble, expected, Tol))
 
   /** Ground, model and overlay batches for the skirmish start with one of player 1's units selected. */
   private def packed(

@@ -15,8 +15,8 @@ float aaMask(float d, float aa) {
 }
 
 void main() {
-  int shape = int(vParams.y + 0.5);
-  float p1 = vParams.z;
+  int shape = int(vParams.z + 0.5);
+  float p1 = vParams.w;
   vec2 p = vLocal;
   float aa = max(length(fwidth(p)), 0.02);
   // Un-normalized local position (world tiles or screen px) so strokes stay uniform on non-square quads.

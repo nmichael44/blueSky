@@ -43,7 +43,7 @@ final class MinimapPackerSuite extends FunSuite:
     // Without Fog of War, P2's units & buildings across the map are also packed as blips
     assert(noFog.count > withFog.count)
     // Last packed instance is always an edge of the camera footprint outline
-    val lastShapeIdx: Int = (withFog.count - 1) * InstanceBatch.FloatsPerInstance + 9
+    val lastShapeIdx: Int = (withFog.count - 1) * InstanceBatch.FloatsPerInstance + 10
     assertEquals(withFog.rawFloatAt(lastShapeIdx).toInt, InstanceBatch.LineBeamShape)
 
 end MinimapPackerSuite

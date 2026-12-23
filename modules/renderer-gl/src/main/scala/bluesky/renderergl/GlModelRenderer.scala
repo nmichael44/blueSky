@@ -112,7 +112,7 @@ object GlModelRenderer:
   private inline val VertexBinding = 0
   private inline val InstanceBinding = 1
   private inline val FirstInstanceAttrib = 4
-  private inline val InstanceVec4s = 3
+  private inline val InstanceVec4s = 4
   private inline val FloatBytes = 4
   private inline val IndexBytes = 4
   private inline val ShadowSlopeBias = 1.5f

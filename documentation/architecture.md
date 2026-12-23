@@ -554,7 +554,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
 
 #### 7c — Asset Pipeline & Static 3D Models (`renderer-gl`)
 - [x] glTF 2.0 loading with a small dedicated loader (`ModelMesh`, `Json`) into a single shared vertex / index buffer. Materials are baked into the vertices, and one named part per model (`turret`, `radar`) can turn around its pivot; 7d extends this to more parts. `ModelLibrary` maps `SpriteKind` and `ResourceKind` to a model and fails at startup on missing assets; `ui.BodyHeight` holds flight altitude and body heights.
-- [x] Instanced drawing grouped by mesh: interpolated position, height, `HeadingCache` facing and team color per instance, through the persistently mapped `InstanceRingBuffer`. One `glDrawElementsInstancedBaseVertexBaseInstance` call per model and pass (at most 12); a single `glMultiDrawElementsIndirect` is only worth it with many more models.
+- [x] Instanced drawing grouped by mesh: interpolated position, height, `HeadingCache` facing and team color per instance, through the persistently mapped `InstanceRingBuffer`. Rotations are sent as cosine and sine, computed once per instance on the CPU, so no vertex shader does trigonometry. One `glDrawElementsInstancedBaseVertexBaseInstance` call per model and pass (at most 12); a single `glMultiDrawElementsIndirect` is only worth it with many more models.
 - [x] Building construction progress (the model grows from the ground up with a glowing edge) and resource nodes as models.
 - [ ] In-flight projectiles as models (still screen-space glows).
 - [x] A style-test spike first: one generated tank and one base structure, rendered as Blender previews and then loaded in-game, to approve the art direction before generating the full roster.

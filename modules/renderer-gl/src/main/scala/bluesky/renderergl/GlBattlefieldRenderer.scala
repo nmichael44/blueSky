@@ -296,7 +296,7 @@ object GlBattlefieldRenderer:
     )
   end flatProjection
 
-  /** Declares per-instance `vec4` attribute `attrib` as the `vec4Index`-th vec4 of each 48-byte instance record. */
+  /** Declares per-instance `vec4` attribute `attrib` as the `vec4Index`-th vec4 of each 64-byte instance record. */
   private def defineInstanceAttrib(vao: Int, attrib: Int, vec4Index: Int): Unit =
     glEnableVertexArrayAttrib(vao, attrib)
     glVertexArrayAttribFormat(vao, attrib, Vec4Components, GL_FLOAT, false, vec4Index * Vec4Bytes)
