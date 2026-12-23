@@ -1636,5 +1636,44 @@
       "visionGrid": 0.1044,
       "total": 2.1876
     }
+  },
+  {
+    "sha": "9c809943318251c3667fa13b5f725682ebab468a",
+    "shortSha": "9c80994",
+    "date": "2026-12-23T19:15:27+02:00",
+    "message": "feat: have workers walk to and put up buildings (#97)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 534,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "3599511551821021028",
+    "sequential": {
+      "avgMs": 2.5359,
+      "p50Ms": 2.2968,
+      "p95Ms": 3.4383,
+      "p99Ms": 17.7484,
+      "maxMs": 18.7747
+    },
+    "parallel": {
+      "avgMs": 2.0448,
+      "p50Ms": 1.8844,
+      "p95Ms": 3.8641,
+      "p99Ms": 9.2119,
+      "maxMs": 9.4597
+    },
+    "phasesMs": {
+      "command": 0.038,
+      "economy": 0.332,
+      "flowFields": 0.4044,
+      "movement": 1.5045,
+      "combat": 0.1317,
+      "resolution": 0.0125,
+      "spatialGrid": 0.0313,
+      "visionGrid": 0.0921,
+      "total": 2.5465
+    }
   }
 ]
