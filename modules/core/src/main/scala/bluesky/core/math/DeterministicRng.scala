@@ -43,7 +43,7 @@ final case class DeterministicRng(state: Long):
 
   def nextBoolean: (Boolean, DeterministicRng) =
     val nextState: Long = state + Gamma
-    ((mix(nextState) & LowBitMask) == 0L, DeterministicRng(nextState))
+    ((mix(nextState) & 1L) == 0L, DeterministicRng(nextState))
   end nextBoolean
 
   /** Derives an independent deterministic RNG stream from this state and a salt. */
@@ -62,7 +62,6 @@ object DeterministicRng:
   private inline val Shift3 = 31
   private inline val IntShift = 32
   private inline val UnitFixedShift = 48
-  private inline val LowBitMask = 1L
   private inline val UnsignedIntRange = 1L << 32
 
   def fromSeed(seed: Long): DeterministicRng = DeterministicRng(seed)
