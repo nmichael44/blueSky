@@ -1831,5 +1831,44 @@
       "visionGrid": 0.1157,
       "total": 1.7066
     }
+  },
+  {
+    "sha": "f6fa2f3a311298686d1582749990936b2b629016",
+    "shortSha": "f6fa2f3",
+    "date": "2026-12-24T22:40:42+02:00",
+    "message": "perf(core): allocate only one tuple per DeterministicRng draw (#105)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 534,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "6712690338981859575",
+    "sequential": {
+      "avgMs": 2.2766,
+      "p50Ms": 1.936,
+      "p95Ms": 3.2103,
+      "p99Ms": 9.3899,
+      "maxMs": 9.8757
+    },
+    "parallel": {
+      "avgMs": 2.022,
+      "p50Ms": 1.6204,
+      "p95Ms": 4.6998,
+      "p99Ms": 7.1484,
+      "maxMs": 7.2009
+    },
+    "phasesMs": {
+      "command": 0.0393,
+      "economy": 0.0716,
+      "flowFields": 0.3081,
+      "movement": 1.4634,
+      "combat": 0.126,
+      "resolution": 0.0119,
+      "spatialGrid": 0.0296,
+      "visionGrid": 0.1429,
+      "total": 2.1928
+    }
   }
 ]
