@@ -38,6 +38,29 @@ final class DeterministicRngSuite extends ScalaCheckSuite:
       val (value, _) = DeterministicRng.fromSeed(seed).nextFixedUnit
       assert(value >= Fixed.Zero && value < Fixed.One)
 
+  test("nextLong matches the SplitMix64 reference sequence for seed 0"):
+    val expected: Vector[Long] = Vector(0xe220a8397b1dcdafL, 0x6e789e6aa1b965f4L, 0x06c45d188009454fL)
+    assertEquals(drawLongs(DeterministicRng.fromSeed(0L), expected.size), expected)
+
+  property("every draw takes its value and next state from nextLong"):
+    forAll: (seed: Long, salt: Long) =>
+      val rng: DeterministicRng = DeterministicRng.fromSeed(seed)
+      val (raw, next) = rng.nextLong
+      assertEquals(rng.nextInt, ((raw >>> 32).toInt, next))
+      assertEquals(rng.nextFixedUnit, (Fixed.fromRaw(raw >>> 48), next))
+      assertEquals(rng.nextBoolean, ((raw & 1L) == 0L, next))
+      assertEquals(rng.fork(salt), DeterministicRng(DeterministicRng(seed ^ salt).nextLong._1))
+
+  property("nextIntBounded skips rejected draws and continues after the accepted one"):
+    // Large bounds reject up to half of all draws, so the loop often runs more than once.
+    forAll(Gen.long, Gen.choose(1 << 30, Int.MaxValue)): (seed: Long, bound: Int) =>
+      val threshold: Long = (1L << 32) % bound
+      val (raw, next) = Iterator
+        .iterate(DeterministicRng.fromSeed(seed).nextLong)(_._2.nextLong)
+        .dropWhile((value, _) => (value >>> 32) < threshold)
+        .next()
+      assertEquals(DeterministicRng.fromSeed(seed).nextIntBounded(bound), (((raw >>> 32) % bound).toInt, next))
+
   private def drawLongs(initial: DeterministicRng, count: Int): Vector[Long] =
     val builder = Vector.newBuilder[Long]
     var rng: DeterministicRng = initial
