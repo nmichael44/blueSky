@@ -330,6 +330,18 @@ blueSky/
   - **Guardrails:** Warns at `> +10%` slowdown; fails the check at `> +25%` regression, `ParallelStepper` avg `> 50 ms/tick` (20 Hz budget), or `StateHash` divergence.
 - **Historical Performance Dashboard (`.github/workflows/benchmark-history.yml`):** On merges to `main`, appends the benchmark report to `bench-history.json` on the orphan `gh-pages` branch and publishes an interactive auto-scaled Chart.js dashboard (filtering the pre-cache `e06d238` outlier and toggling the 50 ms budget line off by default) at **`https://nmichael44.github.io/blueSky/`**.
 
+### 8.2 Voice Generation Tools (Installed Outside the Repository)
+
+The voices are made by `tools/voices`, which needs speech models: Kokoro (English), Chatterbox (Greek) and Whisper (checks what the clips say). They are only needed to **create or change** voice lines. The build, the tests and the game never use them, because the finished `.ogg` files are committed.
+
+On the development PC they are installed in two places, about 7.4 GB in total:
+
+| Folder | Contents | Size |
+| :--- | :--- | :--- |
+| `C:\Users\nmich\work\kokoro` | Python 3.12 and the Python packages. Run the generator with `.venv-chatterbox\Scripts\python.exe` in it. | 2.4 GB |
+| `C:\Users\nmich\.cache\huggingface\hub` | The models: `models--hexgrad--Kokoro-82M`, `models--ResembleAI--chatterbox`, `models--mobiuslabsgmbh--faster-whisper-large-v3-turbo` | 5 GB |
+
+**To uninstall:** once no voice line needs changing any more, delete the first folder and the three model folders in the second one. Other programs that use Hugging Face models keep theirs in the same place, so check what else is there before deleting all of it. Nothing else was installed for the voices. To get the tools back, follow the setup in `tools/voices/README.md`, and remove or update this section when the folders change.
 ---
 
 ## 9. First Vertical Slice & Phased Roadmap
