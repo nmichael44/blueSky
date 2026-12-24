@@ -49,7 +49,7 @@ final class DeterministicRngSuite extends ScalaCheckSuite:
       assertEquals(rng.nextInt, ((raw >>> 32).toInt, next))
       assertEquals(rng.nextFixedUnit, (Fixed.fromRaw(raw >>> 48), next))
       assertEquals(rng.nextBoolean, ((raw & 1L) == 0L, next))
-      assertEquals(rng.fork(salt), DeterministicRng(DeterministicRng(seed ^ salt).nextLong._1))
+      assertEquals(rng.fork(salt), DeterministicRng.fromSeed(DeterministicRng.fromSeed(seed ^ salt).nextLong._1))
 
   property("nextIntBounded skips rejected draws and continues after the accepted one"):
     // Large bounds reject up to half of all draws, so the loop often runs more than once.
