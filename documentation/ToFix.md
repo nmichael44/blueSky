@@ -219,3 +219,14 @@ Done in English and Greek, see `tools/voices/README.md`. Still open:
 **Possible fix:** Scale short vectors up in `Vec2.normalized` before computing the length, which does not change their direction. This changes the movement of units slightly, so tests with exact positions may need new values.
 
 **Test to add:** `Vec2.normalized` returns a length close to 1 for very short vectors in all directions. Then lower the limit in the `PathingPropertySuite` test "no unit ever walks into a wall or building, or jumps", which allows 1.5 times the normal step because of this problem.
+
+## Show how many workers mine at each base and refinery
+
+**Missing:** The player cannot see whether a base or refinery has too few or too many workers.
+
+**Wanted:** Text above each own Command Base and Refinery with the workers assigned to it and the number that makes sense, like in SC2: `12/16` for a base, `2/3` for a refinery.
+
+- **Assigned:** Workers with a `HarvesterState` for one of its resources, including those on their way or carrying cargo. For a refinery that is its geyser. For a base it is the mineral patches near it; `HarvesterState.dropoffId` is not enough, because it is empty until the worker first returns cargo.
+- **Second number:** SC2 uses 2 workers per mineral patch that is left, and 3 per refinery. Check whether these also fit our mining times and distances.
+- **Not shown:** For enemy buildings, and for buildings that are not finished. A refinery on an empty geyser shows `0/0` or nothing.
+- **Suggested:** Color the text when there are too many workers. Count in `modules/ui`, where it can be tested, and draw it in `renderer-gl`.
