@@ -208,6 +208,8 @@ Done in English and Greek, see `tools/voices/README.md`. Still open:
 
 **Test to add:** Units starting at several points inside a building reach targets on all four sides of it.
 
+**Priority:** Low once "Buildings can be placed on top of units" (below) is fixed, because units then no longer end up inside a building that way. The worker in the example stood exactly on the edge of the depot, which may still happen.
+
 ## A unit pushed by a neighbor can step too far
 
 **Problem:** A ground unit that is pushed by a neighbor can occasionally move farther in one tick than its speed allows.
@@ -289,3 +291,62 @@ Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/
 - **Already there:** `CommandPayload.CancelProduction` takes the position in the queue, so canceling needs no change in `core`. The Cancel button and ESC can keep canceling the last one.
 - **Limit of 5 units:** Like SC2, a building takes at most 5 units, including the one in training. We have no limit today. `core` has to refuse the sixth without charging for it, also when several orders arrive in the same tick. The client disables the train buttons and says why, for example "Queue full", which also needs a voice line.
 - **Several buildings selected:** The panel shows no training at all then. At least the number of queued units should be on each building's icon.
+
+## Workers always deliver at the same corner of a Command Base
+
+**Problem:** Workers returning with minerals or gas walk to the same corner of the Command Base, even when another side is closer. They walk too far, and crowd together there.
+
+**Cause:** Found by reading the code, not yet confirmed with a test. A worker returns with a `MoveTo` to the center of the base. That tile is blocked, so `FlowField.computeWithMask` starts from the first square ring around it that has a free tile. This only works for buildings with an odd size. The base is 4x4, so its center lies between tiles and the goal tile is the one to the lower right of it. The ring 2 tiles out is then free only along the right and bottom sides. Workers from the left are led to the bottom left corner, and workers from above to the top right one.
+
+**Wanted:** A worker takes the shortest way from its mineral patch or geyser to the nearest free point beside the base, on any side.
+
+- **Possible fix:** Start the flow field from all free tiles around the building's real footprint, instead of a ring around the goal tile. All workers of a base then still share one flow field, and each gets the shortest way around obstacles too.
+- **Also affected:** Anything else that walks to the center of a building with an even size, such as units attacking a Supply Depot (2x2).
+- **Check the delivery distance:** `EconomyPhase` measures it as a circle around the center of the base, but the base is square. A worker beside the wall near a corner may be too far away to deliver, and has to slide along the wall first. Measuring to the nearest edge of the footprint would fix that.
+- **Tests:** Workers coming from each of the four sides deliver on that side, for even and odd building sizes. With a side blocked, they use the nearest free one.
+
+## Buildings can be placed on top of units
+
+**Problem:** A building can be started while units stand on its site. They end up inside it and can get stuck, see "A unit inside a building can get stuck when ordered across it".
+
+**Cause:** `Placement.canPlace` checks the terrain, other buildings and resources, but not units. A worker that reaches the site starts the building at once.
+
+**Wanted:** Much like SC2 (from memory), a building never starts on top of a ground unit. The player's own idle units make way, and enemy units block the site. Air units never matter.
+
+### When the order is given
+
+| On the site | Result |
+| :--- | :--- |
+| Own units | Accepted, they may be gone when the builder arrives |
+| Enemy ground units the player can see | Refused, with a message |
+| Enemy units the player cannot see | Accepted, because refusing would reveal them |
+
+### When the builder arrives
+
+The building starts as soon as no ground unit is on the site. Until then the builder waits.
+
+| On the site | What it does |
+| :--- | :--- |
+| The builder itself | Steps out |
+| Own idle units | Step out by the nearest side |
+| Own units that move or patrol | Carry on, the builder waits until they have passed |
+| Own units that fight or hold position | Stay where they are |
+| Enemy units, seen or not | Are never pushed, and block the site |
+
+### The time limit (new, there is none today)
+
+If the site is still not clear about 2 seconds (40 ticks) after the builder arrived, the order is dropped with a refund and a message, for example "Units in the way". The worker goes on with its next queued order. One rule covers enemies, units holding position, long fights and busy patrol routes, and no builder waits forever.
+
+- **Starts on arrival,** not when the order is given, so a long walk does not count.
+- **Counts ticks,** not real time. The arrival tick is part of `GameState` and `StateHash`, and also has to be in whatever `protocol` sends of the state.
+- **Starts over** when the worker gets another order.
+- **Already there:** `Reducer` refunds `Build` orders that are dropped before the building starts, and `ConstructionPhase.noWayEvent` tells the player when a worker gives up.
+- **To tune by playing:** Too short, and a passing army cancels the building. Too long, and the player learns late that the site is blocked.
+
+### Also needed
+
+- **Goals inside the new building:** A patrol, move, attack-move or queued waypoint may end inside the site and can then not be reached. A unit should count as arrived at the nearest free tile, so that a patrol turns around there and a move ends. How the code handles this today has not been checked.
+- **Preview:** The placement preview should show tiles with visible enemy ground units as blocked.
+- **Message:** "Units in the way" also needs a voice line.
+- **Where:** `Placement` and `PlayerKnowledge.canPlace` for the order, `ConstructionPhase` for waiting and the time limit, `MovementPhase` for stepping out. `ConstructionPhase.nearestWayOut` already finds the nearest side. `Reducer` must check the site again when it starts the building.
+- **Tests:** One for each row of the two tables. The time limit refunds exactly once, and starts over with a new order. A refusal or message never reveals an unseen enemy before the builder arrives. A patrol with an end inside a new building keeps going back and forth. The same commands give the same `StateHash`.
