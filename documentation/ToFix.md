@@ -271,9 +271,21 @@ Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/
 
 **Wanted:** As in SC2, a Command Base has to keep a minimum distance from every mineral patch and geyser, with or without a refinery on it. Other buildings may still go close to them.
 
-- **How far:** SC2 keeps 3 tiles free, as far as we know. On `Skirmish80x56` the starting bases are only 2 tiles away from their geysers, so with 3 tiles a destroyed starting base could not be rebuilt in the same place. Either use 2 tiles, or move the geysers.
+- **How far:** 3 free tiles, like SC2 as far as we know.
+- **Move the geysers:** On `Skirmish80x56` the starting bases are only 2 tiles away from their geysers, so a destroyed one could not be rebuilt in the same place. Move these four geysers 1 tile further out: `spawnGeyser(5, 22)` and `(74, 22)` to y 21, `(5, 33)` and `(74, 33)` to y 34. The minerals are far enough away.
 - **Where:** `Placement`, for all buildings with `isDropoff`. The distance should be part of the game rules. `PlayerKnowledge.canPlace`, which the client asks too, then follows by itself.
 - **Preview:** The placement preview checks single tiles (`Placement.isTileClearOfResources`), so it would still show such a spot as free. It should show the tiles that are too close.
 - **Message:** Say why, for example "Too close to resources", instead of the general "blocked" message. This also needs a voice line.
 - **Used up resources:** They no longer exist, so they no longer keep a base away.
 - **Tests:** One tile too close is refused and the exact distance is accepted, for minerals, geysers and refineries. Every starting base of every scenario keeps the distance.
+
+## Show the units queued in a building
+
+**Missing:** The player only sees the unit being trained, with a progress bar, and how many are in the queue ("Last of 4" on the Cancel button). Which units are waiting, and in what order, is not shown. Only the last one can be canceled.
+
+**Wanted:** As in SC2, the selection panel of a production building shows an icon for each unit in the queue, in order, with the progress on the first one. Clicking an icon cancels that unit and refunds it.
+
+- **Where:** `SelectionPanel.viewFor` only reads the first item of `ProductionQueue.items`. It has to hand all of them to `GlHudRenderer`, and needs a hit test for clicks like `hitTestSlot`.
+- **Already there:** `CommandPayload.CancelProduction` takes the position in the queue, so `core` does not have to change. The Cancel button and ESC can keep canceling the last one.
+- **Queue length:** We have no limit, while SC2 allows 5 units. Add a limit, or show the first few and "+3".
+- **Several buildings selected:** The panel shows no training at all then. At least the number of queued units should be on each building's icon.
