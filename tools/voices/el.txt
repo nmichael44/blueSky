@@ -1,0 +1,227 @@
+# Greek voice lines. See README.md for the format, and run `python tools/voices/generate.py el` after a change.
+#
+# Kokoro does not speak Greek, so Chatterbox does. It copies the sound of a Kokoro voice. Spanish and Italian voices
+# are used because the sounds of these languages are close to Greek; an English one would bring an English accent.
+
+@announcer
+engine = chatterbox
+voice = if_sara
+
+@worker
+engine = chatterbox
+voice = im_nicola
+radio = yes
+
+@marine
+engine = chatterbox
+voice = em_alex
+radio = yes
+
+@scout
+engine = chatterbox
+voice = ef_dora
+radio = yes
+
+@tank
+engine = chatterbox
+voice = em_santa
+radio = yes
+
+# ---- Alarms ----
+
+[army_under_attack: announcer]
+Ο στρατός μας δέχεται επίθεση!
+
+[workers_under_attack: announcer]
+Οι εργάτες μας δέχονται επίθεση!
+
+[base_under_attack: announcer]
+Η βάση μας δέχεται επίθεση!
+
+[building_lost: announcer]
+Χάσαμε ένα κτίριο.
+
+[construction_failed: announcer]
+Η κατασκευή απέτυχε. Ο εργάτης τα παράτησε.
+
+[construction_paused: announcer]
+Η κατασκευή σταμάτησε. Χάσαμε τον εργάτη.
+
+# ---- Economy and production ----
+
+[building_complete: announcer]
+Η κατασκευή ολοκληρώθηκε.
+
+[supply_blocked: announcer]
+Χρειαζόμαστε περισσότερες αποθήκες.
+
+[minerals_depleted: announcer]
+Ένα κοίτασμα ορυκτών εξαντλήθηκε.
+
+[geyser_depleted: announcer]
+Δεν υπάρχει άλλο αέριο εδώ.
+
+[workers_idle: announcer]
+Δεν έχουμε άλλα ορυκτά. Οι εργάτες περιμένουν.
+
+# ---- Refused actions ----
+
+[not_enough_minerals: announcer]
+Δεν έχουμε αρκετά ορυκτά.
+
+[not_enough_gas: announcer]
+Δεν έχουμε αρκετό αέριο.
+
+[not_enough_supply: announcer]
+Δεν έχουμε αρκετές προμήθειες.
+
+[building_required: announcer]
+Χρειαζόμαστε πρώτα άλλο κτίριο.
+
+[cannot_build_here: announcer]
+Δεν μπορούμε να χτίσουμε εκεί.
+
+[refinery_needs_geyser: announcer]
+Το διυλιστήριο χτίζεται μόνο πάνω σε πηγή αερίου.
+
+[site_unreachable: announcer]
+Δεν υπάρχει δρόμος προς τα εκεί.
+
+[worker_needed: announcer]
+Επίλεξε πρώτα έναν εργάτη.
+
+[refinery_required: announcer]
+Χρειάζεται πρώτα διυλιστήριο.
+
+[worker_busy: announcer]
+Αυτός ο εργάτης χτίζει ήδη.
+
+[fog_locked: announcer]
+Η ομίχλη δεν αλλάζει όταν παίζουν δύο παίκτες.
+
+# ---- Match and network ----
+
+[match_start: announcer]
+Καλή τύχη, διοικητά.
+
+[victory: announcer]
+Νίκη! Ο εχθρός ηττήθηκε.
+
+[defeat: announcer]
+Ήττα. Η βάση μας έπεσε.
+
+[draw: announcer]
+Ισοπαλία. Δεν έμεινε κανείς όρθιος.
+
+[waiting_for_player: announcer]
+Περιμένουμε τον άλλο παίκτη.
+
+[connection_lost: announcer]
+Η σύνδεση χάθηκε.
+
+[games_diverged: announcer]
+Προσοχή. Τα δύο παιχνίδια δεν συμφωνούν πια.
+
+# ---- Worker ----
+
+[worker_ready: worker]
+Έτοιμος για δουλειά.
+
+[worker_select: worker]
+Ναι, αφεντικό;
+Τι χρειάζεσαι;
+Σε ακούω.
+
+[worker_move: worker]
+Πάω αμέσως.
+Έγινε, αφεντικό.
+Ξεκινάω τώρα.
+
+[worker_attack: worker]
+Θέλεις να πολεμήσω εγώ;
+Καλά, θα τους χτυπήσω!
+Με γυμνά χέρια;
+
+[worker_build: worker]
+Αρχίζω να χτίζω.
+Ωραίο μέρος. Το αναλαμβάνω.
+
+[worker_annoyed: worker]
+Ξέρεις, έχω και δουλειά.
+Όλους έτσι τους πειράζεις;
+Θα το πω στο σωματείο.
+
+# ---- Marine ----
+
+[marine_ready: marine]
+Πεζοναύτης, έτοιμος για μάχη.
+
+[marine_select: marine]
+Μάλιστα, κύριε;
+Σε ετοιμότητα.
+Περιμένω διαταγές.
+
+[marine_move: marine]
+Ξεκινάμε.
+Μάλιστα, κύριε!
+Προχωράω.
+
+[marine_attack: marine]
+Πυρ κατά βούληση!
+Χτυπάμε τον εχθρό!
+Πάμε να τους διαλύσουμε!
+
+[marine_annoyed: marine]
+Σας άκουσα και την πρώτη φορά, κύριε.
+Ζητώ άδεια να με αφήσετε ήσυχο, κύριε.
+Αν συνεχίσετε, θα πάω με τους άλλους.
+
+# ---- Scout ----
+
+[scout_ready: scout]
+Ανιχνευτικό, έτοιμο για απογείωση.
+
+[scout_select: scout]
+Εδώ ανιχνευτικό.
+Σας ακούω.
+Οι μηχανές δουλεύουν.
+
+[scout_move: scout]
+Αλλάζω πορεία.
+Φεύγω αμέσως.
+Πετάω προς τα εκεί.
+
+[scout_attack: scout]
+Βλέπω τον στόχο!
+Επιτίθεμαι!
+Δεν θα με δουν να έρχομαι!
+
+[scout_annoyed: scout]
+Μη χτυπάτε το τζάμι, παρακαλώ.
+Σας μιλάει ο κυβερνήτης. Σταματήστε.
+Παρακαλώ, δέστε τις ζώνες σας.
+
+# ---- Artillery Tank ----
+
+[tank_ready: tank]
+Άρμα πυροβολικού, γεμάτο και έτοιμο.
+
+[tank_select: tank]
+Εδώ το πλήρωμα του άρματος.
+Διαταγές, διοικητά;
+Γεμάτοι και έτοιμοι.
+
+[tank_move: tank]
+Ξεκινάει το άρμα.
+Ελήφθη.
+Παίρνουμε θέση.
+
+[tank_attack: tank]
+Ανοίξτε πυρ!
+Έρχονται οβίδες!
+Διαλύστε τους!
+
+[tank_annoyed: tank]
+Προσοχή στη βαφή, διοικητά.
+Κάνει πολλή ζέστη εδώ μέσα, ξέρεις.
+Η επόμενη οβίδα γράφει το όνομά σου.

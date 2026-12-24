@@ -1,0 +1,7 @@
+# Python 3.12
+chatterbox-tts==0.1.7
+kokoro==0.9.4
+faster-whisper
+soundfile
+# Chatterbox needs pkg_resources, which newer versions no longer have
+setuptools<81

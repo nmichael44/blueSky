@@ -1,0 +1,227 @@
+# English voice lines. See README.md for the format, and run `python tools/voices/generate.py en` after a change.
+
+@announcer
+engine = kokoro
+voice = af_heart
+
+@worker
+engine = kokoro
+voice = am_puck
+speed = 1.1
+radio = yes
+
+@marine
+engine = kokoro
+voice = am_fenrir
+speed = 1.1
+radio = yes
+
+@scout
+engine = kokoro
+voice = af_bella
+speed = 1.1
+radio = yes
+
+@tank
+engine = kokoro
+voice = bm_george
+radio = yes
+
+# ---- Alarms ----
+
+[army_under_attack: announcer]
+Our forces are under attack!
+
+[workers_under_attack: announcer]
+Our workers are under attack!
+
+[base_under_attack: announcer]
+Our base is under attack!
+
+[building_lost: announcer]
+We have lost a building.
+
+[construction_failed: announcer]
+Construction failed. The builder gave up.
+
+[construction_paused: announcer]
+Construction halted. We lost the builder.
+
+# ---- Economy and production ----
+
+[building_complete: announcer]
+Construction complete.
+
+[supply_blocked: announcer]
+We need more supply depots.
+
+[minerals_depleted: announcer]
+A mineral patch is depleted.
+
+[geyser_depleted: announcer]
+The geyser is depleted.
+
+[workers_idle: announcer]
+No minerals left. Our workers are idle.
+
+# ---- Refused actions ----
+
+[not_enough_minerals: announcer]
+Not enough minerals.
+
+[not_enough_gas: announcer]
+Not enough gas.
+
+[not_enough_supply: announcer]
+Not enough supply.
+
+[building_required: announcer]
+A required building is missing.
+
+[cannot_build_here: announcer]
+We can't build there.
+
+[refinery_needs_geyser: announcer]
+A refinery needs a free geyser.
+
+[site_unreachable: announcer]
+There is no way to that site.
+
+[worker_needed: announcer]
+Select a worker first.
+
+[refinery_required: announcer]
+Build a refinery first.
+
+[worker_busy: announcer]
+That worker is busy building.
+
+[fog_locked: announcer]
+The fog cannot be changed in multiplayer.
+
+# ---- Match and network ----
+
+[match_start: announcer]
+Good luck, commander.
+
+[victory: announcer]
+Victory! The enemy is defeated.
+
+[defeat: announcer]
+Defeat. Our base has fallen.
+
+[draw: announcer]
+A draw. Nobody is left standing.
+
+[waiting_for_player: announcer]
+Waiting for the other player.
+
+[connection_lost: announcer]
+Connection lost.
+
+[games_diverged: announcer]
+Warning. The two games no longer match.
+
+# ---- Worker ----
+
+[worker_ready: worker]
+Ready to work.
+
+[worker_select: worker]
+Yes, boss?
+What do you need?
+I'm listening.
+
+[worker_move: worker]
+On my way.
+Will do.
+Right away.
+
+[worker_attack: worker]
+You want me to fight?
+Fine, I'll hit them!
+With my bare hands?
+
+[worker_build: worker]
+I'll start building.
+Good spot. I'm on it.
+
+[worker_annoyed: worker]
+I have work to do, you know.
+Do you click on everyone like this?
+I'm telling the union about this.
+
+# ---- Marine ----
+
+[marine_ready: marine]
+Marine, reporting for duty.
+
+[marine_select: marine]
+Yes, sir?
+Standing by.
+Awaiting orders.
+
+[marine_move: marine]
+Moving out.
+Yes, sir!
+On the move.
+
+[marine_attack: marine]
+Weapons free!
+Engaging the enemy!
+Let's take them down!
+
+[marine_annoyed: marine]
+Sir, I heard you the first time.
+Permission to be left alone, sir?
+Keep poking me, and I'll join the other side.
+
+# ---- Scout ----
+
+[scout_ready: scout]
+Scout, ready for takeoff.
+
+[scout_select: scout]
+Scout here.
+Go ahead.
+Engines running.
+
+[scout_move: scout]
+Changing course.
+On my way.
+Flying there now.
+
+[scout_attack: scout]
+Target in sight!
+Going in!
+They won't see me coming!
+
+[scout_annoyed: scout]
+Please stop tapping on the glass.
+This is your captain speaking. Stop it.
+I'm turning on the seat belt sign.
+
+# ---- Artillery Tank ----
+
+[tank_ready: tank]
+Artillery tank, fully loaded.
+
+[tank_select: tank]
+Tank crew here.
+Orders, commander?
+Loaded and ready.
+
+[tank_move: tank]
+Rolling out.
+Understood.
+Moving into position.
+
+[tank_attack: tank]
+Open fire!
+Shells on the way!
+Flatten them!
+
+[tank_annoyed: tank]
+Mind the paint, commander.
+It's rather hot in here, you know.
+The next shell has your name on it.
