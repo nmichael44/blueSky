@@ -1,6 +1,7 @@
 package bluesky.app
 
 import bluesky.protocol.RoomCode
+import bluesky.ui.VoiceLanguage
 import com.comcast.ip4s.{ SocketAddress, ipv4, port }
 import java.nio.file.Path
 import munit.FunSuite
@@ -91,5 +92,31 @@ final class ClientCliConfigSuite extends FunSuite:
     assertEquals(LaunchMode.LocalSkirmish().glDebug, false)
     assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--gl-debug")).isLeft)
     assert(ClientCliConfig.parse(List("--inspect", "replays/match.bsrep", "--gl-debug")).isLeft)
+
+  test("parses --voice for local and networked modes and rejects unknown languages"):
+    assertEquals(LaunchMode.LocalSkirmish().voice, Some(VoiceLanguage.English))
+    assertEquals(
+      ClientCliConfig.parse(List("--voice", "el")),
+      Right(LaunchMode.LocalSkirmish(voice = Some(VoiceLanguage.Greek))),
+    )
+    assertEquals(ClientCliConfig.parse(List("--voice", "off")), Right(LaunchMode.LocalSkirmish(voice = None)))
+    assertEquals(
+      ClientCliConfig.parse(List("--create", "--voice", "off")),
+      Right(LaunchMode.HostRoom(ClientCliConfig.DefaultServerAddress, "Player", voice = None)),
+    )
+    assertEquals(
+      ClientCliConfig.parse(List("--join", "ab12cd", "--voice", "el")),
+      Right(
+        LaunchMode.JoinRoom(
+          ClientCliConfig.DefaultServerAddress,
+          RoomCode("AB12CD"),
+          "Player",
+          voice = Some(VoiceLanguage.Greek),
+        ),
+      ),
+    )
+    assert(ClientCliConfig.parse(List("--voice", "klingon")).isLeft)
+    assert(ClientCliConfig.parse(List("--voice")).isLeft)
+    assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--voice", "en")).isLeft)
 
 end ClientCliConfigSuite

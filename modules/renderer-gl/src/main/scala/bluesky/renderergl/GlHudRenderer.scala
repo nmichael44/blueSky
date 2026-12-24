@@ -147,7 +147,7 @@ final class GlHudRenderer private (
         case _                               => (0.76f, 0.82f, 0.91f)
       drawSegment(WorldPicking.formatNetBadge(effective), nr, ng, nb)
 
-    val hints: String = "A+LMB:Attack  RMB:Act  F:Fog  V:VSync  C:Lock  F11:Full"
+    val hints: String = "A+LMB:Attack  RMB:Act  F:Fog  V:VSync  L:Lock  M:Mute  F11:Full"
     nvgFontSize(vg, 12.5f)
     nvgTextAlign(vg, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE)
     if w - 14f > cx + 220f then

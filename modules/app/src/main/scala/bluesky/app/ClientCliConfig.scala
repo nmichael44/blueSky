@@ -2,6 +2,7 @@ package bluesky.app
 
 import bluesky.core.scenario.ScenarioRegistry
 import bluesky.protocol.RoomCode
+import bluesky.ui.VoiceLanguage
 import com.comcast.ip4s.{ Host, SocketAddress, host, port }
 import java.nio.file.Path
 
@@ -11,6 +12,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     glDebug: Boolean = false,
+    voice: Option[VoiceLanguage] = LaunchMode.DefaultVoice,
   ) extends LaunchMode(LaunchMode.LocalSkirmishTag)
   case HostRoom(
     serverAddress: SocketAddress[Host],
@@ -18,6 +20,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     glDebug: Boolean = false,
+    voice: Option[VoiceLanguage] = LaunchMode.DefaultVoice,
   ) extends LaunchMode(LaunchMode.HostRoomTag)
   case JoinRoom(
     serverAddress: SocketAddress[Host],
@@ -26,6 +29,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     glDebug: Boolean = false,
+    voice: Option[VoiceLanguage] = LaunchMode.DefaultVoice,
   ) extends LaunchMode(LaunchMode.JoinRoomTag)
   case VerifyReplay(replayPath: Path) extends LaunchMode(LaunchMode.VerifyReplayTag)
   case InspectReplay(replayPath: Path) extends LaunchMode(LaunchMode.InspectReplayTag)
@@ -37,6 +41,8 @@ object LaunchMode:
   inline val JoinRoomTag = 2
   inline val VerifyReplayTag = 3
   inline val InspectReplayTag = 4
+
+  val DefaultVoice: Option[VoiceLanguage] = Some(VoiceLanguage.English)
 end LaunchMode
 
 /** Pure command-line argument parser for `bluesky.app.Main`. */
@@ -48,6 +54,8 @@ object ClientCliConfig:
   private inline val FlagScenario = "--scenario"
   private inline val FlagReplayDir = "--replay-dir"
   private inline val FlagGlDebug = "--gl-debug"
+  private inline val FlagVoice = "--voice"
+  private inline val VoiceOff = "off"
   private inline val FlagVerify = "--verify"
   private inline val FlagInspect = "--inspect"
   private inline val DefaultPlayerName = "Player"
@@ -62,6 +70,7 @@ object ClientCliConfig:
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     glDebug: Boolean = false,
+    voice: Option[Option[VoiceLanguage]] = None,
     verify: Option[Path] = None,
     inspect: Option[Path] = None,
   )
@@ -93,6 +102,8 @@ object ClientCliConfig:
           else loop(tail, acc.copy(replayDir = Some(Path.of(trimmed).nn)))
         case FlagGlDebug :: tail =>
           loop(tail, acc.copy(glDebug = true))
+        case FlagVoice :: value :: tail =>
+          parseVoice(value).flatMap(voice => loop(tail, acc.copy(voice = Some(voice))))
         case FlagVerify :: value :: tail =>
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("File path for --verify cannot be empty")
@@ -108,7 +119,8 @@ object ClientCliConfig:
     loop(args, RawArgs()).flatMap: parsed =>
       val hasMatchFlags: Boolean =
         parsed.create || parsed.join.isDefined || parsed.server.isDefined ||
-          parsed.replayDir.isDefined || parsed.glDebug
+          parsed.replayDir.isDefined || parsed.glDebug || parsed.voice.isDefined
+      val voice: Option[VoiceLanguage] = parsed.voice.getOrElse(LaunchMode.DefaultVoice)
       if parsed.verify.isDefined && parsed.inspect.isDefined then
         Left("Cannot specify both --verify and --inspect")
       else
@@ -132,6 +144,7 @@ object ClientCliConfig:
                       parsed.scenarioId,
                       parsed.replayDir,
                       parsed.glDebug,
+                      voice,
                     ),
                   )
                 else
@@ -145,6 +158,7 @@ object ClientCliConfig:
                           parsed.scenarioId,
                           parsed.replayDir,
                           parsed.glDebug,
+                          voice,
                         ),
                       )
                     case None =>
@@ -155,6 +169,7 @@ object ClientCliConfig:
                             parsed.scenarioId,
                             parsed.replayDir,
                             parsed.glDebug,
+                            voice,
                           ),
                         )
   end parse
@@ -162,5 +177,12 @@ object ClientCliConfig:
   private def parseAddress(raw: String): Either[String, SocketAddress[Host]] =
     SocketAddress.fromString(raw).toRight(s"Invalid host:port for --server: $raw")
   end parseAddress
+
+  private def parseVoice(raw: String): Either[String, Option[VoiceLanguage]] =
+    if raw == VoiceOff then Right(None)
+    else
+      val languages: String = VoiceLanguage.values.map(_.code).mkString(", ")
+      VoiceLanguage.fromCode(raw).map(Some(_)).toRight(s"Unknown --voice $raw. Available: $languages, $VoiceOff")
+  end parseVoice
 
 end ClientCliConfig

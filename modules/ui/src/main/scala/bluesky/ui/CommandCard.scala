@@ -33,7 +33,9 @@ object CardAction:
   inline val HaltConstructionSelectedTag = 10
 end CardAction
 
-/** Single button displayed in the bottom-right RTS Command Card HUD. */
+/** Single button displayed in the bottom-right RTS Command Card HUD. `refusal` is what the announcer says when a
+  * disabled one is used.
+  */
 final case class CardButton(
   hotkey: UiKey,
   hotkeyLabel: String,
@@ -42,6 +44,7 @@ final case class CardButton(
   statusNote: Option[String],
   enabled: Boolean,
   action: CardAction,
+  refusal: Option[VoiceLine] = None,
 )
 
 /** Context-sensitive bottom-right RTS Command Card model, hit-testing, layout, and placement anchoring. */
@@ -194,15 +197,17 @@ object CommandCard:
                   bSpec.trainableKinds.zip(SlotHotkeys).flatMap:
                     case (uKind, (key, keyLabel)) =>
                       rules.specOf(uKind).map: uSpec =>
-                        val (enabled, note) = checkTrainAvailability(state, rules, controlledPlayer, playerOpt, uSpec)
+                        val problem: Option[Unavailable] =
+                          trainingProblem(state, rules, controlledPlayer, playerOpt, uSpec)
                         CardButton(
                           hotkey = key,
                           hotkeyLabel = keyLabel,
                           title = shortName(uSpec.name),
                           costLabel = formatCost(uSpec.mineralCost, uSpec.gasCost),
-                          statusNote = note,
-                          enabled = enabled,
+                          statusNote = problem.map(_.note),
+                          enabled = problem.isEmpty,
                           action = CardAction.TrainUnit(bSpec.kind, uKind),
+                          refusal = problem.map(_.refusal),
                         )
                 val queuedCount: Int = state.producers.get(producerId.value).fold(0)(_.items.size)
                 val cancelButtons: Vector[CardButton] =
@@ -242,15 +247,17 @@ object CommandCard:
                 val buildButtons: Vector[CardButton] =
                   buildableSpecs.zip(SlotHotkeys).map:
                     case (bSpec, (key, keyLabel)) =>
-                      val (enabled, note) = checkBuildAvailability(state, rules, controlledPlayer, playerOpt, bSpec)
+                      val problem: Option[Unavailable] =
+                        buildingProblem(state, rules, controlledPlayer, playerOpt, bSpec)
                       CardButton(
                         hotkey = key,
                         hotkeyLabel = keyLabel,
                         title = shortName(bSpec.name),
                         costLabel = formatCost(bSpec.mineralCost, bSpec.gasCost),
-                        statusNote = note,
-                        enabled = enabled,
+                        statusNote = problem.map(_.note),
+                        enabled = problem.isEmpty,
                         action = CardAction.EnterBuildMode(bSpec.kind),
+                        refusal = problem.map(_.refusal),
                       )
                 val attackMoveBtn: CardButton = CardButton(
                   hotkey = UiKey.A,
@@ -367,40 +374,41 @@ object CommandCard:
     hit
   end hitTest
 
-  private def checkBuildAvailability(
+  /** Why something cannot be bought right now, for the button and for the announcer. */
+  private final case class Unavailable(note: String, refusal: VoiceLine)
+
+  private def buildingProblem(
     state: GameState,
     rules: GameRules,
     playerId: PlayerId,
     playerOpt: Option[PlayerState],
     spec: UnitSpec,
-  ): (Boolean, Option[String]) =
+  ): Option[Unavailable] =
     val missingPrereq: Option[UnitKindId] = spec.prerequisites.find(req => !state.hasCompletedBuilding(playerId, req))
     missingPrereq match
       case Some(reqKind) =>
         val reqName: String = rules.specOf(reqKind).map(s => shortName(s.name)).getOrElse("Tech")
-        (false, Some(s"Need $reqName"))
+        Some(Unavailable(s"Need $reqName", VoiceLine.BuildingRequired))
       case None =>
         playerOpt match
-          case Some(p) if p.minerals < spec.mineralCost => (false, Some("Need Min"))
-          case Some(p) if p.gas < spec.gasCost          => (false, Some("Need Gas"))
-          case Some(_)                                  => (true, None)
-          case None                                     => (false, Some("No Player"))
-  end checkBuildAvailability
+          case Some(p) if p.minerals < spec.mineralCost =>
+            Some(Unavailable("Need Min", VoiceLine.NotEnoughMinerals))
+          case Some(p) if p.gas < spec.gasCost => Some(Unavailable("Need Gas", VoiceLine.NotEnoughGas))
+          case Some(_)                         => None
+          case None                            => Some(Unavailable("No Player", VoiceLine.NotEnoughMinerals))
+  end buildingProblem
 
-  private def checkTrainAvailability(
+  private def trainingProblem(
     state: GameState,
     rules: GameRules,
     playerId: PlayerId,
     playerOpt: Option[PlayerState],
     spec: UnitSpec,
-  ): (Boolean, Option[String]) =
-    val (baseOk, baseNote) = checkBuildAvailability(state, rules, playerId, playerOpt, spec)
-    if !baseOk then (false, baseNote)
-    else
-      playerOpt match
-        case Some(p) if !p.hasSupplyFor(spec.supplyCost) => (false, Some("Supply!"))
-        case _                                           => (true, None)
-  end checkTrainAvailability
+  ): Option[Unavailable] =
+    buildingProblem(state, rules, playerId, playerOpt, spec).orElse:
+      Option.when(playerOpt.exists(!_.hasSupplyFor(spec.supplyCost))):
+        Unavailable("Supply!", VoiceLine.NotEnoughSupply)
+  end trainingProblem
 
   private def formatCost(minerals: Int, gas: Int): String =
     if minerals > 0 && gas > 0 then s"${minerals}M ${gas}G"

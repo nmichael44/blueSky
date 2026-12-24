@@ -2,9 +2,11 @@
 
 Known problems that are not fixed yet, and things that are still missing. Remove an entry when its fix is merged.
 
-## Add sound to the game
+## Add sound effects and music to the game
 
-**Missing:** The game has no sound at all. This is the list of everything that should make one, modeled on StarCraft 2 (SC2) and Age of Empires 2 (AoE2).
+**Missing:** The game speaks (see "Voices" below), but has no other sound. This is the list of everything that should make one, modeled on StarCraft 2 (SC2) and Age of Empires 2 (AoE2).
+
+**Done as voice lines:** the alarms; economy and production, except for the empty production queue; all refused actions; unit responses for selecting, ordering and repeated clicks; match start and result; network problems. These can still get a plain sound under the voice.
 
 ### How SC2 and AoE2 do it
 
@@ -32,11 +34,11 @@ Sources: [SC2 editor guide](https://s2editor-guides.readthedocs.io/New_Tutorials
 
 | When | Sound | Priority | Signal |
 | :--- | :--- | :--- | :--- |
-| Own army unit is hit by an enemy | Horn | 1 | Missing: damage event |
-| Own worker is hit by an enemy | Urgent bell, louder than the horn | 1 | Missing: damage event |
-| Own building is hit by an enemy | Same bell, or a deeper one | 1 | Missing: damage event |
-| Own building is destroyed | Heavy alarm, on top of the explosion | 2 | Event: `EntityDestroyed`, but see below |
-| A paid building cannot go up: the worker finds the spot taken, for example by a building hidden in the fog of war, or finds no way to it | Special failure sound, clearly different from the error click | 1 | Event: `PlacementBlocked`, `SiteUnreachable`, but see below |
+| Own army unit is hit by an enemy | Horn | 1 | Event: `EntityDamaged` |
+| Own worker is hit by an enemy | Urgent bell, louder than the horn | 1 | Event: `EntityDamaged` |
+| Own building is hit by an enemy | Same bell, or a deeper one | 1 | Event: `EntityDamaged` |
+| Own building is destroyed | Heavy alarm, on top of the explosion | 2 | Event: `EntityDestroyed` |
+| A paid building cannot go up: the worker finds the spot taken, for example by a building hidden in the fog of war, or finds no way to it | Special failure sound, clearly different from the error click | 1 | Event: `PlacementBlocked`, `SiteUnreachable`, not `refused` |
 | A building is paused because its worker was killed | Failure sound | 2 | Client: `ConstructionState.builderId` becomes empty without a halt order |
 
 #### Economy and production (own player only, heard everywhere)
@@ -47,8 +49,8 @@ Sources: [SC2 editor guide](https://s2editor-guides.readthedocs.io/New_Tutorials
 | Army unit trained | "Ready" sound of that unit | 1 | Event: `EntitySpawned` |
 | Worker trained | Shorter and quieter, because it happens so often | 1 | Event: `EntitySpawned` |
 | A finished unit cannot appear because supply is full | Warning, once per blockage | 1 | Event: `SupplyBlocked`, but it repeats every tick |
-| Mineral patch used up | Soft notice, once per mineral line | 2 | Missing: depletion event |
-| Geyser used up | Soft notice | 2 | Missing: depletion event |
+| Mineral patch used up | Soft notice, once per mineral line | 2 | Event: `ResourceDepleted` |
+| Geyser used up | Soft notice | 2 | Event: `ResourceDepleted` |
 | Workers go idle because no minerals are left | Notice | 3 | Client: the worker loses its `HarvesterState` without an order |
 | Production queue of a building runs empty | Very soft notice, or none | 3 | Client: `GameState.producers` |
 
@@ -112,9 +114,9 @@ All of these come from the client's own input.
 | Artillery shell hits | Explosion with rumble | 1 | Event: `ProjectileImpacted` with splash |
 | Marine bullet hits | Ricochet, or a different sound for metal and people | 3 | Event: `WeaponFired`, at its target |
 | Artillery shell in flight | Falling whistle | 3 | Client: `GameState.projectiles` |
-| Worker or Marine dies | Short cry | 1 | Event: `EntityDestroyed`, but see below |
-| Scout is shot down | Falling engine, then a crash | 1 | Event: `EntityDestroyed`, but see below |
-| Tank is destroyed | Metal explosion | 1 | Event: `EntityDestroyed`, but see below |
+| Worker or Marine dies | Short cry | 1 | Event: `EntityDestroyed` |
+| Scout is shot down | Falling engine, then a crash | 1 | Event: `EntityDestroyed` |
+| Tank is destroyed | Metal explosion | 1 | Event: `EntityDestroyed` |
 | Building is destroyed | Large collapse, by building size | 1 | Event: `EntityDestroyed`, but see below |
 | Building is badly damaged | Fire crackling, as a loop | 3 | Client: `GameState.vitals` |
 
@@ -171,28 +173,22 @@ Research and upgrades complete, abilities and buffs, healing and repair, shields
 - **Repeated clicks:** A new response replaces the one that is still playing. The error click plays at most a few times per second.
 - **At once:** Responses play on the click, not on `OrderIssued`. That event comes after the network delay, once for every unit.
 - **After the match:** No more alarms once `MatchEnded` has arrived.
-- **Options:** Volume for master, music, effects, voices and alarms, and a switch to mute everything while the window is in the background.
+- **Options:** Volume for master, music, effects, voices and alarms. Everything is already mute while the window is in the background, and `M` mutes the voices.
 
 ### Needed in the code
 
-- **A sound library:** `lwjgl-openal` is not in `build.sbt` yet, nor is anything to load sound files.
-- **Damage event:** Damage emits no event. `WeaponFired` is not enough: projectiles hit later, and splash also hits units that were not the target. The event needs the victim and the player who attacked, because the splash of a player's own tanks also hurts their own units and must not raise an alarm.
-- **Depletion event:** `Reducer` removes an empty mineral patch or geyser without an event.
-- **Refused or failed later:** `PlacementBlocked` and `SiteUnreachable` are emitted both when a command is refused and when a worker fails later. The client has to tell them apart to choose between the error click and the failure sound.
-- **What was destroyed:** `EntityDestroyed` does not say which kind of unit it was, and the entity is already gone from the current state. It is also emitted for a cancelled building, together with `ConstructionCancelled`, and must not sound like an explosion then.
-- **`SupplyBlocked` repeats:** It is emitted on every tick while a unit waits for supply, 20 times per second. Play it once, and again only after the blockage was gone for a while.
+- **More voices at once:** `VoicePlayer` only has one source for the announcer and one for responses. Sound effects need a pool of sources, positions and limits.
+- **Cancelled buildings:** `EntityDestroyed` is also emitted for them, right after `ConstructionCancelled`, and must not sound like an explosion then. `VoiceDirector` shows how to tell.
 - **`CommandRejected` is not an error sound:** It is also emitted for every soldier in a mixed group that is sent to gather, although the workers obey.
-- **Not only events:** Architecture track 5d says audio is driven purely by `GameEvent`s. Clicks, selections, most refused actions and all loops come from the client instead.
 - **Sound files:** Record the source, author and license of each one in `ASSETS.md`, as for models. Never use files from SC2 or AoE2.
 
-### Voices: use Kokoro
+### Voices
 
-We want to make the spoken lines ("Our workers are under attack") with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), a free text-to-speech model that runs offline on a normal PC.
+Done in English and Greek, see `tools/voices/README.md`. Still open:
 
-- **Only a tool:** Generate the sound files once and ship those. Neither Kokoro nor Python becomes part of the game.
-- **Good for:** The calm announcer: alarms, notices and the reasons for refused actions. Unit responses need more emotion than it can give, so they may need something else.
-- **Order:** Suggested: plain sounds first, then voices on top of them, because the list of events is the same.
-- **Still to do:** Choose a voice, decide whether to add a radio effect, and confirm the license (Apache 2.0, as far as we know) before shipping.
+- **Emotion:** Unit responses need more than the generators can give. Better recordings can replace the files one by one.
+- **Lobby:** Players joining, leaving or getting ready, once the lobby has a UI.
+- **Captions:** Alarms and notices only have a voice, so players who mute it or cannot hear miss them.
 
 ## A unit inside a building can get stuck when ordered across it
 
