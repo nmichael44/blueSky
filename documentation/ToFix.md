@@ -262,3 +262,18 @@ Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/
 - **Where:** The `...BuildTicks` constants in `Skirmish80x56`, at 20 ticks per second.
 - **Check before using the SC2 numbers:** They are from memory, and only a starting point. Our costs, mining speed and map size differ, so the right times have to be found by playing.
 - **Also look at:** Buildings, which take 8 s (Supply Depot) to 18 s (Command Base) and are also much faster than in SC2. If only the units get slower, the balance between the two changes.
+
+## A Command Base can be built right next to minerals and geysers
+
+**Problem:** A Command Base can go directly beside a mineral line or geyser. Workers then hardly have to walk, so such a base mines much faster than it should.
+
+**Cause:** `Placement.isClearOfResources` only checks that a building does not overlap a resource.
+
+**Wanted:** As in SC2, a Command Base has to keep a minimum distance from every mineral patch and geyser, with or without a refinery on it. Other buildings may still go close to them.
+
+- **How far:** SC2 keeps 3 tiles free, as far as we know. On `Skirmish80x56` the starting bases are only 2 tiles away from their geysers, so with 3 tiles a destroyed starting base could not be rebuilt in the same place. Either use 2 tiles, or move the geysers.
+- **Where:** `Placement`, for all buildings with `isDropoff`. The distance should be part of the game rules. `PlayerKnowledge.canPlace`, which the client asks too, then follows by itself.
+- **Preview:** The placement preview checks single tiles (`Placement.isTileClearOfResources`), so it would still show such a spot as free. It should show the tiles that are too close.
+- **Message:** Say why, for example "Too close to resources", instead of the general "blocked" message. This also needs a voice line.
+- **Used up resources:** They no longer exist, so they no longer keep a base away.
+- **Tests:** One tile too close is refused and the exact distance is accepted, for minerals, geysers and refineries. Every starting base of every scenario keeps the distance.
