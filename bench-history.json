@@ -1909,5 +1909,44 @@
       "visionGrid": 0.1317,
       "total": 2.3278
     }
+  },
+  {
+    "sha": "823569dae2db7bc4a1a54277e567f36ec473af5d",
+    "shortSha": "823569d",
+    "date": "2026-12-24T23:18:58+02:00",
+    "message": "docs(core): link the Scala issue about boxed tuples in DeterministicRng (#107)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 534,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "6712690338981859575",
+    "sequential": {
+      "avgMs": 2.2506,
+      "p50Ms": 1.971,
+      "p95Ms": 3.2289,
+      "p99Ms": 9.5078,
+      "maxMs": 9.9433
+    },
+    "parallel": {
+      "avgMs": 2.0048,
+      "p50Ms": 1.7678,
+      "p95Ms": 3.4702,
+      "p99Ms": 5.6591,
+      "maxMs": 6.1751
+    },
+    "phasesMs": {
+      "command": 0.0409,
+      "economy": 0.0663,
+      "flowFields": 0.3023,
+      "movement": 1.5245,
+      "combat": 0.1362,
+      "resolution": 0.0119,
+      "spatialGrid": 0.031,
+      "visionGrid": 0.1251,
+      "total": 2.2382
+    }
   }
 ]
