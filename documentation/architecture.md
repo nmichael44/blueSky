@@ -342,6 +342,7 @@ On the development PC they are installed in two places, about 7.4 GB in total:
 | `C:\Users\nmich\.cache\huggingface\hub` | The models: `models--hexgrad--Kokoro-82M`, `models--ResembleAI--chatterbox`, `models--mobiuslabsgmbh--faster-whisper-large-v3-turbo` | 5 GB |
 
 **To uninstall:** once no voice line needs changing any more, delete the first folder and the three model folders in the second one. Other programs that use Hugging Face models keep theirs in the same place, so check what else is there before deleting all of it. Nothing else was installed for the voices. To get the tools back, follow the setup in `tools/voices/README.md`, and remove or update this section when the folders change.
+
 ---
 
 ## 9. First Vertical Slice & Phased Roadmap
