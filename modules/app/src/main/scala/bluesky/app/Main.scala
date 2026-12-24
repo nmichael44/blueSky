@@ -17,6 +17,7 @@ import scala.annotation.switch
 /** BlueSky RTS client entry point supporting local AI skirmishes, Relay Server 1v1, and headless replay verification.
   *
   * Local skirmish:  `sbt "app/run"`  (add `--gl-debug` for OpenGL driver messages)
+  * In a window:     `sbt "app/run --window"`  (full screen by default, `F11` switches)
   * Voices:          `sbt "app/run --voice el"`  (`en`, `el` or `off`)
   * Host 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --create --name Alice"`
   * Join 1v1 room:   `sbt "app/run --server 127.0.0.1:7777 --join <CODE> --name Bob"`
@@ -53,7 +54,7 @@ object Main extends IOApp:
           case LaunchMode.LocalSkirmishTag =>
             val local: LaunchMode.LocalSkirmish = mode.asInstanceOf[LaunchMode.LocalSkirmish]
             resolveScenario(local.scenarioId)
-              .flatMap(runLocalSkirmish(_, local.replayDir, local.glDebug, local.voice))
+              .flatMap(runLocalSkirmish(_, local.replayDir, local.glDebug, local.windowed, local.voice))
               .as(ExitCode.Success)
           case LaunchMode.HostRoomTag =>
             val host: LaunchMode.HostRoom = mode.asInstanceOf[LaunchMode.HostRoom]
@@ -78,6 +79,7 @@ object Main extends IOApp:
     scenario: Scenario,
     replayDir: Option[Path],
     glDebug: Boolean,
+    windowed: Boolean,
     voice: Option[VoiceLanguage],
   ): IO[Unit] =
     val startState: GameState = scenario.buildInitialState(Skirmish80x56.DefaultSeed)
@@ -102,6 +104,7 @@ object Main extends IOApp:
         initialCamera = cameraForPlayer(scenario, player1),
         windowTitle = s"BlueSky RTS — ${scenario.name} (Player 1 vs AI)",
         glDebug = glDebug,
+        windowed = windowed,
         voiceLanguage = voice,
       ).guarantee(aiFiber.cancel >> simFiber.cancel)
       finalState <- engine.currentState
@@ -125,7 +128,7 @@ object Main extends IOApp:
           _ <- IO.println(s"Created room: ${code.value}  (waiting for opponent to join with --join ${code.value})")
           _ <- lobby.setReady(true)
           netSource <- lobby.awaitMatchStart
-          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.glDebug, cfg.voice)
+          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.glDebug, cfg.windowed, cfg.voice)
         yield ()
   end runNetworkedHost
 
@@ -139,7 +142,7 @@ object Main extends IOApp:
           _ <- lobby.joinRoom(cfg.roomCode)
           _ <- lobby.setReady(true)
           netSource <- lobby.awaitMatchStart
-          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.glDebug, cfg.voice)
+          _ <- runNetworkedMatch(netSource, cfg.playerName, cfg.replayDir, cfg.glDebug, cfg.windowed, cfg.voice)
         yield ()
   end runNetworkedJoin
 
@@ -148,6 +151,7 @@ object Main extends IOApp:
     playerName: String,
     replayDir: Option[Path],
     glDebug: Boolean,
+    windowed: Boolean,
     voice: Option[VoiceLanguage],
   ): IO[Unit] =
     val session: MatchSessionInfo = netSource.session
@@ -178,6 +182,7 @@ object Main extends IOApp:
           initialCamera = cameraForPlayer(scenario, session.localPlayerId),
           windowTitle = title,
           glDebug = glDebug,
+          windowed = windowed,
           voiceLanguage = voice,
         ).guarantee(simFiber.cancel)
         finalState <- engine.currentState

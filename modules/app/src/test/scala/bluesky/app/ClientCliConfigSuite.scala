@@ -93,6 +93,22 @@ final class ClientCliConfigSuite extends FunSuite:
     assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--gl-debug")).isLeft)
     assert(ClientCliConfig.parse(List("--inspect", "replays/match.bsrep", "--gl-debug")).isLeft)
 
+  test("starts in full screen unless --window is given, and rejects --window with replay tools"):
+    assertEquals(LaunchMode.LocalSkirmish().windowed, false)
+    assertEquals(ClientCliConfig.parse(List("--window")), Right(LaunchMode.LocalSkirmish(windowed = true)))
+    assertEquals(
+      ClientCliConfig.parse(List("--create", "--window")),
+      Right(LaunchMode.HostRoom(ClientCliConfig.DefaultServerAddress, "Player", windowed = true)),
+    )
+    assertEquals(
+      ClientCliConfig.parse(List("--join", "ab12cd", "--window")),
+      Right(
+        LaunchMode.JoinRoom(ClientCliConfig.DefaultServerAddress, RoomCode("AB12CD"), "Player", windowed = true),
+      ),
+    )
+    assert(ClientCliConfig.parse(List("--verify", "replays/match.bsrep", "--window")).isLeft)
+    assert(ClientCliConfig.parse(List("--inspect", "replays/match.bsrep", "--window")).isLeft)
+
   test("parses --voice for local and networked modes and rejects unknown languages"):
     assertEquals(LaunchMode.LocalSkirmish().voice, Some(VoiceLanguage.English))
     assertEquals(

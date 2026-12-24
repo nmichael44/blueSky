@@ -8,6 +8,7 @@ import scala.util.matching.Regex
 
 /** Launches a local Relay Server + two networked clients (Alice & Bob) for one-command `sbt runAll`.
   *
+  * Both clients start with `--window`, so that they do not cover each other.
   * Extra `clientArgs` are appended to both clients' command lines, e.g. `sbt "runAll --gl-debug"`.
   */
 object RunAllLauncher:
@@ -18,6 +19,7 @@ object RunAllLauncher:
   private inline val EphemeralPort = "0"
   private inline val Player1Name = "Alice"
   private inline val Player2Name = "Bob"
+  private inline val WindowFlag = "--window"
 
   private val ListenAddressPattern: Regex = """listening on (\S+)""".r
   private val RoomCodePattern: Regex = """Created room:\s+([A-Z0-9]+)""".r
@@ -61,7 +63,7 @@ object RunAllLauncher:
         classpath = appCp,
         jvmOptions = appJvmOptions,
         mainClass = ClientMainClass,
-        args = Seq("--server", boundAddress, "--create", "--name", Player1Name) ++ clientArgs,
+        args = Seq("--server", boundAddress, "--create", "--name", Player1Name, WindowFlag) ++ clientArgs,
       )
       p1Proc = Some(p1)
       pipeOutput(p1, "[player1]", log): line =>
@@ -75,7 +77,7 @@ object RunAllLauncher:
         classpath = appCp,
         jvmOptions = appJvmOptions,
         mainClass = ClientMainClass,
-        args = Seq("--server", boundAddress, "--join", roomCode, "--name", Player2Name) ++ clientArgs,
+        args = Seq("--server", boundAddress, "--join", roomCode, "--name", Player2Name, WindowFlag) ++ clientArgs,
       )
       p2Proc = Some(p2)
       pipeOutput(p2, "[player2]", log)(_ => ())

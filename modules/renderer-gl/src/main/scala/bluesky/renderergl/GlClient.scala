@@ -69,6 +69,8 @@ object GlClient:
 
   /** Launches the GLFW/OpenGL 4.6 Core window and completes when the user closes it.
     *
+    * The window covers the primary monitor (borderless) unless `windowed` is set; F11 switches between the two.
+    *
     * The render loop runs on a blocking-pool thread and polls a stop flag every frame, so cancelling this effect
     * (Ctrl+C, match teardown) closes the window cleanly. If a snapshot/event mirror stream fails, the window is closed
     * and the error is propagated instead of leaving a frozen frame on screen. Commands go through a sequential
@@ -86,6 +88,7 @@ object GlClient:
     initialCamera: Camera = Camera.Initial,
     windowTitle: String = DefaultWindowTitle,
     glDebug: Boolean = false,
+    windowed: Boolean = false,
     voiceLanguage: Option[VoiceLanguage] = None,
   ): F[Unit] =
     Dispatcher.sequential[F].use: dispatcher =>
@@ -121,6 +124,7 @@ object GlClient:
               baseTitle = windowTitle,
               allowFogToggle = networkStatus.isEmpty,
               glDebug = glDebug,
+              windowed = windowed,
               voiceLanguage = voiceLanguage,
               submitCommand = cmd => dispatcher.unsafeRunAndForget(submitCommand(cmd)),
             ),
@@ -165,6 +169,7 @@ object GlClient:
     baseTitle: String,
     allowFogToggle: Boolean,
     glDebug: Boolean,
+    windowed: Boolean,
     voiceLanguage: Option[VoiceLanguage],
     submitCommand: PlayerCommand => Unit,
   ): Unit =
@@ -211,7 +216,36 @@ object GlClient:
       var soundMuted: Boolean = false
       var borderlessFullscreen: Boolean = false
       var savedWindowBounds: (Int, Int, Int, Int) = (100, 100, InitialWidth, InitialHeight)
+
+      def toggleBorderlessFullscreen(): Unit =
+        val monitor: Long = glfwGetPrimaryMonitor()
+        if monitor != NULL then
+          Option(glfwGetVideoMode(monitor)).foreach: mode =>
+            if !borderlessFullscreen then
+              val stack: MemoryStack = MemoryStack.stackPush()
+              try
+                val xBuf = stack.mallocInt(1)
+                val yBuf = stack.mallocInt(1)
+                val wBuf = stack.mallocInt(1)
+                val hBuf = stack.mallocInt(1)
+                glfwGetWindowPos(window, xBuf, yBuf)
+                glfwGetWindowSize(window, wBuf, hBuf)
+                savedWindowBounds = (xBuf.get(0), yBuf.get(0), wBuf.get(0), hBuf.get(0))
+              finally stack.pop()
+              glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE)
+              glfwSetWindowPos(window, 0, 0)
+              glfwSetWindowSize(window, mode.width(), mode.height())
+              borderlessFullscreen = true
+            else
+              val (sx, sy, sw, sh) = savedWindowBounds
+              glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE)
+              glfwSetWindowPos(window, sx, sy)
+              glfwSetWindowSize(window, sw, sh)
+              borderlessFullscreen = false
+      end toggleBorderlessFullscreen
+
       glfwSwapInterval(1)
+      if !windowed then toggleBorderlessFullscreen()
       glfwShowWindow(window)
       crosshairCursor = glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR)
 
@@ -300,33 +334,6 @@ object GlClient:
           (math.max(1, wBuf.get(0)), math.max(1, hBuf.get(0)))
         finally stack.pop()
       end framebufferSize
-
-      def toggleBorderlessFullscreen(): Unit =
-        val monitor: Long = glfwGetPrimaryMonitor()
-        if monitor != NULL then
-          Option(glfwGetVideoMode(monitor)).foreach: mode =>
-            if !borderlessFullscreen then
-              val stack: MemoryStack = MemoryStack.stackPush()
-              try
-                val xBuf = stack.mallocInt(1)
-                val yBuf = stack.mallocInt(1)
-                val wBuf = stack.mallocInt(1)
-                val hBuf = stack.mallocInt(1)
-                glfwGetWindowPos(window, xBuf, yBuf)
-                glfwGetWindowSize(window, wBuf, hBuf)
-                savedWindowBounds = (xBuf.get(0), yBuf.get(0), wBuf.get(0), hBuf.get(0))
-              finally stack.pop()
-              glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE)
-              glfwSetWindowPos(window, 0, 0)
-              glfwSetWindowSize(window, mode.width(), mode.height())
-              borderlessFullscreen = true
-            else
-              val (sx, sy, sw, sh) = savedWindowBounds
-              glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE)
-              glfwSetWindowPos(window, sx, sy)
-              glfwSetWindowSize(window, sw, sh)
-              borderlessFullscreen = false
-      end toggleBorderlessFullscreen
 
       def recallControlGroup(slot: Int, state: GameState): Unit =
         controlGroups.recall(slot).foreach: ids =>

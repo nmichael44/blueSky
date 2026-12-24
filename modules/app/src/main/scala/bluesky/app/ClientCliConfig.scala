@@ -12,6 +12,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     glDebug: Boolean = false,
+    windowed: Boolean = false,
     voice: Option[VoiceLanguage] = LaunchMode.DefaultVoice,
   ) extends LaunchMode(LaunchMode.LocalSkirmishTag)
   case HostRoom(
@@ -20,6 +21,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     glDebug: Boolean = false,
+    windowed: Boolean = false,
     voice: Option[VoiceLanguage] = LaunchMode.DefaultVoice,
   ) extends LaunchMode(LaunchMode.HostRoomTag)
   case JoinRoom(
@@ -29,6 +31,7 @@ enum LaunchMode(val tag: Int):
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     glDebug: Boolean = false,
+    windowed: Boolean = false,
     voice: Option[VoiceLanguage] = LaunchMode.DefaultVoice,
   ) extends LaunchMode(LaunchMode.JoinRoomTag)
   case VerifyReplay(replayPath: Path) extends LaunchMode(LaunchMode.VerifyReplayTag)
@@ -54,6 +57,7 @@ object ClientCliConfig:
   private inline val FlagScenario = "--scenario"
   private inline val FlagReplayDir = "--replay-dir"
   private inline val FlagGlDebug = "--gl-debug"
+  private inline val FlagWindow = "--window"
   private inline val FlagVoice = "--voice"
   private inline val VoiceOff = "off"
   private inline val FlagVerify = "--verify"
@@ -70,6 +74,7 @@ object ClientCliConfig:
     scenarioId: String = ScenarioRegistry.Default.id,
     replayDir: Option[Path] = None,
     glDebug: Boolean = false,
+    windowed: Boolean = false,
     voice: Option[Option[VoiceLanguage]] = None,
     verify: Option[Path] = None,
     inspect: Option[Path] = None,
@@ -102,6 +107,8 @@ object ClientCliConfig:
           else loop(tail, acc.copy(replayDir = Some(Path.of(trimmed).nn)))
         case FlagGlDebug :: tail =>
           loop(tail, acc.copy(glDebug = true))
+        case FlagWindow :: tail =>
+          loop(tail, acc.copy(windowed = true))
         case FlagVoice :: value :: tail =>
           parseVoice(value).flatMap(voice => loop(tail, acc.copy(voice = Some(voice))))
         case FlagVerify :: value :: tail =>
@@ -119,7 +126,7 @@ object ClientCliConfig:
     loop(args, RawArgs()).flatMap: parsed =>
       val hasMatchFlags: Boolean =
         parsed.create || parsed.join.isDefined || parsed.server.isDefined ||
-          parsed.replayDir.isDefined || parsed.glDebug || parsed.voice.isDefined
+          parsed.replayDir.isDefined || parsed.glDebug || parsed.windowed || parsed.voice.isDefined
       val voice: Option[VoiceLanguage] = parsed.voice.getOrElse(LaunchMode.DefaultVoice)
       if parsed.verify.isDefined && parsed.inspect.isDefined then
         Left("Cannot specify both --verify and --inspect")
@@ -144,6 +151,7 @@ object ClientCliConfig:
                       parsed.scenarioId,
                       parsed.replayDir,
                       parsed.glDebug,
+                      parsed.windowed,
                       voice,
                     ),
                   )
@@ -158,6 +166,7 @@ object ClientCliConfig:
                           parsed.scenarioId,
                           parsed.replayDir,
                           parsed.glDebug,
+                          parsed.windowed,
                           voice,
                         ),
                       )
@@ -169,6 +178,7 @@ object ClientCliConfig:
                             parsed.scenarioId,
                             parsed.replayDir,
                             parsed.glDebug,
+                            parsed.windowed,
                             voice,
                           ),
                         )
