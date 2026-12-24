@@ -6,7 +6,7 @@ package bluesky.core.math
   *
   * Both elements are primitives at runtime, so the compiler can build an unboxed `Tuple2`. Scala 3.10 only does so when
   * the elements are plain `val`s: with a call inside the tuple, as in `(mix(s), s)`, it boxes both. Therefore, each
-  * operation stores its results in `val`s first.
+  * operation stores its results in `val`s first, until https://github.com/scala/scala3/issues/19181 is fixed.
   */
 opaque type DeterministicRng = Long
 
