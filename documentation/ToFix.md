@@ -230,3 +230,13 @@ Done in English and Greek, see `tools/voices/README.md`. Still open:
 - **Second number:** SC2 uses 2 workers per mineral patch that is left, and 3 per refinery. Check whether these also fit our mining times and distances.
 - **Not shown:** For enemy buildings, and for buildings that are not finished. A refinery on an empty geyser shows `0/0` or nothing.
 - **Suggested:** Color the text when there are too many workers. Count in `modules/ui`, where it can be tested, and draw it in `renderer-gl`.
+
+## Ctrl+click a building to select all of its kind on the screen
+
+**Missing:** Ctrl+click in the world does the same as a plain click. It only selects by kind in the selection panel, and only among what is already selected (`SelectionPanel.filterSameKind`).
+
+**Wanted:** Ctrl+click on an own building selects all own buildings of the same kind that are on the screen right now.
+
+- **Where:** The mouse release in `GlClient` calls `WorldPicking.selectSingleAt`. A new function next to it in `WorldPicking` can take the clicked kind and test the projected positions like `selectInBox` does. Buildings behind the HUD do not count as on the screen.
+- **To decide:** Whether Ctrl+Shift+click adds them to the selection, whether unfinished buildings count, and whether Ctrl+click does the same for units, as in SC2.
+- **Needed to make it useful:** With several production buildings selected, `CardAction.TrainUnit` always uses the first one it finds in the selection. It should go to the finished one with the shortest queue, so that the units are spread over all of them.
