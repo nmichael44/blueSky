@@ -231,12 +231,19 @@ Done in English and Greek, see `tools/voices/README.md`. Still open:
 - **Not shown:** For enemy buildings, and for buildings that are not finished. A refinery on an empty geyser shows `0/0` or nothing.
 - **Suggested:** Color the text when there are too many workers. Count in `modules/ui`, where it can be tested, and draw it in `renderer-gl`.
 
-## Ctrl+click a building to select all of its kind on the screen
+## Ctrl+click a unit or building to select all of its kind on the screen
 
 **Missing:** Ctrl+click in the world does the same as a plain click. It only selects by kind in the selection panel, and only among what is already selected (`SelectionPanel.filterSameKind`).
 
-**Wanted:** Ctrl+click on an own building selects all own buildings of the same kind that are on the screen right now.
+**Wanted:** As in SC2:
 
-- **Where:** The mouse release in `GlClient` calls `WorldPicking.selectSingleAt`. A new function next to it in `WorldPicking` can take the clicked kind and test the projected positions like `selectInBox` does. Buildings behind the HUD do not count as on the screen.
-- **To decide:** Whether Ctrl+Shift+click adds them to the selection, whether unfinished buildings count, and whether Ctrl+click does the same for units, as in SC2.
+- **Ctrl+click** on an own unit or building selects all own ones of the same kind that are on the screen right now. Unfinished buildings are included, whether an unfinished or a finished one was clicked.
+- **Ctrl+Shift+click** adds all of them to the selection, or removes them if the clicked one is already selected.
+
+**Notes:**
+
+- **Where:** The mouse release in `GlClient` calls `WorldPicking.selectSingleAt`. A new function next to it in `WorldPicking` can take the clicked kind and test the projected positions like `selectInBox` does. What is behind the HUD does not count as on the screen.
+- **Shift+click:** In SC2 it also removes a unit that is already selected. Ours only adds, so change both together.
 - **Needed to make it useful:** With several production buildings selected, `CardAction.TrainUnit` always uses the first one it finds in the selection. It should go to the finished one with the shortest queue, so that the units are spread over all of them.
+
+Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/game-guide-special-control), [Liquipedia](https://liquipedia.net/starcraft2/Micro_(StarCraft)).
