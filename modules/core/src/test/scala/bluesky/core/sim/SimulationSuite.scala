@@ -94,7 +94,13 @@ final class SimulationSuite extends ScalaCheckSuite:
     assert(s2.velocities.isEmpty)
     assert(s2.orders.isEmpty)
     assertEquals(s2.playerOf(player1).map(_.supplyUsed), Some(0))
-    assertEquals(events, Vector(GameEvent.EntityDestroyed(EntityId.First, player1, spawnPos)))
+    assertEquals(
+      events,
+      Vector(
+        GameEvent.EntityDamaged(EntityId.First, riflemanKind, player1, player2, spawnPos),
+        GameEvent.EntityDestroyed(EntityId.First, riflemanKind, player1, spawnPos),
+      ),
+    )
 
   property("identical initial state and command script always produce bit-identical state and events"):
     forAll: (seed: Long) =>

@@ -53,6 +53,9 @@ object GlClient:
   private inline val SiteUnreachableMessage = "Can't reach building location"
   private inline val RefineryPlacementMessage = "Place it on a free geyser"
   private inline val RefineryRequiredMessage = "Build a Refinery to harvest gas"
+  private inline val WorkerRequiredMessage = "Select a Worker to build"
+  private inline val MutedMessage = "Sound muted"
+  private inline val UnmutedMessage = "Sound on"
 
   private enum ArmedTargetOrder(val tag: Int):
     case AttackMove extends ArmedTargetOrder(ArmedTargetOrder.AttackMoveTag)
@@ -70,7 +73,8 @@ object GlClient:
     * (Ctrl+C, match teardown) closes the window cleanly. If a snapshot/event mirror stream fails, the window is closed
     * and the error is propagated instead of leaving a frozen frame on screen. Commands go through a sequential
     * `Dispatcher` so they reach `submitCommand` in exactly the order the player issued them. With `glDebug`, a debug
-    * context is requested and driver debug messages are printed to stderr (see `GlDebug`).
+    * context is requested and driver debug messages are printed to stderr (see `GlDebug`). Without a
+    * `voiceLanguage` there are only sound effects.
     */
   def run[F[_]: { Async as async }](
     engine: SimulationEngine[F],
@@ -82,6 +86,7 @@ object GlClient:
     initialCamera: Camera = Camera.Initial,
     windowTitle: String = DefaultWindowTitle,
     glDebug: Boolean = false,
+    voiceLanguage: Option[VoiceLanguage] = None,
   ): F[Unit] =
     Dispatcher.sequential[F].use: dispatcher =>
       for
@@ -116,6 +121,7 @@ object GlClient:
               baseTitle = windowTitle,
               allowFogToggle = networkStatus.isEmpty,
               glDebug = glDebug,
+              voiceLanguage = voiceLanguage,
               submitCommand = cmd => dispatcher.unsafeRunAndForget(submitCommand(cmd)),
             ),
           ),
@@ -133,7 +139,14 @@ object GlClient:
           GameEvent.SupplyBlockedTag |
           GameEvent.TechPrerequisiteMissingTag |
           GameEvent.PlacementBlockedTag |
-          GameEvent.SiteUnreachableTag =>
+          GameEvent.SiteUnreachableTag |
+          GameEvent.EntitySpawnedTag |
+          GameEvent.EntityDamagedTag |
+          GameEvent.EntityDestroyedTag |
+          GameEvent.BuildingCompletedTag |
+          GameEvent.ConstructionCancelledTag |
+          GameEvent.ResourceDepletedTag |
+          GameEvent.MatchEndedTag =>
         true
       case _ =>
         false
@@ -152,6 +165,7 @@ object GlClient:
     baseTitle: String,
     allowFogToggle: Boolean,
     glDebug: Boolean,
+    voiceLanguage: Option[VoiceLanguage],
     submitCommand: PlayerCommand => Unit,
   ): Unit =
     val errCallback: GLFWErrorCallback = GLFWErrorCallback.createPrint(System.err)
@@ -165,6 +179,7 @@ object GlClient:
     var debugCallback: Option[GLDebugMessageCallback] = None
     var rendererOpt: Option[GlBattlefieldRenderer] = None
     var hudRendererOpt: Option[GlHudRenderer] = None
+    var soundPlayerOpt: Option[SoundPlayer] = None
     try
       glfwDefaultWindowHints()
       glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
@@ -193,6 +208,7 @@ object GlClient:
 
       var vsyncEnabled: Boolean = true
       var cursorConfined: Boolean = false
+      var soundMuted: Boolean = false
       var borderlessFullscreen: Boolean = false
       var savedWindowBounds: (Int, Int, Int, Int) = (100, 100, InitialWidth, InitialHeight)
       glfwSwapInterval(1)
@@ -203,6 +219,10 @@ object GlClient:
       rendererOpt = Some(renderer)
       val hudRenderer: GlHudRenderer = GlHudRenderer.create()
       hudRendererOpt = Some(hudRenderer)
+      soundPlayerOpt = SoundPlayer.open(voiceLanguage)
+      val say: VoiceLine => Unit = line => soundPlayerOpt.foreach(_.say(line))
+      val voices: VoiceDirector = VoiceDirector(controlledPlayer, say)
+      say(VoiceLine.MatchStart)
 
       val groundBatch: InstanceBatch = new InstanceBatch()
       val models: ModelBatches = new ModelBatches()
@@ -234,6 +254,21 @@ object GlClient:
       def showToast(msg: String): Unit =
         toastState = Some((msg, System.nanoTime() + ToastLifetimeNanos))
       end showToast
+
+      /** Tells the player, on screen and aloud, why nothing happens. */
+      def refuse(msg: String, line: VoiceLine): Unit =
+        showToast(msg)
+        say(line)
+      end refuse
+
+      def refuseCardButton(button: CardButton): Unit =
+        button.statusNote.foreach(note => showToast(s"${button.title}: $note"))
+        button.refusal.foreach(say)
+      end refuseCardButton
+
+      def answerOrder(tone: OrderTone, state: GameState, queued: Boolean): Unit =
+        voices.onOrder(tone, selected, state, queued)
+      end answerOrder
 
       def syncCursorShape(): Unit =
         val wantCrosshair: Boolean = armedTargetOrder.isDefined || pendingBuildKind.isDefined
@@ -299,6 +334,7 @@ object GlClient:
           inspectedResourceId = None
           pendingBuildKind = None
           val nowNs: Long = System.nanoTime()
+          voices.onSelect(selected, state, nowNs)
           val isDoubleTap: Boolean = lastGroupTap.exists: (prevSlot, prevNs) =>
             prevSlot == slot && (nowNs - prevNs) <= ControlGroups.DoubleTapWindowNanos
           if isDoubleTap then
@@ -343,6 +379,7 @@ object GlClient:
             payload = CommandPayload.IssueOrder(selected.toVector, order, queued = queued),
           ),
         )
+        answerOrder(OrderTone.of(order), state, queued)
         armedTargetOrder = None
         syncCursorShape()
       end issueArmedTargetOrder
@@ -384,16 +421,19 @@ object GlClient:
                   payload = CommandPayload.IssueOrder(selected.toVector, UnitOrder.HoldPosition, queued = queued),
                 ),
               )
+              answerOrder(OrderTone.Move, state, queued)
           case CardAction.StopSelectedTag =>
             if selected.nonEmpty then
               armedTargetOrder = None
               submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.StopUnits(selected.toVector)))
+              answerOrder(OrderTone.Move, state, queued = false)
           case CardAction.ReturnCargoSelectedTag =>
             val workers: Vector[EntityId] = CommandCard.ownedWorkers(state, controlledPlayer, selected)
             if workers.nonEmpty then
               armedTargetOrder = None
               pendingBuildKind = None
               submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.ReturnCargo(workers)))
+              answerOrder(OrderTone.Work, state, queued = false)
           case CardAction.HaltConstructionSelectedTag =>
             val workers: Vector[EntityId] = CommandCard.ownedWorkers(state, controlledPlayer, selected)
             submitCommand(PlayerCommand(state.tick, controlledPlayer, CommandPayload.HaltConstruction(workers)))
@@ -457,6 +497,10 @@ object GlClient:
                 case GLFW_KEY_V =>
                   vsyncEnabled = !vsyncEnabled
                   glfwSwapInterval(if vsyncEnabled then 1 else 0)
+                case GLFW_KEY_M =>
+                  if soundPlayerOpt.isDefined then
+                    soundMuted = !soundMuted
+                    showToast(if soundMuted then MutedMessage else UnmutedMessage)
                 case GLFW_KEY_L =>
                   cursorConfined = !cursorConfined
                   glfwSetInputMode(
@@ -469,7 +513,7 @@ object GlClient:
                     (uiKey.tag: @switch) match
                       case UiKey.FTag =>
                         if allowFogToggle then fogEnabled = !fogEnabled
-                        else showToast(FogToggleDisabledMessage)
+                        else refuse(FogToggleDisabledMessage, VoiceLine.FogLocked)
                       case UiKey.EscapeTag =>
                         if armedTargetOrder.isEmpty && pendingBuildKind.isEmpty then
                           // Nothing to back out of: ESC falls through to the card (e.g. cancel production).
@@ -500,7 +544,7 @@ object GlClient:
                               case Some(btn) if btn.enabled =>
                                 executeCardAction(btn.action, state, queued = shiftDown)
                               case Some(btn) =>
-                                btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
+                                refuseCardButton(btn)
                               case None if selected.nonEmpty =>
                                 CommandCard.actionWithoutButton(uiKey) match
                                   case Some(cardAction) =>
@@ -564,7 +608,7 @@ object GlClient:
                         cardHit match
                           case Some(btn) =>
                             if btn.enabled then executeCardAction(btn.action, state, queued = shiftDown)
-                            else btn.statusNote.foreach(note => showToast(s"${btn.title}: $note"))
+                            else refuseCardButton(btn)
                           case None if cardButtons.nonEmpty && CommandCard.containsPoint(cx, cy, vw, vh) =>
                             ()
                           case None =>
@@ -588,6 +632,7 @@ object GlClient:
                                       selected = SelectionPanel.filterSameKind(clickedId, state, selected)
                                     else if shiftDown then selected = selected - clickedId
                                     else selected = Set(clickedId)
+                                    voices.onSelect(selected, state, System.nanoTime())
                                     pendingBuildKind = None
                                 true
                               else false
@@ -612,12 +657,16 @@ object GlClient:
                                               CommandPayload.PlaceBuilding(workerId, bKind, anchor, queued = shiftDown),
                                           ),
                                         )
+                                        soundPlayerOpt.foreach(_.play(SoundEffect.ConstructionOrdered))
+                                        // Only the worker that builds answers, not the whole selection.
+                                        voices.onOrder(OrderTone.Build, Set(workerId), state, queued = shiftDown)
                                         if !shiftDown then pendingBuildKind = None
-                                      else if bSpec.isRefinery then showToast(RefineryPlacementMessage)
-                                      else showToast(PlacementBlockedMessage)
+                                      else if bSpec.isRefinery then
+                                        refuse(RefineryPlacementMessage, VoiceLine.RefineryNeedsGeyser)
+                                      else refuse(PlacementBlockedMessage, VoiceLine.CannotBuildHere)
                                     case _ =>
                                       pendingBuildKind = None
-                                      showToast("Select a Worker to build")
+                                      refuse(WorkerRequiredMessage, VoiceLine.WorkerNeeded)
                                 case None if armedTargetOrder.isDefined && selected.nonEmpty =>
                                   val (wx, wy) = camera.screenToWorld(cx, cy)
                                   val enemy: Option[EntityId] =
@@ -648,6 +697,7 @@ object GlClient:
                             payload = CommandPayload.IssueOrder(selected.toVector, order, queued = shiftDown),
                           ),
                         )
+                        answerOrder(OrderTone.Move, state, queued = shiftDown)
                       else
                         val (wx, wy) = camera.screenToWorld(cx, cy)
                         val clickedEnemy: Option[EntityId] =
@@ -666,7 +716,6 @@ object GlClient:
                               .findResourceAtScreen(cx, cy, camera, state)
                               .flatMap(id => state.resources.get(id.value))
                               .exists(node => node.kind == ResourceKind.Gas && node.refineryId.isEmpty)
-                        if isBareGeyser && hasWorkers then showToast(RefineryRequiredMessage)
                         val order: UnitOrder =
                           clickedEnemy
                             .map(UnitOrder.Attack(_))
@@ -682,6 +731,9 @@ object GlClient:
                             payload = CommandPayload.IssueOrder(selected.toVector, order, queued = shiftDown),
                           ),
                         )
+                        if isBareGeyser && hasWorkers then
+                          refuse(RefineryRequiredMessage, VoiceLine.RefineryRequired)
+                        else answerOrder(OrderTone.of(order), state, queued = shiftDown)
                 case _ => ()
             case GLFW_RELEASE =>
               (button: @switch) match
@@ -696,6 +748,7 @@ object GlClient:
                         if isClick then WorldPicking.selectSingleAt(x1, y1, camera, state, controlledPlayer)
                         else WorldPicking.selectInBox(x0, y0, x1, y1, camera, state, controlledPlayer)
                       selected = if shiftDown then selected ++ picked else picked
+                      if picked.nonEmpty then voices.onSelect(selected, state, System.nanoTime())
                       if selected.nonEmpty then inspectedResourceId = None
                       else if isClick then
                         inspectedResourceId = WorldPicking.findResourceAtScreen(x1, y1, camera, state)
@@ -764,9 +817,22 @@ object GlClient:
           .copy(viewport = Viewport(vw, vh, GlHudRenderer.HudBarHeight))
           .clampedToMap(rules.map.width, rules.map.height)
 
-        // Drain combat VFX & feedback toast events
+        // Drain combat VFX, feedback toast & voice events
+        val isOnScreen: Vec2 => Boolean = position =>
+          val (sx, sy) = camera.worldToScreen(position.x.toDouble, position.y.toDouble)
+          sx >= 0.0 && sx <= vw && sy >= GlHudRenderer.HudBarHeight && sy <= vh
         val (nextTracers, nextSplashes, nextToast) =
-          drainVfxEvents(vfxEvents, tracers, splashes, toastState, state, controlledPlayer, nowNanos)
+          drainVfxEvents(
+            vfxEvents,
+            tracers,
+            splashes,
+            toastState,
+            state,
+            controlledPlayer,
+            nowNanos,
+            voices.onEvent(_, nowNanos, isOnScreen),
+          )
+        voices.onState(state)
         tracers = nextTracers
         splashes = nextSplashes
         toastState = nextToast.filter(_._2 > nowNanos)
@@ -878,6 +944,10 @@ object GlClient:
           case _ =>
             waitingSinceTick = None
             false
+        voices.onNetwork(netStatusOpt, showWaitOverlay, nowNanos)
+        // Like most games, stay quiet in the background. It also keeps two clients on one PC from talking at once.
+        val isFocused: Boolean = glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE
+        soundPlayerOpt.foreach(_.update(muted = soundMuted || !isFocused))
 
         val modeTag: String =
           if pendingBuildKind.isDefined then " [BUILD]"
@@ -940,6 +1010,7 @@ object GlClient:
           glfwSetWindowTitle(window, title)
           lastTitleNanos = nowNanos
     finally
+      soundPlayerOpt.foreach(_.dispose())
       hudRendererOpt.foreach(_.dispose())
       rendererOpt.foreach(_.dispose())
       if crosshairCursor != NULL then glfwDestroyCursor(crosshairCursor)
@@ -967,6 +1038,7 @@ object GlClient:
     state: GameState,
     controlledPlayer: PlayerId,
     nowNanos: Long,
+    onEvent: GameEvent => Unit,
   ): (Vector[GlTracer], Vector[GlSplash], Option[(String, Long)]) =
     var tracers: Vector[GlTracer] = currentTracers.filter(_.expiresAtNanos > nowNanos)
     var splashes: Vector[GlSplash] = currentSplashes.filter(_.expiresAtNanos > nowNanos)
@@ -974,6 +1046,7 @@ object GlClient:
     var polled: GameEvent | Null = vfxEvents.poll()
     while polled ne null do
       val evt: GameEvent = polled
+      onEvent(evt)
       (evt.tag: @switch) match
         case GameEvent.WeaponFiredTag =>
           val wf: GameEvent.WeaponFired = evt.asInstanceOf[GameEvent.WeaponFired]

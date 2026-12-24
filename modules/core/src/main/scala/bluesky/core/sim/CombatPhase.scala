@@ -67,7 +67,7 @@ object CombatPhase:
                           splashRadius = weapon.splashRadius,
                         )
                       else
-                        deltas += WorldDelta.DealDamage(targetId, weapon.damage)
+                        deltas += WorldDelta.DealDamage(targetId, weapon.damage, base.owner)
                       events += GameEvent.WeaponFired(
                         attackerId,
                         targetId,
@@ -109,11 +109,11 @@ object CombatPhase:
             val victims: Vector[EntityId] = state.spatialGrid.queryRadius(aimPos, proj.splashRadius, state.entities)
             victims.foreach: victimId =>
               if state.vitals.contains(victimId.value) then
-                deltas += WorldDelta.DealDamage(victimId, proj.damage)
+                deltas += WorldDelta.DealDamage(victimId, proj.damage, proj.owner)
           else
             proj.targetId.foreach: tid =>
               if state.vitals.contains(tid.value) then
-                deltas += WorldDelta.DealDamage(tid, proj.damage)
+                deltas += WorldDelta.DealDamage(tid, proj.damage, proj.owner)
           events += GameEvent.ProjectileImpacted(aimPos, proj.splashRadius)
         else
           val nextPos: Vec2 = proj.position + (toTarget.normalized * stepDist)

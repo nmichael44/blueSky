@@ -17,7 +17,7 @@ val lwjglNativesClassifier: String =
   else throw new IllegalStateException(s"Unsupported OS for LWJGL: $os")
 
 lazy val lwjglDependencies: Seq[ModuleID] =
-  Seq("lwjgl", "lwjgl-glfw", "lwjgl-opengl", "lwjgl-nanovg").flatMap: artifact =>
+  Seq("lwjgl", "lwjgl-glfw", "lwjgl-opengl", "lwjgl-nanovg", "lwjgl-openal", "lwjgl-stb").flatMap: artifact =>
     Seq(
       "org.lwjgl" % artifact % lwjglVersion,
       ("org.lwjgl" % artifact % lwjglVersion).classifier(lwjglNativesClassifier),

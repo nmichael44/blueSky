@@ -189,7 +189,7 @@ object CommandPhase:
                 then
                   state.underConstruction
                     .get(p.order.asInstanceOf[UnitOrder.Construct].buildingId.value)
-                    .foreach(site => events += GameEvent.SiteUnreachable(cmd.playerId, site.anchor))
+                    .foreach(site => events += GameEvent.SiteUnreachable(cmd.playerId, site.anchor, refused = true))
                 else if p.order.tag == UnitOrder.GatherTag then
                   val gather: UnitOrder.Gather = p.order.asInstanceOf[UnitOrder.Gather]
                   val canGather: Boolean =
@@ -343,7 +343,8 @@ object CommandPhase:
           val build: UnitOrder.Build = UnitOrder.Build(p.buildingKind, p.anchor)
           if isLocked(p.workerId) && !p.queued then
             events += GameEvent.CommandRejected(cmd.playerId, s"Worker ${p.workerId.value} is constructing")
-          else if kept.orders.contains(build) then events += GameEvent.PlacementBlocked(cmd.playerId, p.anchor)
+          else if kept.orders.contains(build) then
+            events += GameEvent.PlacementBlocked(cmd.playerId, p.anchor, refused = true)
           else
             acceptedBuilding(state, cmd.playerId, p, kept, rules, pendingBalances, refund, events).foreach: spec =>
               if isHarvesting then setHarvester(p.workerId, None)
@@ -356,7 +357,7 @@ object CommandPhase:
 
         case CommandPayload.DebugDealDamageTag =>
           val p: CommandPayload.DebugDealDamage = cmd.payload.asInstanceOf[CommandPayload.DebugDealDamage]
-          deltas += WorldDelta.DealDamage(p.target, p.amount)
+          deltas += WorldDelta.DealDamage(p.target, p.amount, cmd.playerId)
 
         case other =>
           throw IllegalStateException(s"Unhandled CommandPayload tag: $other")
@@ -541,7 +542,7 @@ object CommandPhase:
           else if balance.gas + refund._2 < spec.gasCost then
             Some(GameEvent.InsufficientResources(playerId, ResourceKind.Gas))
           else if !PlayerKnowledge.canPlace(state, rules.map, spec, command.anchor, playerId) then
-            Some(GameEvent.PlacementBlocked(playerId, command.anchor))
+            Some(GameEvent.PlacementBlocked(playerId, command.anchor, refused = true))
           else if !canReachSite(
               state,
               rules,
@@ -550,7 +551,7 @@ object CommandPhase:
               command.queued,
               ConstructionPhase.Site(command.anchor, spec.footprintTiles),
             )
-          then Some(GameEvent.SiteUnreachable(playerId, command.anchor))
+          then Some(GameEvent.SiteUnreachable(playerId, command.anchor, refused = true))
           else None
         problem.foreach(events += _)
         Option.when(problem.isEmpty)(spec)

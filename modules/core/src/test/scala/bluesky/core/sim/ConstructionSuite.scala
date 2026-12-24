@@ -189,7 +189,7 @@ final class ConstructionSuite extends FunSuite:
     val (taken, _) = Reducer.applyDeltas(ordered, Vector(rival), rules)
     val (end, events) = Simulation.runScript(taken, rules, Map.empty, WalkTicks)
     val blocked: Vector[GameEvent] = events.filter(_.tag == GameEvent.PlacementBlockedTag)
-    assertEquals(blocked, Vector(GameEvent.PlacementBlocked(player1, FarAnchor)))
+    assertEquals(blocked, Vector(GameEvent.PlacementBlocked(player1, FarAnchor, refused = false)))
     assertEquals(minerals(end), DepotCost)
     assertEquals(ordersOf(end, WorkerId), Vector.empty)
 
@@ -212,7 +212,7 @@ final class ConstructionSuite extends FunSuite:
     Simulation.step(state, Vector(PlayerCommand(state.tick, player1, payload)), in)
   end issueIn
 
-  private val Unreachable: GameEvent = GameEvent.SiteUnreachable(player1, FarAnchor)
+  private val Unreachable: GameEvent = GameEvent.SiteUnreachable(player1, FarAnchor, refused = true)
 
   test("a building site without a way to it is refused, and nothing is paid"):
     val closed: GameRules = cliffRules(hasGap = false)
@@ -233,7 +233,7 @@ final class ConstructionSuite extends FunSuite:
     val (queued, _) = issueIn(closed, moving, place(queued = true))
     assertEquals(ordersOf(queued, WorkerId).size, 2)
     val (_, events) = issueIn(closed, moving, place(anchor = TileCoord(8, 20), queued = true))
-    assert(events.contains(GameEvent.SiteUnreachable(player1, TileCoord(8, 20))))
+    assert(events.contains(GameEvent.SiteUnreachable(player1, TileCoord(8, 20), refused = true)))
 
   test("a hidden building on the spot does not refuse the command, and the worker ends up idle with a refund"):
     val hidden: GameState = withDepot(start(DepotCost), player2, Vec2.fromInts(21, 21), rules)
@@ -243,11 +243,11 @@ final class ConstructionSuite extends FunSuite:
     val (ordered, _) = issue(hidden, place())
     assertEquals(minerals(ordered), 0)
     val (end, events) = Simulation.runScript(ordered, rules, Map.empty, WalkTicks)
-    assert(events.contains(GameEvent.PlacementBlocked(player1, FarAnchor)))
+    assert(events.contains(GameEvent.PlacementBlocked(player1, FarAnchor, refused = false)))
     assertEquals(minerals(end), DepotCost)
     assertEquals(ordersOf(end, WorkerId), Vector.empty)
     // Now that the worker sees the building, the same command is refused.
-    assert(issue(end, place())._2.contains(GameEvent.PlacementBlocked(player1, FarAnchor)))
+    assert(issue(end, place())._2.contains(GameEvent.PlacementBlocked(player1, FarAnchor, refused = true)))
 
   test("a hidden building in the way is only discovered when the worker sees it"):
     val open: GameRules = cliffRules(hasGap = true)
@@ -281,7 +281,10 @@ final class ConstructionSuite extends FunSuite:
     val (queued, _) = issueIn(open, ordered, order(move(4, 4), queued = true))
     val closed: GameState = withDepot(queued, player1, GapCenter, open)
     val (end, events) = Simulation.step(closed, Vector.empty, open)
-    assertEquals(events.count(_.tag == GameEvent.SiteUnreachableTag), 1)
+    assertEquals(
+      events.filter(_.tag == GameEvent.SiteUnreachableTag),
+      Vector(GameEvent.SiteUnreachable(player1, FarAnchor, refused = false)),
+    )
     assertEquals(minerals(end), DepotCost)
     assertEquals(ordersOf(end, WorkerId), Vector(move(4, 4)))
 
@@ -296,7 +299,7 @@ final class ConstructionSuite extends FunSuite:
     val (closed, _) = Reducer.applyDeltas(ordered, rivals, rules)
     val (end, events) = Simulation.runScript(closed, rules, Map.empty, WalkTicks)
     val blocked: Vector[GameEvent] = events.filter(_.tag == GameEvent.PlacementBlockedTag)
-    assertEquals(blocked, Vector(GameEvent.PlacementBlocked(player1, FarAnchor)))
+    assertEquals(blocked, Vector(GameEvent.PlacementBlocked(player1, FarAnchor, refused = false)))
     assertEquals(minerals(end), DepotCost)
     assertEquals(ordersOf(end, WorkerId), Vector.empty)
 
@@ -337,7 +340,7 @@ final class ConstructionSuite extends FunSuite:
     assertEquals(ordersOf(ordered, WorkerId).map(_.tag), Vector(5, 5, 1))
 
     val (_, repeatEvents) = issue(ordered, place(anchor = second, queued = true))
-    assert(repeatEvents.contains(GameEvent.PlacementBlocked(player1, second)))
+    assert(repeatEvents.contains(GameEvent.PlacementBlocked(player1, second, refused = true)))
 
     val (end, events) = Simulation.runScript(ordered, rules, Map.empty, 3L * WalkTicks + 2L * BuildTicks)
     assertEquals(events.count(_.tag == GameEvent.BuildingCompletedTag), 2)

@@ -52,7 +52,7 @@ Instead, we maximize multi-core CPU utilization through **two complementary laye
 | **State Transitions** | **Phase + Delta/Event Reducer** pattern (`Read -> Emit WorldDelta/GameEvent -> Pure Reducer`). | Eliminates nested `state.copy` spaghetti, guarantees fair simultaneous combat (no ID-order bias), handles chained reactions cleanly, and makes systems trivially unit-testable. |
 | **Command Pipeline** | Lockstep-ready `CommandSource[F]` abstraction from Phase 1. | Local play (`inputDelay = 0`), deterministic replay playback, and network lockstep multiplayer all plug into the exact same interface without touching `core` or the sim loop. |
 | **Multiplayer Topology** | **Lightweight Relay Server** (`modules/server`) + deterministic lockstep over `fs2-io` **TCP (`TCP_NODELAY`)** with Room-Code lobbies and periodic `StateHash` desync checks. | Each client runs the full `core` simulation locally; the server only validates `PlayerId`, aggregates tiny `PlayerCommand` turns, checks `StateHash`, and handles NAT/firewalls cleanly (matching SC2 / AoE2:DE). Wire protocol lives in pure `modules/protocol` so transport is swappable later. |
-| **Visual Renderer** | A single **LWJGL 3** (`OpenGL 4.6 Core` + `GLFW` + `NanoVG`, Windows-only target) GPU client in `modules/renderer-gl` (Phases 5a/5b complete; replay viewer and `OpenAL` audio still to come). The provisional JavaFX client was removed once the GL client reached parity. Shared presentation-agnostic UI logic (camera, picking, command card, minimap, selection panel, control groups) lives in `modules/ui`. | Decoupled behind `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, so the presentation layer (GPU instancing, SDF shaders, edge-scrolling, 144 FPS, and a future 3D battlefield) evolves without disrupting `core` or `engine`. |
+| **Visual Renderer** | A single **LWJGL 3** (`OpenGL 4.6 Core` + `GLFW` + `NanoVG`, Windows-only target) GPU client in `modules/renderer-gl` (Phases 5a/5b complete, `OpenAL` voices; replay viewer and sound effects still to come). The provisional JavaFX client was removed once the GL client reached parity. Shared presentation-agnostic UI logic (camera, picking, command card, minimap, selection panel, control groups) lives in `modules/ui`. | Decoupled behind `SignallingRef[IO, RenderFrame]` and `CommandSource[IO]`, so the presentation layer (GPU instancing, SDF shaders, edge-scrolling, 144 FPS, and a future 3D battlefield) evolves without disrupting `core` or `engine`. |
 | **Multi-Core Parallelism** | **Cats Effect 3 `Parallel[F]` (`parTraverse`)** for intra-tick deterministic fork-join + coarse subsystem fibers. | Exploits multi-core CPUs to the max (parallel flow fields, sharded steering/combat, per-player fog of war, concurrent AI & rendering) while keeping `core` 100% pure and preserving bit-identical determinism via deterministic merge order. |
 | **Testing Stack** | `munit` + `munit-cats-effect` + `cats-effect-testkit` (`TestControl`) + `munit-scalacheck`. | Idiomatic Typelevel/CE3 testing: native `IO` suites, instant virtual-time simulation loop tests via `TestControl`, and property-based tests for math & determinism invariants. |
 
@@ -313,9 +313,9 @@ blueSky/
     ├── bench/                 # Depends on: core, engine. Headless SC2-scale (160x160, 580-entity full match)
     │                          # warm-JIT benchmark runner (SimulationBenchmark --json) & StressScenario verification.
     ├── ui/                    # Depends on: core, engine. Presentation-agnostic UI logic for the client:
-    │                          # Camera, Interpolation, WorldPicking, CommandCard, Minimap, SelectionPanel,
+    │                          # Camera, Interpolation, WorldPicking, CommandCard, Minimap, SelectionPanel, VoiceDirector,
     │                          # ControlGroups, HeadingCache, SpriteKind, UiKey (no LWJGL / GPU code).
-    ├── renderer-gl/           # Depends on: core, engine, ui. LWJGL 3 (GLFW + OpenGL 4.6 Core + NanoVG) client:
+    ├── renderer-gl/           # Depends on: core, engine, ui. LWJGL 3 (GLFW + OpenGL 4.6 Core + NanoVG + OpenAL) client:
     │                          # DSA, persistent-mapped fenced instance ring, instanced 3D models with sun shadows, terrain &
     │                          # fog shaders, GPU minimap, NanoVG HUD, opt-in KHR_debug output (--gl-debug).
     └── app/                   # Depends on: core, protocol, engine, ai, ui, renderer-gl.
@@ -329,6 +329,19 @@ blueSky/
   - Posts/updates a sticky PR comment containing side-by-side `main` vs PR end-to-end and per-phase tables, determinism verification (`Sequential == Parallel` `StateHash`), and an inline **Mermaid `xychart-beta` trend graph**.
   - **Guardrails:** Warns at `> +10%` slowdown; fails the check at `> +25%` regression, `ParallelStepper` avg `> 50 ms/tick` (20 Hz budget), or `StateHash` divergence.
 - **Historical Performance Dashboard (`.github/workflows/benchmark-history.yml`):** On merges to `main`, appends the benchmark report to `bench-history.json` on the orphan `gh-pages` branch and publishes an interactive auto-scaled Chart.js dashboard (filtering the pre-cache `e06d238` outlier and toggling the 50 ms budget line off by default) at **`https://nmichael44.github.io/blueSky/`**.
+
+### 8.2 Voice Generation Tools (Installed Outside the Repository)
+
+The voices are made by `tools/voices`, which needs speech models: Kokoro (English), Chatterbox (Greek) and Whisper (checks what the clips say). They are only needed to **create or change** voice lines. The build, the tests and the game never use them, because the finished `.ogg` files are committed.
+
+On the development PC they are installed in two places, about 7.4 GB in total:
+
+| Folder | Contents | Size |
+| :--- | :--- | :--- |
+| `%USERPROFILE%\work\kokoro` | Python 3.12 and the Python packages. Run the generator with `.venv-chatterbox\Scripts\python.exe` in it. | 2.4 GB |
+| `%USERPROFILE%\.cache\huggingface\hub` | The models: `models--hexgrad--Kokoro-82M`, `models--ResembleAI--chatterbox`, `models--mobiuslabsgmbh--faster-whisper-large-v3-turbo` | 5 GB |
+
+**To uninstall:** once no voice line needs changing any more, delete the first folder and the three model folders in the second one. Other programs that use Hugging Face models keep theirs in the same place, so check what else is there before deleting all of it. Nothing else was installed for the voices. `tools/sounds` runs with the same Python, but only needs numpy, scipy and soundfile. To get the tools back, follow the setup in `tools/voices/README.md`, and remove or update this section when the folders change.
 
 ---
 
@@ -509,7 +522,9 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - [x] **OpenGL 4.6 Core migration:** 4.6 Core context (clear failure otherwise), `GL46C` bindings and `#version 460 core` shaders with explicit uniform locations / sampler bindings, Direct State Access for all buffers, textures and the VAO (`glProgramUniform*`, `glBindTextureUnit`), a persistently and coherently mapped `InstanceRingBuffer` (`glNamedBufferStorage`, mapped once, fences mandatory) feeding `glDrawElementsInstancedBaseInstance`, and opt-in synchronous `KHR_debug` output via `--gl-debug`.
   - [x] **JavaFX client removed:** Deleted `modules/renderer` and the OpenJFX dependencies, along with `RendererKind` and the `--renderer fx|gl` flag. The LWJGL 3 client is the only client, and `--gl-debug` no longer requires `--renderer gl`. An optional follow-up is renaming `renderer-gl` / `bluesky.renderergl` to `renderer`.
   - **5c — Visual `.bsrep` Replay Viewer:** Play back any `.bsrep` replay visually with play/pause, `0.5×` / `1×` / `2×` / `4×` speed controls, observer vs. per-player Fog of War toggle, and timeline scrubbing backed by periodic `GameState` checkpoints.
-  - **5d — Event-Driven Audio (`OpenAL`):** Spatial 2D/3D sound effects driven purely by `fs2.concurrent.Topic[IO, GameEvent]` (weapon fire, explosions, building complete, "not enough minerals", under-attack alerts).
+  - **5d — Audio (`OpenAL`):**
+    - [x] **Voices:** An announcer (alarms, notices, reasons for refused actions, match result) and unit responses, in English and Greek (`--voice en|el|off`, `M` mutes). `ui.VoiceDirector` decides what is said, from `GameEvent`s, state changes and the player's input; `ui.AnnouncerQueue` decides when, so that lines do not overlap; `SoundPlayer` in `renderer-gl` plays them. The sound files are generated from text by `tools/voices` (see its `README.md`) and committed.
+    - [ ] **Sound effects and music:** `ui.SoundEffect` lists the effects, which `tools/sounds` mixes from CC0 recordings. So far there is only one, for placing a building. For the rest see `ToFix.md`. World sounds (weapon fire, explosions, machines) are spatial and fog-filtered.
 
 ### Track 6 — Multiplayer Polish, Observers & Runtime Tuning (`modules/server`, `modules/protocol`, `modules/engine`)
 - **Match controls & post-game stats:** First-class lockstep `Pause`/`Resume` and `Surrender` (`GG`) commands, plus deterministic match summary stats (minerals/gas mined, units trained/lost, APM).

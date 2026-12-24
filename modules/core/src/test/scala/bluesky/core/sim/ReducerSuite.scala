@@ -105,8 +105,8 @@ final class ReducerSuite extends FunSuite:
       WorldDelta.SetHarvesterState(missingId, None),
       WorldDelta.SetCargo(missingId, None),
       WorldDelta.SetCargo(missingId, Some(Cargo(ResourceKind.Gas, 5))),
-      WorldDelta.DepleteResource(missingId, 5),
-      WorldDelta.DealDamage(missingId, Fixed.fromInt(10)),
+      WorldDelta.DepleteResource(missingId, 5, player1),
+      WorldDelta.DealDamage(missingId, Fixed.fromInt(10), player2),
       WorldDelta.DestroyEntity(missingId),
     )
     val (next, events) = Reducer.applyDeltas(state, noOps, rules)
@@ -172,7 +172,7 @@ final class ReducerSuite extends FunSuite:
         Some(HarvesterState(resourceId, None, HarvestStage.MovingToResource, dropoffVersion = 0)),
       ),
       WorldDelta.SetCargo(workerId, Some(Cargo(ResourceKind.Minerals, 5))),
-      WorldDelta.DepleteResource(resourceId, 10),
+      WorldDelta.DepleteResource(resourceId, 10, player1),
       WorldDelta.SetOrderQueue(marineId, OrderQueue(Vector(UnitOrder.MoveTo(Vec2.fromInts(15, 15))))),
       WorldDelta.BatchUpdateMovement(
         transforms = Vector(marineId.value -> Transform(Vec2.fromInts(13, 13), Fixed.One, Fixed.fromRatio(3L, 8L))),
@@ -189,7 +189,7 @@ final class ReducerSuite extends FunSuite:
         damage = Fixed.fromInt(12),
         splashRadius = Fixed.Zero,
       ),
-      WorldDelta.DealDamage(workerId, Fixed.fromInt(15)),
+      WorldDelta.DealDamage(workerId, Fixed.fromInt(15), player2),
       WorldDelta.DestroyEntity(depotId),
       WorldDelta.SetMatchOutcome(MatchOutcome.Won(player1)),
       WorldDelta.AdvanceTick,

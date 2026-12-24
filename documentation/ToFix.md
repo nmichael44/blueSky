@@ -2,9 +2,11 @@
 
 Known problems that are not fixed yet, and things that are still missing. Remove an entry when its fix is merged.
 
-## Add sound to the game
+## Add sound effects and music to the game
 
-**Missing:** The game has no sound at all. This is the list of everything that should make one, modeled on StarCraft 2 (SC2) and Age of Empires 2 (AoE2).
+**Missing:** The game speaks (see "Voices" below), but its only other sound is the one for placing a building. This is the list of everything that should make one, modeled on StarCraft 2 (SC2) and Age of Empires 2 (AoE2).
+
+**Done as voice lines:** the alarms; economy and production, except for the empty production queue; all refused actions; unit responses for selecting, ordering and repeated clicks; match start and result; network problems. These can still get a plain sound under the voice.
 
 ### How SC2 and AoE2 do it
 
@@ -32,11 +34,11 @@ Sources: [SC2 editor guide](https://s2editor-guides.readthedocs.io/New_Tutorials
 
 | When | Sound | Priority | Signal |
 | :--- | :--- | :--- | :--- |
-| Own army unit is hit by an enemy | Horn | 1 | Missing: damage event |
-| Own worker is hit by an enemy | Urgent bell, louder than the horn | 1 | Missing: damage event |
-| Own building is hit by an enemy | Same bell, or a deeper one | 1 | Missing: damage event |
-| Own building is destroyed | Heavy alarm, on top of the explosion | 2 | Event: `EntityDestroyed`, but see below |
-| A paid building cannot go up: the worker finds the spot taken, for example by a building hidden in the fog of war, or finds no way to it | Special failure sound, clearly different from the error click | 1 | Event: `PlacementBlocked`, `SiteUnreachable`, but see below |
+| Own army unit is hit by an enemy | Horn | 1 | Event: `EntityDamaged` |
+| Own worker is hit by an enemy | Urgent bell, louder than the horn | 1 | Event: `EntityDamaged` |
+| Own building is hit by an enemy | Same bell, or a deeper one | 1 | Event: `EntityDamaged` |
+| Own building is destroyed | Heavy alarm, on top of the explosion | 2 | Event: `EntityDestroyed` |
+| A paid building cannot go up: the worker finds the spot taken, for example by a building hidden in the fog of war, or finds no way to it | Special failure sound, clearly different from the error click | 1 | Event: `PlacementBlocked`, `SiteUnreachable`, not `refused` |
 | A building is paused because its worker was killed | Failure sound | 2 | Client: `ConstructionState.builderId` becomes empty without a halt order |
 
 #### Economy and production (own player only, heard everywhere)
@@ -47,8 +49,8 @@ Sources: [SC2 editor guide](https://s2editor-guides.readthedocs.io/New_Tutorials
 | Army unit trained | "Ready" sound of that unit | 1 | Event: `EntitySpawned` |
 | Worker trained | Shorter and quieter, because it happens so often | 1 | Event: `EntitySpawned` |
 | A finished unit cannot appear because supply is full | Warning, once per blockage | 1 | Event: `SupplyBlocked`, but it repeats every tick |
-| Mineral patch used up | Soft notice, once per mineral line | 2 | Missing: depletion event |
-| Geyser used up | Soft notice | 2 | Missing: depletion event |
+| Mineral patch used up | Soft notice, once per mineral line | 2 | Event: `ResourceDepleted` |
+| Geyser used up | Soft notice | 2 | Event: `ResourceDepleted` |
 | Workers go idle because no minerals are left | Notice | 3 | Client: the worker loses its `HarvesterState` without an order |
 | Production queue of a building runs empty | Very soft notice, or none | 3 | Client: `GameState.producers` |
 
@@ -82,7 +84,7 @@ All of these come from the client's own input.
 | Move, Patrol, Hold Position, Stop | "Yes" response | 1 |
 | Attack, Attack-Move | Aggressive response, different from "yes" | 1 |
 | Gather, Return Cargo | "Yes" response of the worker | 2 |
-| Place a building, or resume a paused one | Placement thud plus the worker's "yes" | 1 |
+| Resume a paused building | Same sound as for placing one (`SoundEffect.ConstructionOrdered`), plus the worker's "yes" | 1 |
 | Halt construction | Tools stop | 3 |
 | Set a rally point | Short marker sound | 2 |
 | Order added with Shift | Same as the order, but quieter | 3 |
@@ -112,9 +114,9 @@ All of these come from the client's own input.
 | Artillery shell hits | Explosion with rumble | 1 | Event: `ProjectileImpacted` with splash |
 | Marine bullet hits | Ricochet, or a different sound for metal and people | 3 | Event: `WeaponFired`, at its target |
 | Artillery shell in flight | Falling whistle | 3 | Client: `GameState.projectiles` |
-| Worker or Marine dies | Short cry | 1 | Event: `EntityDestroyed`, but see below |
-| Scout is shot down | Falling engine, then a crash | 1 | Event: `EntityDestroyed`, but see below |
-| Tank is destroyed | Metal explosion | 1 | Event: `EntityDestroyed`, but see below |
+| Worker or Marine dies | Short cry | 1 | Event: `EntityDestroyed` |
+| Scout is shot down | Falling engine, then a crash | 1 | Event: `EntityDestroyed` |
+| Tank is destroyed | Metal explosion | 1 | Event: `EntityDestroyed` |
 | Building is destroyed | Large collapse, by building size | 1 | Event: `EntityDestroyed`, but see below |
 | Building is badly damaged | Fire crackling, as a loop | 3 | Client: `GameState.vitals` |
 
@@ -171,28 +173,22 @@ Research and upgrades complete, abilities and buffs, healing and repair, shields
 - **Repeated clicks:** A new response replaces the one that is still playing. The error click plays at most a few times per second.
 - **At once:** Responses play on the click, not on `OrderIssued`. That event comes after the network delay, once for every unit.
 - **After the match:** No more alarms once `MatchEnded` has arrived.
-- **Options:** Volume for master, music, effects, voices and alarms, and a switch to mute everything while the window is in the background.
+- **Options:** Volume for master, music, effects, voices and alarms. Everything is already mute while the window is in the background, and `M` mutes everything.
 
 ### Needed in the code
 
-- **A sound library:** `lwjgl-openal` is not in `build.sbt` yet, nor is anything to load sound files.
-- **Damage event:** Damage emits no event. `WeaponFired` is not enough: projectiles hit later, and splash also hits units that were not the target. The event needs the victim and the player who attacked, because the splash of a player's own tanks also hurts their own units and must not raise an alarm.
-- **Depletion event:** `Reducer` removes an empty mineral patch or geyser without an event.
-- **Refused or failed later:** `PlacementBlocked` and `SiteUnreachable` are emitted both when a command is refused and when a worker fails later. The client has to tell them apart to choose between the error click and the failure sound.
-- **What was destroyed:** `EntityDestroyed` does not say which kind of unit it was, and the entity is already gone from the current state. It is also emitted for a cancelled building, together with `ConstructionCancelled`, and must not sound like an explosion then.
-- **`SupplyBlocked` repeats:** It is emitted on every tick while a unit waits for supply, 20 times per second. Play it once, and again only after the blockage was gone for a while.
+- **More sounds at once:** `SoundPlayer` only has one source each for the announcer, responses and effects. World sounds need a pool of sources, positions and limits.
+- **Cancelled buildings:** `EntityDestroyed` is also emitted for them, right after `ConstructionCancelled`, and must not sound like an explosion then. `VoiceDirector` shows how to tell.
 - **`CommandRejected` is not an error sound:** It is also emitted for every soldier in a mixed group that is sent to gather, although the workers obey.
-- **Not only events:** Architecture track 5d says audio is driven purely by `GameEvent`s. Clicks, selections, most refused actions and all loops come from the client instead.
 - **Sound files:** Record the source, author and license of each one in `ASSETS.md`, as for models. Never use files from SC2 or AoE2.
 
-### Voices: use Kokoro
+### Voices
 
-We want to make the spoken lines ("Our workers are under attack") with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), a free text-to-speech model that runs offline on a normal PC.
+Done in English and Greek, see `tools/voices/README.md`. Still open:
 
-- **Only a tool:** Generate the sound files once and ship those. Neither Kokoro nor Python becomes part of the game.
-- **Good for:** The calm announcer: alarms, notices and the reasons for refused actions. Unit responses need more emotion than it can give, so they may need something else.
-- **Order:** Suggested: plain sounds first, then voices on top of them, because the list of events is the same.
-- **Still to do:** Choose a voice, decide whether to add a radio effect, and confirm the license (Apache 2.0, as far as we know) before shipping.
+- **Emotion:** Unit responses need more than the generators can give. Better recordings can replace the files one by one.
+- **Lobby:** Players joining, leaving or getting ready, once the lobby has a UI.
+- **Captions:** Alarms and notices only have a voice, so players who mute it or cannot hear miss them.
 
 ## A unit inside a building can get stuck when ordered across it
 
@@ -223,3 +219,73 @@ We want to make the spoken lines ("Our workers are under attack") with [Kokoro](
 **Possible fix:** Scale short vectors up in `Vec2.normalized` before computing the length, which does not change their direction. This changes the movement of units slightly, so tests with exact positions may need new values.
 
 **Test to add:** `Vec2.normalized` returns a length close to 1 for very short vectors in all directions. Then lower the limit in the `PathingPropertySuite` test "no unit ever walks into a wall or building, or jumps", which allows 1.5 times the normal step because of this problem.
+
+## Show how many workers mine at each base and refinery
+
+**Missing:** The player cannot see whether a base or refinery has too few or too many workers.
+
+**Wanted:** Text above each own Command Base and Refinery with the workers assigned to it and the number that makes sense, like in SC2: `12/16` for a base, `2/3` for a refinery.
+
+- **Assigned:** Workers with a `HarvesterState` for one of its resources, including those on their way or carrying cargo. For a refinery that is its geyser. For a base it is the mineral patches near it; `HarvesterState.dropoffId` is not enough, because it is empty until the worker first returns cargo.
+- **Second number:** SC2 uses 2 workers per mineral patch that is left, and 3 per refinery. Check whether these also fit our mining times and distances.
+- **Not shown:** For enemy buildings, and for buildings that are not finished. A refinery on an empty geyser shows `0/0` or nothing.
+- **Suggested:** Color the text when there are too many workers. Count in `modules/ui`, where it can be tested, and draw it in `renderer-gl`.
+
+## Ctrl+click a unit or building to select all of its kind on the screen
+
+**Missing:** Ctrl+click in the world does the same as a plain click. It only selects by kind in the selection panel, and only among what is already selected (`SelectionPanel.filterSameKind`).
+
+**Wanted:** As in SC2:
+
+- **Ctrl+click** on an own unit or building selects all own ones of the same kind that are on the screen right now. Unfinished buildings are included, whether an unfinished or a finished one was clicked.
+- **Ctrl+Shift+click** adds all of them to the selection, or removes them if the clicked one is already selected.
+
+**Notes:**
+
+- **Where:** The mouse release in `GlClient` calls `WorldPicking.selectSingleAt`. A new function next to it in `WorldPicking` can take the clicked kind and test the projected positions like `selectInBox` does. What is behind the HUD does not count as on the screen.
+- **Shift+click:** In SC2 it also removes a unit that is already selected. Ours only adds, so change both together.
+- **Needed to make it useful:** With several production buildings selected, `CardAction.TrainUnit` always uses the first one it finds in the selection. It should go to the finished one with the shortest queue, so that the units are spread over all of them.
+
+Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/game-guide-special-control), [Liquipedia](https://liquipedia.net/starcraft2/Micro_(StarCraft)).
+
+## Units are built too quickly
+
+**Problem:** Training a unit takes only a few seconds, so armies grow too fast. The times need to be adjusted.
+
+| Unit | Now | SC2, about |
+| :--- | :--- | :--- |
+| Worker | 3 s | 12 s (SCV) |
+| Marine | 4 s | 18 s |
+| Scout | 5 s | 30 s (Viking) |
+| Artillery Tank | 7 s | 32 s (Siege Tank) |
+
+- **Where:** The `...BuildTicks` constants in `Skirmish80x56`, at 20 ticks per second.
+- **Check before using the SC2 numbers:** They are from memory, and only a starting point. Our costs, mining speed and map size differ, so the right times have to be found by playing.
+- **Also look at:** Buildings, which take 8 s (Supply Depot) to 18 s (Command Base) and are also much faster than in SC2. If only the units get slower, the balance between the two changes.
+
+## A Command Base can be built right next to minerals and geysers
+
+**Problem:** A Command Base can go directly beside a mineral line or geyser. Workers then hardly have to walk, so such a base mines much faster than it should.
+
+**Cause:** `Placement.isClearOfResources` only checks that a building does not overlap a resource.
+
+**Wanted:** As in SC2, a Command Base has to keep a minimum distance from every mineral patch and geyser, with or without a refinery on it. Other buildings may still go close to them.
+
+- **How far:** 3 free tiles, like SC2 as far as we know.
+- **Move the geysers:** On `Skirmish80x56` the starting bases are only 2 tiles away from their geysers, so a destroyed one could not be rebuilt in the same place. Move these four geysers 1 tile further out: `spawnGeyser(5, 22)` and `(74, 22)` to y 21, `(5, 33)` and `(74, 33)` to y 34. The minerals are far enough away.
+- **Where:** `Placement`, for all buildings with `isDropoff`. The distance should be part of the game rules. `PlayerKnowledge.canPlace`, which the client asks too, then follows by itself.
+- **Preview:** The placement preview checks single tiles (`Placement.isTileClearOfResources`), so it would still show such a spot as free. It should show the tiles that are too close.
+- **Message:** Say why, for example "Too close to resources", instead of the general "blocked" message. This also needs a voice line.
+- **Used up resources:** They no longer exist, so they no longer keep a base away.
+- **Tests:** One tile too close is refused and the exact distance is accepted, for minerals, geysers and refineries. Every starting base of every scenario keeps the distance.
+
+## Show the units queued in a building
+
+**Missing:** The player only sees the unit being trained, with a progress bar, and how many are in the queue ("Last of 4" on the Cancel button). Which units are waiting, and in what order, is not shown. Only the last one can be canceled.
+
+**Wanted:** As in SC2, the selection panel of a production building shows an icon for each unit in the queue, in order, with the progress on the first one. Clicking an icon cancels that unit and refunds it.
+
+- **Where:** `SelectionPanel.viewFor` only reads the first item of `ProductionQueue.items`. It has to hand all of them to `GlHudRenderer`, and needs a hit test for clicks like `hitTestSlot`.
+- **Already there:** `CommandPayload.CancelProduction` takes the position in the queue, so canceling needs no change in `core`. The Cancel button and ESC can keep canceling the last one.
+- **Limit of 5 units:** Like SC2, a building takes at most 5 units, including the one in training. We have no limit today. `core` has to refuse the sixth without charging for it, also when several orders arrive in the same tick. The client disables the train buttons and says why, for example "Queue full", which also needs a voice line.
+- **Several buildings selected:** The panel shows no training at all then. At least the number of queued units should be on each building's icon.
