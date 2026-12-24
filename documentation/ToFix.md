@@ -286,6 +286,6 @@ Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/
 **Wanted:** As in SC2, the selection panel of a production building shows an icon for each unit in the queue, in order, with the progress on the first one. Clicking an icon cancels that unit and refunds it.
 
 - **Where:** `SelectionPanel.viewFor` only reads the first item of `ProductionQueue.items`. It has to hand all of them to `GlHudRenderer`, and needs a hit test for clicks like `hitTestSlot`.
-- **Already there:** `CommandPayload.CancelProduction` takes the position in the queue, so `core` does not have to change. The Cancel button and ESC can keep canceling the last one.
-- **Queue length:** We have no limit, while SC2 allows 5 units. Add a limit, or show the first few and "+3".
+- **Already there:** `CommandPayload.CancelProduction` takes the position in the queue, so canceling needs no change in `core`. The Cancel button and ESC can keep canceling the last one.
+- **Limit of 5 units:** Like SC2, a building takes at most 5 units, including the one in training. We have no limit today. `core` has to refuse the sixth without charging for it, also when several orders arrive in the same tick. The client disables the train buttons and says why, for example "Queue full", which also needs a voice line.
 - **Several buildings selected:** The panel shows no training at all then. At least the number of queued units should be on each building's icon.
