@@ -319,8 +319,8 @@ blueSky/
     │                          # DSA, persistent-mapped fenced instance ring, instanced 3D models with sun shadows, terrain &
     │                          # fog shaders, GPU minimap, NanoVG HUD, opt-in KHR_debug output (--gl-debug).
     └── app/                   # Depends on: core, protocol, engine, ai, ui, renderer-gl.
-                               # IOApp entry point: local skirmish, networked multiplayer, opt-in --replay-dir,
-                               # and headless --verify / --inspect CLI tools for .bsrep replays.
+                               # IOApp entry point: local skirmish, networked multiplayer, full screen unless --window,
+                               # opt-in --replay-dir, and headless --verify / --inspect CLI tools for .bsrep replays.
 ```
 
 ### 8.1 CI, Automated PR Benchmarking & Performance Dashboard
@@ -521,6 +521,7 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - [x] **5a/5b review hardening** (PR #79): fog-filtered combat VFX and attack lines in both clients, cancellable GL window with mirror-stream failure propagation, `Dispatcher.sequential` command ordering, multiplayer fog-toggle lock, uniform `HollowRect` strokes, and a triple-buffered fenced instance ring buffer.
   - [x] **OpenGL 4.6 Core migration:** 4.6 Core context (clear failure otherwise), `GL46C` bindings and `#version 460 core` shaders with explicit uniform locations / sampler bindings, Direct State Access for all buffers, textures and the VAO (`glProgramUniform*`, `glBindTextureUnit`), a persistently and coherently mapped `InstanceRingBuffer` (`glNamedBufferStorage`, mapped once, fences mandatory) feeding `glDrawElementsInstancedBaseInstance`, and opt-in synchronous `KHR_debug` output via `--gl-debug`.
   - [x] **JavaFX client removed:** Deleted `modules/renderer` and the OpenJFX dependencies, along with `RendererKind` and the `--renderer fx|gl` flag. The LWJGL 3 client is the only client, and `--gl-debug` no longer requires `--renderer gl`. An optional follow-up is renaming `renderer-gl` / `bluesky.renderergl` to `renderer`.
+  - [x] **Full screen by default:** The client starts in borderless full screen on the primary monitor. `--window` starts it in a window instead, and `F11` switches between the two. `runAll` passes `--window` to both clients, so that they do not cover each other.
   - **5c — Visual `.bsrep` Replay Viewer:** Play back any `.bsrep` replay visually with play/pause, `0.5×` / `1×` / `2×` / `4×` speed controls, observer vs. per-player Fog of War toggle, and timeline scrubbing backed by periodic `GameState` checkpoints.
   - **5d — Audio (`OpenAL`):**
     - [x] **Voices:** An announcer (alarms, notices, reasons for refused actions, match result) and unit responses, in English and Greek (`--voice en|el|off`, `M` mutes). `ui.VoiceDirector` decides what is said, from `GameEvent`s, state changes and the player's input; `ui.AnnouncerQueue` decides when, so that lines do not overlap; `SoundPlayer` in `renderer-gl` plays them. The sound files are generated from text by `tools/voices` (see its `README.md`) and committed.
