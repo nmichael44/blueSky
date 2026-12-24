@@ -68,17 +68,14 @@ object Simulation:
     val eventsBuilder = Vector.newBuilder[GameEvent]
     var current: GameState = initial
     var remaining: Long = totalTicks
-    while remaining > ZeroTicks do
+    while remaining > 0L do
       val tickCommands: Vector[PlayerCommand] = commandsByTick.getOrElse(current.tick, Vector.empty)
       val (next, emitted) = step(current, tickCommands, rules)
       current = next
       eventsBuilder ++= emitted
-      remaining -= OneTick
+      remaining -= 1L
     (current, eventsBuilder.result())
   end runScript
-
-  private inline val ZeroTicks = 0L
-  private inline val OneTick = 1L
 
 end Simulation
 

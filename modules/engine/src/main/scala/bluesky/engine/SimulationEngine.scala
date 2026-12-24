@@ -56,11 +56,11 @@ final class SimulationEngine[F[_]: { Temporal as temporal }] private (
   /** Runs exactly `count` fixed-timestep ticks and returns the resulting `GameState`. */
   def runTicks(count: Long): F[GameState] =
     def loop(remaining: Long, deadline: FiniteDuration): F[GameState] =
-      if remaining <= ZeroTicks then currentState
-      else stepUntilDeadline(deadline).flatMap(nextDeadline => loop(remaining - OneTick, nextDeadline))
+      if remaining <= 0L then currentState
+      else stepUntilDeadline(deadline).flatMap(nextDeadline => loop(remaining - 1L, nextDeadline))
     end loop
 
-    if count <= ZeroTicks then currentState
+    if count <= 0L then currentState
     else temporal.monotonic.flatMap(start => loop(count, start + tickDuration))
   end runTicks
 
@@ -78,8 +78,6 @@ end SimulationEngine
 object SimulationEngine:
   private inline val MillisPerSecond = 1000L
   private inline val TickMillis = MillisPerSecond / Tick.TicksPerSecond
-  private inline val ZeroTicks = 0L
-  private inline val OneTick = 1L
   private inline val MaxCatchUpTicks = 2L
 
   val DefaultTickDuration: FiniteDuration = TickMillis.millis
