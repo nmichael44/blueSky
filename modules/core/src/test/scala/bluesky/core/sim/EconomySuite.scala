@@ -599,7 +599,11 @@ final class EconomySuite extends FunSuite:
     val (afterSpawn, events) = Simulation.runScript(initialMatch(minerals = WorkerCost), rules, script, spawnTicks)
     val workerId: EntityId = spawnedWorker(events)
     val (depleted, _) =
-      Reducer.applyDeltas(afterSpawn, Vector(WorldDelta.DepleteResource(RallyMineralId, MineralPatchAmount)), rules)
+      Reducer.applyDeltas(
+        afterSpawn,
+        Vector(WorldDelta.DepleteResource(RallyMineralId, MineralPatchAmount, player1)),
+        rules,
+      )
 
     val (finalState, _) = Simulation.runScript(depleted, rules, Map.empty, HarvestLoopTicks)
     assert(!finalState.harvesters.contains(workerId.value))
@@ -1114,7 +1118,7 @@ final class EconomySuite extends FunSuite:
   test("a loaded worker still delivers its cargo when the patch it was sent to runs out"):
     val (minedOut, _) = Reducer.applyDeltas(
       orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Gather(EntityId(2))),
-      Vector(WorldDelta.DepleteResource(EntityId(2), MineralPatchAmount)),
+      Vector(WorldDelta.DepleteResource(EntityId(2), MineralPatchAmount, player1)),
       rules,
     )
     val after: GameState = Simulation.step(minedOut, Vector.empty, rules)._1
@@ -1123,7 +1127,13 @@ final class EconomySuite extends FunSuite:
 
   test("workers move on to any remaining patch, however far, and only go idle when none is left"):
     def exhaust(state: GameState, patch: Int): GameState =
-      val (minedOut, _) = Reducer.applyDeltas(state, Vector(WorldDelta.DepleteResource(EntityId(patch), 10000)), rules)
+      val empty: WorldDelta = WorldDelta.DepleteResource(EntityId(patch), 10000, player1)
+      val (minedOut, events) = Reducer.applyDeltas(state, Vector(empty), rules)
+      val position: Vec2 = state.entities(patch).transform.position
+      assertEquals(
+        events,
+        Vector(GameEvent.ResourceDepleted(EntityId(patch), ResourceKind.Minerals, player1, position)),
+      )
       Simulation.step(minedOut, Vector.empty, rules)._1
     end exhaust
     val patches: Vector[(ResourceKind, Vec2)] =
@@ -1145,7 +1155,7 @@ final class EconomySuite extends FunSuite:
     val (minedOut, _) = Reducer.applyDeltas(
       training,
       Vector(
-        WorldDelta.DepleteResource(RallyMineralId, MineralPatchAmount),
+        WorldDelta.DepleteResource(RallyMineralId, MineralPatchAmount, player1),
         WorldDelta.SpawnResource(ResourceKind.Minerals, Vec2.fromInts(4, 14), MineralPatchAmount),
       ),
       rules,
@@ -1297,7 +1307,7 @@ final class EconomySuite extends FunSuite:
     assertEquals(isAllowed, Vector(GeyserAnchor))
 
     val (missed, missedEvents) = Simulation.step(bare, Vector(place(bare, refineryKind, TileCoord(4, 9))), rules)
-    assert(missedEvents.contains(GameEvent.PlacementBlocked(player1, TileCoord(4, 9))))
+    assert(missedEvents.contains(GameEvent.PlacementBlocked(player1, TileCoord(4, 9), refused = true)))
     assertEquals(missed.playerOf(player1).map(_.minerals), Some(RefineryCost))
 
     val site: GameState = refinerySite()
@@ -1344,7 +1354,7 @@ final class EconomySuite extends FunSuite:
   test("workers turn to minerals when the geyser under their refinery runs out, and the refinery stays"):
     val (minedOut, _) = Reducer.applyDeltas(
       workingRefinery(),
-      Vector(WorldDelta.DepleteResource(GeyserId, MineralPatchAmount)),
+      Vector(WorldDelta.DepleteResource(GeyserId, MineralPatchAmount, player1)),
       rules,
     )
     val (after, _) = Simulation.step(minedOut, Vector.empty, rules)

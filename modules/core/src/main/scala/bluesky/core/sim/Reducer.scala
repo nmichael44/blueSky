@@ -334,6 +334,10 @@ object Reducer:
             case Some(node) =>
               val (_, updatedNode) = node.extract(d.amount)
               if updatedNode.isDepleted then
+                entities
+                  .get(key)
+                  .foreach: base =>
+                    emit(GameEvent.ResourceDepleted(d.resourceId, node.kind, d.playerId, base.transform.position))
                 entities = entities - key
                 resources = resources - key
               else
@@ -347,6 +351,10 @@ object Reducer:
             case Some(currentVitals) =>
               vitals = vitals.updated(d.target.value, currentVitals.applyDamage(d.amount))
               mutated = true
+              entities
+                .get(d.target.value)
+                .foreach: base =>
+                  emit(GameEvent.EntityDamaged(d.target, base.kind, base.owner, d.attacker, base.transform.position))
             case None => ()
 
         case WorldDelta.DestroyEntityTag =>
@@ -479,7 +487,7 @@ object Reducer:
               if queue.current.contains(UnitOrder.Build(kind, anchor))
             yield (id, queue)
           if !Placement.canPlace(dynamicBlocked, resources, entities, rules.map, spec, anchor) then
-            emit(GameEvent.PlacementBlocked(owner, anchor))
+            emit(GameEvent.PlacementBlocked(owner, anchor, refused = false))
             paidQueue.foreach: (id, queue) =>
               refundDroppedBuilds(id, owner, queue.pop)
               orders = orders.updated(id.value, queue.pop)
@@ -606,7 +614,7 @@ object Reducer:
           producers = producers - key
           underConstruction = underConstruction - key
           mutated = true
-          emit(GameEvent.EntityDestroyed(entityId, base.owner, base.transform.position))
+          emit(GameEvent.EntityDestroyed(entityId, base.kind, base.owner, base.transform.position))
     end destroyEntity
 
     private def updatePlayer(owner: PlayerId, f: PlayerState => PlayerState): Unit =

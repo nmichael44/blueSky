@@ -240,7 +240,7 @@ object EconomyPhase:
                   )
                 else
                   val taken: Int = math.min(CarryCapacity, resNode.remaining)
-                  deltas += WorldDelta.DepleteResource(harvester.resourceId, taken)
+                  deltas += WorldDelta.DepleteResource(harvester.resourceId, taken, worker.owner)
                   deltas += WorldDelta.SetCargo(workerId, Some(Cargo(resNode.kind, taken)))
                   returnCargo(workerId, harvester, worker.owner, workerPos, state, deltas)
               case _ =>

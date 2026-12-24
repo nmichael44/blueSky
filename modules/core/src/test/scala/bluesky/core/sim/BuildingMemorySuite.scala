@@ -107,7 +107,7 @@ final class BuildingMemorySuite extends FunSuite:
     )
     Vector(inFog, gone).foreach: state =>
       val (refused, events) = placeAt(state, DepotAnchor)
-      assertEquals(events, Vector(GameEvent.PlacementBlocked(player1, DepotAnchor)))
+      assertEquals(events, Vector(GameEvent.PlacementBlocked(player1, DepotAnchor, refused = true)))
       assertEquals(minerals(refused), DepotCost)
 
   test("a building that was never seen does not refuse the command"):
@@ -140,7 +140,7 @@ final class BuildingMemorySuite extends FunSuite:
     val inFog: GameState = scoutAt(seen(walled), Away, walled)
     Vector(inFog, destroyed(inFog, walled)).foreach: state =>
       val (refused, events) = placeAt(state, behind, walled)
-      assertEquals(events, Vector(GameEvent.SiteUnreachable(player1, behind)))
+      assertEquals(events, Vector(GameEvent.SiteUnreachable(player1, behind, refused = true)))
       assertEquals(minerals(refused), DepotCost)
 
     val neverSeen: GameState = inFog.copy(rememberedBuildings = inFog.rememberedBuildings.removed(player1.value))
@@ -156,7 +156,7 @@ final class BuildingMemorySuite extends FunSuite:
     assertEquals(lastSeen.construction, Some(site))
 
     val changes: Vector[WorldDelta] = Vector(
-      WorldDelta.DealDamage(DepotId, Fixed.fromInt(100)),
+      WorldDelta.DealDamage(DepotId, Fixed.fromInt(100), player1),
       WorldDelta.SetConstructionState(DepotId, None),
     )
     val changed: GameState = step(Reducer.applyDeltas(inFog, changes, rules)._1)

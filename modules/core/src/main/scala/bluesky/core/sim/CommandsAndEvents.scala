@@ -111,9 +111,9 @@ enum WorldDelta(val tag: Int):
       extends WorldDelta(WorldDelta.SetHarvesterStateTag)
   case SetCargo(workerId: EntityId, cargo: Option[Cargo])
       extends WorldDelta(WorldDelta.SetCargoTag)
-  case DepleteResource(resourceId: EntityId, amount: Int)
+  case DepleteResource(resourceId: EntityId, amount: Int, playerId: PlayerId)
       extends WorldDelta(WorldDelta.DepleteResourceTag)
-  case DealDamage(target: EntityId, amount: Fixed)
+  case DealDamage(target: EntityId, amount: Fixed, attacker: PlayerId)
       extends WorldDelta(WorldDelta.DealDamageTag)
   case DestroyEntity(entityId: EntityId)
       extends WorldDelta(WorldDelta.DestroyEntityTag)
@@ -163,7 +163,9 @@ enum GameEvent(val tag: Int):
       extends GameEvent(GameEvent.EntitySpawnedTag)
   case OrderIssued(entityId: EntityId, order: UnitOrder, queued: Boolean)
       extends GameEvent(GameEvent.OrderIssuedTag)
-  case EntityDestroyed(entityId: EntityId, owner: PlayerId, position: Vec2)
+
+  /** Also emitted for a cancelled building, after its `ConstructionCancelled`. */
+  case EntityDestroyed(entityId: EntityId, kind: UnitKindId, owner: PlayerId, position: Vec2)
       extends GameEvent(GameEvent.EntityDestroyedTag)
   case WeaponFired(attackerId: EntityId, targetId: EntityId, from: Vec2, to: Vec2)
       extends GameEvent(GameEvent.WeaponFiredTag)
@@ -181,7 +183,11 @@ enum GameEvent(val tag: Int):
       extends GameEvent(GameEvent.SupplyBlockedTag)
   case TechPrerequisiteMissing(playerId: PlayerId, requiredKind: UnitKindId)
       extends GameEvent(GameEvent.TechPrerequisiteMissingTag)
-  case PlacementBlocked(playerId: PlayerId, anchor: TileCoord)
+
+  /** Something is in the way of a building. `refused` when the order was refused at once, otherwise the worker only
+    * found out later and gives up.
+    */
+  case PlacementBlocked(playerId: PlayerId, anchor: TileCoord, refused: Boolean)
       extends GameEvent(GameEvent.PlacementBlockedTag)
   case MatchEnded(outcome: MatchOutcome)
       extends GameEvent(GameEvent.MatchEndedTag)
@@ -202,9 +208,17 @@ enum GameEvent(val tag: Int):
     refundedGas: Int,
   ) extends GameEvent(GameEvent.ConstructionCancelledTag)
 
-  /** No way leads to the building site at `anchor`, as far as the player knows. */
-  case SiteUnreachable(playerId: PlayerId, anchor: TileCoord)
+  /** No way leads to the building site at `anchor`, as far as the player knows. `refused` as in `PlacementBlocked`. */
+  case SiteUnreachable(playerId: PlayerId, anchor: TileCoord, refused: Boolean)
       extends GameEvent(GameEvent.SiteUnreachableTag)
+
+  /** An entity was hit. `attacker` can be its own `owner`, because splash damage hits everyone. */
+  case EntityDamaged(entityId: EntityId, kind: UnitKindId, owner: PlayerId, attacker: PlayerId, position: Vec2)
+      extends GameEvent(GameEvent.EntityDamagedTag)
+
+  /** A worker of `playerId` took the last of a mineral patch or geyser. */
+  case ResourceDepleted(resourceId: EntityId, kind: ResourceKind, playerId: PlayerId, position: Vec2)
+      extends GameEvent(GameEvent.ResourceDepletedTag)
 end GameEvent
 
 object GameEvent:
@@ -225,4 +239,6 @@ object GameEvent:
   inline val ProductionCancelledTag = 14
   inline val ConstructionCancelledTag = 15
   inline val SiteUnreachableTag = 16
+  inline val EntityDamagedTag = 17
+  inline val ResourceDepletedTag = 18
 end GameEvent

@@ -158,8 +158,8 @@ object ConstructionPhase:
       case UnitOrder.Build(kind, anchor) =>
         rules.specOf(kind).exists(!PlayerKnowledge.canPlace(state, rules.map, _, anchor, owner))
       case _ => false
-    if isSpotTaken then GameEvent.PlacementBlocked(owner, site.anchor)
-    else GameEvent.SiteUnreachable(owner, site.anchor)
+    if isSpotTaken then GameEvent.PlacementBlocked(owner, site.anchor, refused = false)
+    else GameEvent.SiteUnreachable(owner, site.anchor, refused = false)
   end noWayEvent
 
   private def isTakenByOther(buildingId: EntityId, workerId: EntityId, state: GameState): Boolean =
