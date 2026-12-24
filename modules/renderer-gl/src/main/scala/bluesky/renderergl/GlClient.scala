@@ -54,8 +54,8 @@ object GlClient:
   private inline val RefineryPlacementMessage = "Place it on a free geyser"
   private inline val RefineryRequiredMessage = "Build a Refinery to harvest gas"
   private inline val WorkerRequiredMessage = "Select a Worker to build"
-  private inline val MutedMessage = "Voices muted"
-  private inline val UnmutedMessage = "Voices on"
+  private inline val MutedMessage = "Sound muted"
+  private inline val UnmutedMessage = "Sound on"
 
   private enum ArmedTargetOrder(val tag: Int):
     case AttackMove extends ArmedTargetOrder(ArmedTargetOrder.AttackMoveTag)
@@ -74,7 +74,7 @@ object GlClient:
     * and the error is propagated instead of leaving a frozen frame on screen. Commands go through a sequential
     * `Dispatcher` so they reach `submitCommand` in exactly the order the player issued them. With `glDebug`, a debug
     * context is requested and driver debug messages are printed to stderr (see `GlDebug`). Without a
-    * `voiceLanguage` the game is silent.
+    * `voiceLanguage` there are only sound effects.
     */
   def run[F[_]: { Async as async }](
     engine: SimulationEngine[F],
@@ -179,7 +179,7 @@ object GlClient:
     var debugCallback: Option[GLDebugMessageCallback] = None
     var rendererOpt: Option[GlBattlefieldRenderer] = None
     var hudRendererOpt: Option[GlHudRenderer] = None
-    var voicePlayerOpt: Option[VoicePlayer] = None
+    var soundPlayerOpt: Option[SoundPlayer] = None
     try
       glfwDefaultWindowHints()
       glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE)
@@ -208,7 +208,7 @@ object GlClient:
 
       var vsyncEnabled: Boolean = true
       var cursorConfined: Boolean = false
-      var voicesMuted: Boolean = false
+      var soundMuted: Boolean = false
       var borderlessFullscreen: Boolean = false
       var savedWindowBounds: (Int, Int, Int, Int) = (100, 100, InitialWidth, InitialHeight)
       glfwSwapInterval(1)
@@ -219,8 +219,8 @@ object GlClient:
       rendererOpt = Some(renderer)
       val hudRenderer: GlHudRenderer = GlHudRenderer.create()
       hudRendererOpt = Some(hudRenderer)
-      voicePlayerOpt = voiceLanguage.flatMap(VoicePlayer.open)
-      val say: VoiceLine => Unit = line => voicePlayerOpt.foreach(_.say(line))
+      soundPlayerOpt = SoundPlayer.open(voiceLanguage)
+      val say: VoiceLine => Unit = line => soundPlayerOpt.foreach(_.say(line))
       val voices: VoiceDirector = VoiceDirector(controlledPlayer, say)
       say(VoiceLine.MatchStart)
 
@@ -498,9 +498,9 @@ object GlClient:
                   vsyncEnabled = !vsyncEnabled
                   glfwSwapInterval(if vsyncEnabled then 1 else 0)
                 case GLFW_KEY_M =>
-                  if voicePlayerOpt.isDefined then
-                    voicesMuted = !voicesMuted
-                    showToast(if voicesMuted then MutedMessage else UnmutedMessage)
+                  if soundPlayerOpt.isDefined then
+                    soundMuted = !soundMuted
+                    showToast(if soundMuted then MutedMessage else UnmutedMessage)
                 case GLFW_KEY_L =>
                   cursorConfined = !cursorConfined
                   glfwSetInputMode(
@@ -657,6 +657,7 @@ object GlClient:
                                               CommandPayload.PlaceBuilding(workerId, bKind, anchor, queued = shiftDown),
                                           ),
                                         )
+                                        soundPlayerOpt.foreach(_.play(SoundEffect.ConstructionOrdered))
                                         // Only the worker that builds answers, not the whole selection.
                                         voices.onOrder(OrderTone.Build, Set(workerId), state, queued = shiftDown)
                                         if !shiftDown then pendingBuildKind = None
@@ -946,7 +947,7 @@ object GlClient:
         voices.onNetwork(netStatusOpt, showWaitOverlay, nowNanos)
         // Like most games, stay quiet in the background. It also keeps two clients on one PC from talking at once.
         val isFocused: Boolean = glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE
-        voicePlayerOpt.foreach(_.update(muted = voicesMuted || !isFocused))
+        soundPlayerOpt.foreach(_.update(muted = soundMuted || !isFocused))
 
         val modeTag: String =
           if pendingBuildKind.isDefined then " [BUILD]"
@@ -1009,7 +1010,7 @@ object GlClient:
           glfwSetWindowTitle(window, title)
           lastTitleNanos = nowNanos
     finally
-      voicePlayerOpt.foreach(_.dispose())
+      soundPlayerOpt.foreach(_.dispose())
       hudRendererOpt.foreach(_.dispose())
       rendererOpt.foreach(_.dispose())
       if crosshairCursor != NULL then glfwDestroyCursor(crosshairCursor)

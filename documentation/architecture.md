@@ -341,7 +341,7 @@ On the development PC they are installed in two places, about 7.4 GB in total:
 | `%USERPROFILE%\work\kokoro` | Python 3.12 and the Python packages. Run the generator with `.venv-chatterbox\Scripts\python.exe` in it. | 2.4 GB |
 | `%USERPROFILE%\.cache\huggingface\hub` | The models: `models--hexgrad--Kokoro-82M`, `models--ResembleAI--chatterbox`, `models--mobiuslabsgmbh--faster-whisper-large-v3-turbo` | 5 GB |
 
-**To uninstall:** once no voice line needs changing any more, delete the first folder and the three model folders in the second one. Other programs that use Hugging Face models keep theirs in the same place, so check what else is there before deleting all of it. Nothing else was installed for the voices. To get the tools back, follow the setup in `tools/voices/README.md`, and remove or update this section when the folders change.
+**To uninstall:** once no voice line needs changing any more, delete the first folder and the three model folders in the second one. Other programs that use Hugging Face models keep theirs in the same place, so check what else is there before deleting all of it. Nothing else was installed for the voices. `tools/sounds` runs with the same Python, but only needs numpy, scipy and soundfile. To get the tools back, follow the setup in `tools/voices/README.md`, and remove or update this section when the folders change.
 
 ---
 
@@ -523,8 +523,8 @@ Build a minimal, data-driven **1v1 symmetric skirmish** on a `64 × 64` arena th
   - [x] **JavaFX client removed:** Deleted `modules/renderer` and the OpenJFX dependencies, along with `RendererKind` and the `--renderer fx|gl` flag. The LWJGL 3 client is the only client, and `--gl-debug` no longer requires `--renderer gl`. An optional follow-up is renaming `renderer-gl` / `bluesky.renderergl` to `renderer`.
   - **5c — Visual `.bsrep` Replay Viewer:** Play back any `.bsrep` replay visually with play/pause, `0.5×` / `1×` / `2×` / `4×` speed controls, observer vs. per-player Fog of War toggle, and timeline scrubbing backed by periodic `GameState` checkpoints.
   - **5d — Audio (`OpenAL`):**
-    - [x] **Voices:** An announcer (alarms, notices, reasons for refused actions, match result) and unit responses, in English and Greek (`--voice en|el|off`, `M` mutes). `ui.VoiceDirector` decides what is said, from `GameEvent`s, state changes and the player's input; `ui.AnnouncerQueue` decides when, so that lines do not overlap; `VoicePlayer` in `renderer-gl` plays them. The sound files are generated from text by `tools/voices` (see its `README.md`) and committed.
-    - [ ] **Sound effects and music:** see `ToFix.md`. World sounds (weapon fire, explosions, machines) are spatial and fog-filtered.
+    - [x] **Voices:** An announcer (alarms, notices, reasons for refused actions, match result) and unit responses, in English and Greek (`--voice en|el|off`, `M` mutes). `ui.VoiceDirector` decides what is said, from `GameEvent`s, state changes and the player's input; `ui.AnnouncerQueue` decides when, so that lines do not overlap; `SoundPlayer` in `renderer-gl` plays them. The sound files are generated from text by `tools/voices` (see its `README.md`) and committed.
+    - [ ] **Sound effects and music:** `ui.SoundEffect` lists the effects, which `tools/sounds` mixes from CC0 recordings. So far there is only one, for placing a building. For the rest see `ToFix.md`. World sounds (weapon fire, explosions, machines) are spatial and fog-filtered.
 
 ### Track 6 — Multiplayer Polish, Observers & Runtime Tuning (`modules/server`, `modules/protocol`, `modules/engine`)
 - **Match controls & post-game stats:** First-class lockstep `Pause`/`Resume` and `Surrender` (`GG`) commands, plus deterministic match summary stats (minerals/gas mined, units trained/lost, APM).

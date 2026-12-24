@@ -4,7 +4,7 @@ Known problems that are not fixed yet, and things that are still missing. Remove
 
 ## Add sound effects and music to the game
 
-**Missing:** The game speaks (see "Voices" below), but has no other sound. This is the list of everything that should make one, modeled on StarCraft 2 (SC2) and Age of Empires 2 (AoE2).
+**Missing:** The game speaks (see "Voices" below), but its only other sound is the one for placing a building. This is the list of everything that should make one, modeled on StarCraft 2 (SC2) and Age of Empires 2 (AoE2).
 
 **Done as voice lines:** the alarms; economy and production, except for the empty production queue; all refused actions; unit responses for selecting, ordering and repeated clicks; match start and result; network problems. These can still get a plain sound under the voice.
 
@@ -84,7 +84,7 @@ All of these come from the client's own input.
 | Move, Patrol, Hold Position, Stop | "Yes" response | 1 |
 | Attack, Attack-Move | Aggressive response, different from "yes" | 1 |
 | Gather, Return Cargo | "Yes" response of the worker | 2 |
-| Place a building, or resume a paused one | Placement thud plus the worker's "yes" | 1 |
+| Resume a paused building | Same sound as for placing one (`SoundEffect.ConstructionOrdered`), plus the worker's "yes" | 1 |
 | Halt construction | Tools stop | 3 |
 | Set a rally point | Short marker sound | 2 |
 | Order added with Shift | Same as the order, but quieter | 3 |
@@ -173,11 +173,11 @@ Research and upgrades complete, abilities and buffs, healing and repair, shields
 - **Repeated clicks:** A new response replaces the one that is still playing. The error click plays at most a few times per second.
 - **At once:** Responses play on the click, not on `OrderIssued`. That event comes after the network delay, once for every unit.
 - **After the match:** No more alarms once `MatchEnded` has arrived.
-- **Options:** Volume for master, music, effects, voices and alarms. Everything is already mute while the window is in the background, and `M` mutes the voices.
+- **Options:** Volume for master, music, effects, voices and alarms. Everything is already mute while the window is in the background, and `M` mutes everything.
 
 ### Needed in the code
 
-- **More voices at once:** `VoicePlayer` only has one source for the announcer and one for responses. Sound effects need a pool of sources, positions and limits.
+- **More sounds at once:** `SoundPlayer` only has one source each for the announcer, responses and effects. World sounds need a pool of sources, positions and limits.
 - **Cancelled buildings:** `EntityDestroyed` is also emitted for them, right after `ConstructionCancelled`, and must not sound like an explosion then. `VoiceDirector` shows how to tell.
 - **`CommandRejected` is not an error sound:** It is also emitted for every soldier in a mixed group that is sent to gather, although the workers obey.
 - **Sound files:** Record the source, author and license of each one in `ASSETS.md`, as for models. Never use files from SC2 or AoE2.
