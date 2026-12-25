@@ -1,5 +1,6 @@
 package bluesky.core.world
 
+import java.util.Arrays
 import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Pure immutable memoization cache of one player's computed `FlowField`s, keyed by packed goal tile index.
@@ -52,11 +53,12 @@ final case class FlowFieldCache(
     allTicks: IntMap[Long],
     activeGoalKeys: Vector[Int],
   ): FlowFieldCache =
-    val activeSet: BitSet = activeGoalKeys.foldLeft(BitSet.empty)(_ + _)
+    val activeSorted: Array[Int] = activeGoalKeys.toArray
+    Arrays.sort(activeSorted)
     val excess: Int = allFields.size - MaxEntries
     val evictCandidates: Vector[Int] =
       allFields.keysIterator
-        .filterNot(activeSet.contains)
+        .filterNot(key => Arrays.binarySearch(activeSorted, key) >= 0)
         .toVector
         .sortBy(key => (allTicks.getOrElse(key, DefaultTick), key))
         .take(excess)

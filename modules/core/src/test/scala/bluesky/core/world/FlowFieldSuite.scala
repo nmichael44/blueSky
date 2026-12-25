@@ -203,6 +203,28 @@ final class FlowFieldSuite extends ScalaCheckSuite:
     assert(cache.get(lastGoalKey).isDefined, "Most recently active goal must not be evicted")
     assert(cache.get(0).isEmpty, "Oldest inactive goal should be evicted first")
 
+  test("FlowFieldCache protects older active goals and evicts the oldest inactive goal"):
+    var cache: FlowFieldCache = FlowFieldCache.Empty
+    for i <- 0 until FlowFieldCache.MaxEntries do
+      val goal: TileCoord = TileCoord(i % GridSize, i / GridSize)
+      val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
+      cache = cache.putAll(i.toLong, Vector(field), Vector.empty, openMap)
+
+    val overflowIdx: Int = FlowFieldCache.MaxEntries
+    val overflowGoal: TileCoord = TileCoord(overflowIdx % GridSize, overflowIdx / GridSize)
+    val overflowKey: Int = openMap.indexOf(overflowGoal.x, overflowGoal.y)
+    val overflowField: FlowField = FlowField.compute(openMap, BitSet.empty, overflowGoal)
+
+    // Pass unsorted activeGoalKeys keeping key 0 (tick 0) active so key 1 (tick 1) must be evicted instead.
+    val updated: FlowFieldCache =
+      cache.putAll(overflowIdx.toLong, Vector(overflowField), Vector(overflowKey, 0), openMap)
+
+    assertEquals(updated.size, FlowFieldCache.MaxEntries)
+    assert(updated.get(0).isDefined, "Older active goal must be protected from eviction")
+    assert(updated.get(overflowKey).isDefined, "Newly inserted active goal must be retained")
+    assert(updated.get(1).isEmpty, "Oldest inactive goal should be evicted first")
+    assert(updated.get(2).isDefined, "Newer inactive goal should remain cached")
+
   test("FlowFieldCache is excluded from StateHash and cached vs uncached ticks stay bit-identical"):
     val rules: GameRules = Skirmish80x56.rules
     val initial: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
