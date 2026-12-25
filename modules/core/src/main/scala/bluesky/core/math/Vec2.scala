@@ -26,10 +26,34 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
 
   def isZero: Boolean = x.isZero && y.isZero
 
-  /** Unit vector in the same direction, or `Vec2.Zero` if this vector has zero length. */
+  /** Unit vector in the same direction, or `Vec2.Zero` if this vector has zero length.
+    *
+    * Scales raw coordinates into `[2^29, 2^30)` before computing length so short vectors keep full precision and
+    * large vectors never overflow `Long`.
+    */
   def normalized: Vec2 =
-    val len: Fixed = length
-    if len.isZero then Vec2.Zero else Vec2(x / len, y / len)
+    val rx: Long = x.raw
+    val ry: Long = y.raw
+    if rx == 0L then
+      if ry == 0L then Vec2.Zero
+      else if ry > 0L then Vec2.UnitY
+      else Vec2.NegUnitY
+    else if ry == 0L then
+      if rx > 0L then Vec2.UnitX else Vec2.NegUnitX
+    else
+      // `abs(Long.MinValue)` stays `Long.MinValue` (`2^63` unsigned), which `numberOfLeadingZeros` and `>>>` handle.
+      val absX: Long = java.lang.Math.abs(rx)
+      val absY: Long = java.lang.Math.abs(ry)
+      val shift: Int = java.lang.Long.numberOfLeadingZeros(absX | absY) - Vec2.NormalizeTargetLeadingZeros
+      val scaledAbsX: Long = if shift >= 0 then absX << shift else absX >>> -shift
+      val scaledAbsY: Long = if shift >= 0 then absY << shift else absY >>> -shift
+      val len: Long = Fixed.isqrtLong((scaledAbsX * scaledAbsX) + (scaledAbsY * scaledAbsY))
+      val ux: Long = (scaledAbsX << Fixed.FractionalBits) / len
+      val uy: Long = (scaledAbsY << Fixed.FractionalBits) / len
+      Vec2(
+        Fixed.fromRaw(if rx < 0L then -ux else ux),
+        Fixed.fromRaw(if ry < 0L then -uy else uy),
+      )
   end normalized
 
   /** Clamps vector magnitude to at most `maxLength`. */
@@ -45,9 +69,14 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
 end Vec2
 
 object Vec2:
+  // Target leading zeros for `max(|x|, |y|)` so it lies in `[2^29, 2^30)` and `x^2 + y^2 < 2^61 < Long.MaxValue`.
+  private inline val NormalizeTargetLeadingZeros = 34
+
   val Zero: Vec2 = Vec2(Fixed.Zero, Fixed.Zero)
   val UnitX: Vec2 = Vec2(Fixed.One, Fixed.Zero)
   val UnitY: Vec2 = Vec2(Fixed.Zero, Fixed.One)
+  private val NegUnitX: Vec2 = Vec2(Fixed.NegOne, Fixed.Zero)
+  private val NegUnitY: Vec2 = Vec2(Fixed.Zero, Fixed.NegOne)
 
   def fromInts(x: Int, y: Int): Vec2 = Vec2(Fixed.fromInt(x), Fixed.fromInt(y))
 end Vec2
