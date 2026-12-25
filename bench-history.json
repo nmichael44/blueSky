@@ -2065,5 +2065,44 @@
       "visionGrid": 0.1859,
       "total": 2.4287
     }
+  },
+  {
+    "sha": "8da458d7fa9251a772cf572f94d23c49b67e8c64",
+    "shortSha": "8da458d",
+    "date": "2026-12-25T14:35:45+02:00",
+    "message": "perf(core): build passability masks from a ready-made table (#111)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 534,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "5724336235642519282",
+    "sequential": {
+      "avgMs": 2.051,
+      "p50Ms": 1.8766,
+      "p95Ms": 2.8947,
+      "p99Ms": 5.6698,
+      "maxMs": 6.4293
+    },
+    "parallel": {
+      "avgMs": 1.8023,
+      "p50Ms": 1.5715,
+      "p95Ms": 3.2392,
+      "p99Ms": 4.9859,
+      "maxMs": 5.523
+    },
+    "phasesMs": {
+      "command": 0.0251,
+      "economy": 0.0649,
+      "flowFields": 0.222,
+      "movement": 1.4665,
+      "combat": 0.1269,
+      "resolution": 0.0111,
+      "spatialGrid": 0.0314,
+      "visionGrid": 0.1368,
+      "total": 2.0848
+    }
   }
 ]
