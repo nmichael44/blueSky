@@ -1,20 +1,22 @@
 package bluesky.core.world
 
-import java.util.Arrays
-import scala.collection.immutable.{ BitSet, IntMap }
+import scala.annotation.tailrec
+import scala.collection.immutable.{BitSet, IntMap}
 
-/** Pure immutable memoization cache of one player's computed `FlowField`s, keyed by packed goal tile index.
+/** Pure immutable memoization cache of one player's computed `FlowField`s,
+  * keyed by packed goal tile index.
   *
-  * All entries avoid the same `blocked` tiles, so they are only valid while the player knows of exactly these
-  * (`forBlocked`). Bounded to `MaxEntries` with deterministic eviction of oldest inactive entries.
-  * An entry also depends on the building that covers its goal (`FlowField.building`), so callers have to check that it
-  * is still the same one. Excluded from `StateHash` because every cached entry is a pure function of
-  * `(StaticMap, blocked, goal, building)`.
+  * All entries avoid the same `blocked` tiles, so they are only valid while the
+  * player knows of exactly these (`forBlocked`). Bounded to `MaxEntries` with
+  * deterministic eviction of oldest inactive entries. An entry also depends on
+  * the building that covers its goal (`FlowField.building`), so callers have to
+  * check that it is still the same one. Excluded from `StateHash` because every
+  * cached entry is a pure function of `(StaticMap, blocked, goal, building)`.
   */
 final case class FlowFieldCache(
-  blocked: BitSet,
-  fields: IntMap[FlowField],
-  insertedTicks: IntMap[Long],
+    blocked: BitSet,
+    fields: IntMap[FlowField],
+    insertedTicks: IntMap[Long]
 ) derives CanEqual:
   import FlowFieldCache.*
 
@@ -23,17 +25,26 @@ final case class FlowFieldCache(
 
   def get(goalKey: Int): Option[FlowField] = fields.get(goalKey)
 
-  /** This cache if its entries avoid exactly the `current` tiles, otherwise an empty one for them. */
+  /** This cache if its entries avoid exactly the `current` tiles, otherwise an
+    * empty one for them.
+    */
   def forBlocked(current: BitSet): FlowFieldCache =
-    if blocked == current then this else FlowFieldCache(current, IntMap.empty, IntMap.empty)
+    if blocked == current then this
+    else FlowFieldCache(current, IntMap.empty, IntMap.empty)
   end forBlocked
 
-  /** Stores newly computed flow fields that avoid `blocked`, dropping excess entries. */
+  /** Stores newly computed flow fields that avoid `blocked`, dropping excess
+    * entries.
+    *
+    * `activeGoalKeys` must be sorted in ascending order (as produced by
+    * `MovementPhase.finishRoutes`) so eviction can binary-search it directly
+    * without copying or sorting.
+    */
   def putAll(
-    currentTick: Long,
-    computed: Vector[FlowField],
-    activeGoalKeys: Vector[Int],
-    map: StaticMap,
+      currentTick: Long,
+      computed: Vector[FlowField],
+      activeGoalKeys: Vector[Int],
+      map: StaticMap
   ): FlowFieldCache =
     if computed.isEmpty then this
     else
@@ -44,21 +55,23 @@ final case class FlowFieldCache(
         updatedFields = updatedFields.updated(key, field)
         updatedTicks = updatedTicks.updated(key, currentTick)
 
-      if updatedFields.size <= MaxEntries then FlowFieldCache(blocked, updatedFields, updatedTicks)
+      if updatedFields.size <= MaxEntries then
+        FlowFieldCache(blocked, updatedFields, updatedTicks)
       else evictExcess(updatedFields, updatedTicks, activeGoalKeys)
   end putAll
 
   private def evictExcess(
-    allFields: IntMap[FlowField],
-    allTicks: IntMap[Long],
-    activeGoalKeys: Vector[Int],
+      allFields: IntMap[FlowField],
+      allTicks: IntMap[Long],
+      activeGoalKeys: Vector[Int]
   ): FlowFieldCache =
-    val activeSorted: Array[Int] = activeGoalKeys.toArray
-    Arrays.sort(activeSorted)
+    // `activeGoalKeys` is required to be sorted ascending by callers (see `putAll`).
+    activeGoalKeys.search()
+    val lastActiveIdx: Int = activeGoalKeys.length - 1
     val excess: Int = allFields.size - MaxEntries
     val evictCandidates: Vector[Int] =
       allFields.keysIterator
-        .filterNot(key => Arrays.binarySearch(activeSorted, key) >= 0)
+        .filterNot(containsSorted(activeGoalKeys, _, 0, lastActiveIdx))
         .toVector
         .sortBy(key => (allTicks.getOrElse(key, DefaultTick), key))
         .take(excess)
@@ -81,6 +94,22 @@ object FlowFieldCache:
   val Empty: FlowFieldCache = FlowFieldCache(
     blocked = BitSet.empty,
     fields = IntMap.empty,
-    insertedTicks = IntMap.empty,
+    insertedTicks = IntMap.empty
   )
+
+  @tailrec
+  private def containsSorted(
+      sorted: Vector[Int],
+      target: Int,
+      low: Int,
+      high: Int
+  ): Boolean =
+    if low > high then false
+    else
+      val mid: Int = (low + high) >>> 1
+      val value: Int = sorted(mid)
+      if value < target then containsSorted(sorted, target, mid + 1, high)
+      else if value > target then containsSorted(sorted, target, low, mid - 1)
+      else true
+  end containsSorted
 end FlowFieldCache

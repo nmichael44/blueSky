@@ -154,6 +154,7 @@ object MovementPhase:
     val map: StaticMap = rules.map
     val computedByPlayer: Map[Int, Vector[FlowField]] = computed.groupMap(_._1)(_._2)
     val caches: Vector[(Int, FlowFieldCache)] = plans.map: plan =>
+      // Sorted ascending because `collectGoals` orders by `(y, x)`; `FlowFieldCache.putAll` binary-searches them.
       val goalKeys: Vector[Int] = plan.goals.map(goal => map.indexOf(goal.x, goal.y))
       val added: Vector[FlowField] = computedByPlayer.getOrElse(plan.rawPlayerId, Vector.empty)
       plan.rawPlayerId -> plan.cache.putAll(state.tick.value, added, goalKeys, map)
