@@ -34,10 +34,12 @@ final class Vec2Suite extends ScalaCheckSuite:
     assert(len <= Fixed.One, s"expected length <= 1.0, got ${len.toDouble} (${len.raw} raw) for $v -> $unit")
     val lenDiff: Long = (Fixed.One - len).raw
     assert(lenDiff <= NormalizeToleranceRaw, s"expected ~1.0, got ${len.toDouble} (${len.raw} raw) for $v -> $unit")
-    if v.x.isPositive then assert(unit.x >= Fixed.Zero, s"x sign flipped for $v -> $unit")
-    if v.x.isNegative then assert(unit.x <= Fixed.Zero, s"x sign flipped for $v -> $unit")
-    if v.y.isPositive then assert(unit.y >= Fixed.Zero, s"y sign flipped for $v -> $unit")
-    if v.y.isNegative then assert(unit.y <= Fixed.Zero, s"y sign flipped for $v -> $unit")
+    if v.x.isZero then assertEquals(unit.x, Fixed.Zero, s"expected zero x for $v -> $unit")
+    else if v.x.isPositive then assert(unit.x >= Fixed.Zero, s"x sign flipped for $v -> $unit")
+    else assert(unit.x <= Fixed.Zero, s"x sign flipped for $v -> $unit")
+    if v.y.isZero then assertEquals(unit.y, Fixed.Zero, s"expected zero y for $v -> $unit")
+    else if v.y.isPositive then assert(unit.y >= Fixed.Zero, s"y sign flipped for $v -> $unit")
+    else assert(unit.y <= Fixed.Zero, s"y sign flipped for $v -> $unit")
   end assertUnitVector
 
   test("basic vector arithmetic and products"):
@@ -87,6 +89,9 @@ final class Vec2Suite extends ScalaCheckSuite:
     assertEquals(Vec2(Fixed.Epsilon, Fixed.Zero).normalized, Vec2.UnitX)
     assertEquals(Vec2(-Fixed.Epsilon, Fixed.Zero).normalized, Vec2(Fixed.NegOne, Fixed.Zero))
     assertEquals(Vec2(Fixed.MinValue, Fixed.Zero).normalized, Vec2(Fixed.NegOne, Fixed.Zero))
+    assertEquals(Vec2(Fixed.Zero, Fixed.Epsilon).normalized, Vec2.UnitY)
+    assertEquals(Vec2(Fixed.Zero, -Fixed.Epsilon).normalized, Vec2(Fixed.Zero, Fixed.NegOne))
+    assertEquals(Vec2(Fixed.Zero, Fixed.MinValue).normalized, Vec2(Fixed.Zero, Fixed.NegOne))
 
   test("normalized is invariant under power-of-two scaling of short vectors"):
     val samples: Vector[(Long, Long)] = Vector(
