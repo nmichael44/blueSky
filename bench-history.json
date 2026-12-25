@@ -2104,5 +2104,44 @@
       "visionGrid": 0.1368,
       "total": 2.0848
     }
+  },
+  {
+    "sha": "aac5f93d04c8efe673b0b0372fd4ab3f7439c660",
+    "shortSha": "aac5f93",
+    "date": "2026-12-25T16:34:56+02:00",
+    "message": "fix(core): keep precision for short vectors in Vec2.normalized (#113)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "8795555792861625083",
+    "sequential": {
+      "avgMs": 2.7249,
+      "p50Ms": 2.5394,
+      "p95Ms": 3.9753,
+      "p99Ms": 7.2466,
+      "maxMs": 7.4275
+    },
+    "parallel": {
+      "avgMs": 2.1958,
+      "p50Ms": 1.8801,
+      "p95Ms": 4.1221,
+      "p99Ms": 4.7578,
+      "maxMs": 5.242
+    },
+    "phasesMs": {
+      "command": 0.0326,
+      "economy": 0.0885,
+      "flowFields": 0.2638,
+      "movement": 2.0887,
+      "combat": 0.1772,
+      "resolution": 0.0154,
+      "spatialGrid": 0.0407,
+      "visionGrid": 0.1481,
+      "total": 2.855
+    }
   }
 ]
