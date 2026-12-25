@@ -281,6 +281,21 @@ Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/
 - **Used up resources:** They no longer exist, so they no longer keep a base away.
 - **Tests:** One tile too close is refused and the exact distance is accepted, for minerals, geysers and refineries. Every starting base of every scenario keeps the distance.
 
+## The two sides of `Skirmish80x56` are not exact mirror images
+
+**Problem:** The map is meant to be fair, but the workers of the two players walk slightly different ways. With 4 workers each, a way back to the base takes player 1 15.6 ticks and player 2 15.2 ticks, and player 2 mines 1% more in 10 minutes. With 8 workers each, player 1 mines 3% more instead. Player 1's Barracks also stands one tile closer to the middle of the map.
+
+**Cause:** Things are placed exactly on the border between two tiles, which counts as the tile to the right (`StaticMap.worldToTile`). For player 1's minerals at x 3 that is the tile on the side of the base, for player 2's at x 77 the one on the far side. The starting workers and the patches of the expansions have the same problem. A 3x3 building cannot be centered on a border at all: it moves half a tile to the right, on both sides of the map.
+
+The simulation itself treats both sides alike. In a test with only bases, patches and workers, all in the middle of tiles, the ways took almost equally long (within 0.1 ticks) and the difference in minerals was 0.1% at most.
+
+**Wanted:** Both sides are exact mirror images, so that no player has an advantage.
+
+- **Minerals and units:** Place them in the middle of tiles, as `spawnGeyser` already does.
+- **Barracks:** Spawn player 2's at x 63 instead of 64.
+- **Balance:** Moving the patches half a tile toward the base makes mining about 8% faster with 4 workers. Moving them half a tile away should make it slower. Decide which one fits better, together with "A Command Base can be built right next to minerals and geysers".
+- **Tests:** Every building, resource and unit of player 1 has a counterpart of player 2 at the mirrored position. The mining test in `ScenarioRegistrySuite` allows a difference of 5% today, which can then be much smaller.
+
 ## Show the units queued in a building
 
 **Missing:** The player only sees the unit being trained, with a progress bar, and how many are in the queue ("Last of 4" on the Cancel button). Which units are waiting, and in what order, is not shown. Only the last one can be canceled.
