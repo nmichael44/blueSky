@@ -54,6 +54,8 @@ final class StaticMap private (
       i += 1
     IArray.unsafeFromArray(buf)
 
+  val walkable: IArray[Boolean] = tiles.map(_.isWalkable)
+
   val maxElevation: Int =
     var highest: Int = Int.MinValue
     var i: Int = 0

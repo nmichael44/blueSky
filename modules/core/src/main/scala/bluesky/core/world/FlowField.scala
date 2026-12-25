@@ -115,11 +115,7 @@ object FlowField:
   def buildPassabilityMask(map: StaticMap, dynamicBlocked: BitSet): IArray[Boolean] =
     val totalTiles: Int = map.width * map.height
     val mask: Array[Boolean] = new Array[Boolean](totalTiles)
-    val tiles: IArray[Tile] = map.tiles
-    var i: Int = 0
-    while i < totalTiles do
-      mask(i) = tiles(i).isWalkable
-      i += 1
+    map.walkable.copyToArray(mask)
     dynamicBlocked.foreach: blockedIdx =>
       if blockedIdx >= 0 && blockedIdx < totalTiles then mask(blockedIdx) = false
     IArray.unsafeFromArray(mask)
