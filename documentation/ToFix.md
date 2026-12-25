@@ -210,6 +210,20 @@ Done in English and Greek, see `tools/voices/README.md`. Still open:
 
 **Priority:** Low once "Buildings can be placed on top of units" (below) is fixed, because units then no longer end up inside a building that way. The worker in the example stood exactly on the edge of the depot, which may still happen.
 
+## Two idle units almost on the same spot stay stuck together
+
+**Problem:** Two idle units less than about 1/256 of a tile apart, but not on exactly the same spot, never push each other away.
+
+**Seen with:** Two idle marines 250 raw units (about 0.004 tiles) apart were still stuck together after 40 ticks. At 260 raw units, or on exactly the same spot, they separate normally.
+
+**Cause:** `MovementPhase.computeSeparation` takes the square root of the squared distance, which rounds to 0 for such short distances. The push is then skipped, because only units on exactly the same spot get the special nudge.
+
+**Possible fix:** Use `Vec2.normalized` for the direction of the push, because it is accurate for very short vectors.
+
+**Test to add:** Two idle units a few raw units apart end up at their normal distance.
+
+**Priority:** Low, because units rarely get that close without being on exactly the same spot.
+
 ## Show how many workers mine at each base and refinery
 
 **Missing:** The player cannot see whether a base or refinery has too few or too many workers.
