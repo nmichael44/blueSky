@@ -270,10 +270,11 @@ object FlowField:
       while count == 0 && ring <= MaxGoalSeedRing do
         var dy: Int = -ring
         while dy <= ring do
+          val y: Int = goal.y + dy
+          val isWholeRow: Boolean = math.abs(dy) == ring
           var dx: Int = -ring
           while dx <= ring do
-            if math.abs(dx) == ring || math.abs(dy) == ring then
-              enqueueSeed(goal.x + dx, goal.y + dy)
+            if isWholeRow || math.abs(dx) == ring then enqueueSeed(goal.x + dx, y)
             dx += 1
           dy += 1
         ring += 1
