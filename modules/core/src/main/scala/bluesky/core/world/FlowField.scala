@@ -31,7 +31,7 @@ final class FlowField private (
   def directionAt(coord: TileCoord): Vec2 =
     if inBounds(coord) then
       val dirIdx: Int = dirIndices(indexOf(coord)).toInt
-      if dirIdx >= ZeroCoord then NeighborVec(dirIdx) else Vec2.Zero
+      if dirIdx >= 0 then NeighborVec(dirIdx) else Vec2.Zero
     else Vec2.Zero
   end directionAt
 
@@ -39,13 +39,13 @@ final class FlowField private (
   def nextTileFrom(coord: TileCoord): Option[TileCoord] =
     if inBounds(coord) then
       val dirIdx: Int = dirIndices(indexOf(coord)).toInt
-      if dirIdx < ZeroCoord then None
+      if dirIdx < 0 then None
       else Some(TileCoord(coord.x + NeighborDx(dirIdx), coord.y + NeighborDy(dirIdx)))
     else None
   end nextTileFrom
 
   private def inBounds(coord: TileCoord): Boolean =
-    coord.x >= ZeroCoord && coord.x < width && coord.y >= ZeroCoord && coord.y < height
+    coord.x >= 0 && coord.x < width && coord.y >= 0 && coord.y < height
   end inBounds
 
   private def indexOf(coord: TileCoord): Int = coord.y * width + coord.x
@@ -64,18 +64,16 @@ final class FlowField private (
 
   override def hashCode(): Int =
     var h: Int = ((width * HashPrime + height) * HashPrime) + goal.hashCode()
-    var i: Int = ZeroCoord
+    var i: Int = 0
     while i < distances.length do
       h = h * HashPrime + distances(i)
-      i += StepOne
+      i += 1
     h
   end hashCode
 
 end FlowField
 
 object FlowField:
-  private inline val ZeroCoord = 0
-  private inline val StepOne = 1
   private inline val OrthogonalCost = 10
   private inline val DiagonalCost = 14
   private inline val GoalCost = 0
@@ -114,12 +112,12 @@ object FlowField:
     val totalTiles: Int = map.width * map.height
     val mask: Array[Boolean] = new Array[Boolean](totalTiles)
     val tiles: IArray[Tile] = map.tiles
-    var i: Int = ZeroCoord
+    var i: Int = 0
     while i < totalTiles do
       mask(i) = tiles(i).isWalkable
-      i += StepOne
+      i += 1
     dynamicBlocked.foreach: blockedIdx =>
-      if blockedIdx >= ZeroCoord && blockedIdx < totalTiles then mask(blockedIdx) = false
+      if blockedIdx >= 0 && blockedIdx < totalTiles then mask(blockedIdx) = false
     IArray.unsafeFromArray(mask)
   end buildPassabilityMask
 
@@ -147,22 +145,22 @@ object FlowField:
     Arrays.fill(dirIdx, NoDirection)
 
     if map.inBounds(goal) then
-      val lastX: Int = width - StepOne
-      val lastY: Int = height - StepOne
-      val queueCap: Int = totalTiles + StepOne
+      val lastX: Int = width - 1
+      val lastY: Int = height - 1
+      val queueCap: Int = totalTiles + 1
       val queue: Array[Int] = new Array[Int](queueCap)
       val inQueue: Array[Boolean] = new Array[Boolean](totalTiles)
-      var head: Int = ZeroCoord
-      var tail: Int = ZeroCoord
+      var head: Int = 0
+      var tail: Int = 0
 
       def enqueueSeed(tx: Int, ty: Int): Unit =
-        if tx >= ZeroCoord && tx < width && ty >= ZeroCoord && ty < height then
+        if tx >= 0 && tx < width && ty >= 0 && ty < height then
           val idx: Int = ty * width + tx
           if passable(idx) && dist(idx) == UnreachableCost then
             dist(idx) = GoalCost
             queue(tail) = idx
-            tail += StepOne
-            if tail == queueCap then tail = ZeroCoord
+            tail += 1
+            if tail == queueCap then tail = 0
             inQueue(idx) = true
       end enqueueSeed
 
@@ -171,8 +169,8 @@ object FlowField:
           dist(nIdx) = candidateDist
           if !inQueue(nIdx) then
             queue(tail) = nIdx
-            tail += StepOne
-            if tail == queueCap then tail = ZeroCoord
+            tail += 1
+            if tail == queueCap then tail = 0
             inQueue(nIdx) = true
       end relaxNeighbor
 
@@ -181,7 +179,7 @@ object FlowField:
         enqueueSeed(goal.x, goal.y)
       else
         // Goal tile is occupied (e.g. a building); seed from the nearest passable ring around it.
-        var ring: Int = StepOne
+        var ring: Int = 1
         while head == tail && ring <= MaxGoalSeedRing do
           var dy: Int = -ring
           while dy <= ring do
@@ -189,14 +187,14 @@ object FlowField:
             while dx <= ring do
               if math.abs(dx) == ring || math.abs(dy) == ring then
                 enqueueSeed(goal.x + dx, goal.y + dy)
-              dx += StepOne
-            dy += StepOne
-          ring += StepOne
+              dx += 1
+            dy += 1
+          ring += 1
 
       while head != tail do
         val currentIdx: Int = queue(head)
-        head += StepOne
-        if head == queueCap then head = ZeroCoord
+        head += 1
+        if head == queueCap then head = 0
         inQueue(currentIdx) = false
 
         val cy: Int = currentIdx / width
@@ -206,30 +204,30 @@ object FlowField:
         val diagDist: Int = currentDist + DiagonalCost
 
         val nIdxN: Int = currentIdx - width
-        val nIdxE: Int = currentIdx + StepOne
+        val nIdxE: Int = currentIdx + 1
         val nIdxS: Int = currentIdx + width
-        val nIdxW: Int = currentIdx - StepOne
+        val nIdxW: Int = currentIdx - 1
 
-        val passN: Boolean = cy > ZeroCoord && passable(nIdxN)
+        val passN: Boolean = cy > 0 && passable(nIdxN)
         val passE: Boolean = cx < lastX && passable(nIdxE)
         val passS: Boolean = cy < lastY && passable(nIdxS)
-        val passW: Boolean = cx > ZeroCoord && passable(nIdxW)
+        val passW: Boolean = cx > 0 && passable(nIdxW)
 
         // Deterministic relaxation order: N, E, S, W, NE, SE, SW, NW
         if passN then relaxNeighbor(nIdxN, orthoDist)
         if passE then relaxNeighbor(nIdxE, orthoDist)
         if passS then relaxNeighbor(nIdxS, orthoDist)
         if passW then relaxNeighbor(nIdxW, orthoDist)
-        if passE && passN && passable(nIdxN + StepOne) then relaxNeighbor(nIdxN + StepOne, diagDist)
-        if passE && passS && passable(nIdxS + StepOne) then relaxNeighbor(nIdxS + StepOne, diagDist)
-        if passW && passS && passable(nIdxS - StepOne) then relaxNeighbor(nIdxS - StepOne, diagDist)
-        if passW && passN && passable(nIdxN - StepOne) then relaxNeighbor(nIdxN - StepOne, diagDist)
+        if passE && passN && passable(nIdxN + 1) then relaxNeighbor(nIdxN + 1, diagDist)
+        if passE && passS && passable(nIdxS + 1) then relaxNeighbor(nIdxS + 1, diagDist)
+        if passW && passS && passable(nIdxS - 1) then relaxNeighbor(nIdxS - 1, diagDist)
+        if passW && passN && passable(nIdxN - 1) then relaxNeighbor(nIdxN - 1, diagDist)
 
       // Build compact direction indices pointing to lowest-cost reachable neighbor
-      var y: Int = ZeroCoord
+      var y: Int = 0
       while y < height do
         val rowBase: Int = y * width
-        var x: Int = ZeroCoord
+        var x: Int = 0
         while x < width do
           val idx: Int = rowBase + x
           val myDist: Int = dist(idx)
@@ -238,14 +236,14 @@ object FlowField:
             var bestDir: Int = NoDirection.toInt
 
             val nIdxN: Int = idx - width
-            val nIdxE: Int = idx + StepOne
+            val nIdxE: Int = idx + 1
             val nIdxS: Int = idx + width
-            val nIdxW: Int = idx - StepOne
+            val nIdxW: Int = idx - 1
 
-            val passN: Boolean = y > ZeroCoord && passable(nIdxN)
+            val passN: Boolean = y > 0 && passable(nIdxN)
             val passE: Boolean = x < lastX && passable(nIdxE)
             val passS: Boolean = y < lastY && passable(nIdxS)
-            val passW: Boolean = x > ZeroCoord && passable(nIdxW)
+            val passW: Boolean = x > 0 && passable(nIdxW)
 
             if passN then
               val d: Int = dist(nIdxN)
@@ -267,30 +265,30 @@ object FlowField:
               if d < bestDist then
                 bestDist = d
                 bestDir = DirWest
-            if passE && passN && passable(nIdxN + StepOne) then
-              val d: Int = dist(nIdxN + StepOne)
+            if passE && passN && passable(nIdxN + 1) then
+              val d: Int = dist(nIdxN + 1)
               if d < bestDist then
                 bestDist = d
                 bestDir = DirNorthEast
-            if passE && passS && passable(nIdxS + StepOne) then
-              val d: Int = dist(nIdxS + StepOne)
+            if passE && passS && passable(nIdxS + 1) then
+              val d: Int = dist(nIdxS + 1)
               if d < bestDist then
                 bestDist = d
                 bestDir = DirSouthEast
-            if passW && passS && passable(nIdxS - StepOne) then
-              val d: Int = dist(nIdxS - StepOne)
+            if passW && passS && passable(nIdxS - 1) then
+              val d: Int = dist(nIdxS - 1)
               if d < bestDist then
                 bestDist = d
                 bestDir = DirSouthWest
-            if passW && passN && passable(nIdxN - StepOne) then
-              val d: Int = dist(nIdxN - StepOne)
+            if passW && passN && passable(nIdxN - 1) then
+              val d: Int = dist(nIdxN - 1)
               if d < bestDist then
                 bestDist = d
                 bestDir = DirNorthWest
 
             dirIdx(idx) = bestDir.toByte
-          x += StepOne
-        y += StepOne
+          x += 1
+        y += 1
 
     FlowField(
       width = width,
