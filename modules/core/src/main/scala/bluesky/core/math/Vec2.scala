@@ -32,12 +32,18 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
     * large vectors never overflow `Long`.
     */
   def normalized: Vec2 =
-    if x.isZero && y.isZero then Vec2.Zero
+    val rx: Long = x.raw
+    val ry: Long = y.raw
+    if rx == 0L then
+      if ry == 0L then Vec2.Zero
+      else if ry > 0L then Vec2.UnitY
+      else Vec2.NegUnitY
+    else if ry == 0L then
+      if rx > 0L then Vec2.UnitX else Vec2.NegUnitX
     else
-      val rx: Long = x.raw
-      val ry: Long = y.raw
-      val absX: Long = Vec2.unsignedAbs(rx)
-      val absY: Long = Vec2.unsignedAbs(ry)
+      // `abs(Long.MinValue)` stays `Long.MinValue` (`2^63` unsigned), which `numberOfLeadingZeros` and `>>>` handle.
+      val absX: Long = java.lang.Math.abs(rx)
+      val absY: Long = java.lang.Math.abs(ry)
       val shift: Int = java.lang.Long.numberOfLeadingZeros(absX | absY) - Vec2.NormalizeTargetLeadingZeros
       val scaledAbsX: Long = if shift >= 0 then absX << shift else absX >>> -shift
       val scaledAbsY: Long = if shift >= 0 then absY << shift else absY >>> -shift
@@ -63,18 +69,14 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
 end Vec2
 
 object Vec2:
-  private inline val SignShift = 63
   // Target leading zeros for `max(|x|, |y|)` so it lies in `[2^29, 2^30)` and `x^2 + y^2 < 2^61 < Long.MaxValue`.
   private inline val NormalizeTargetLeadingZeros = 34
 
   val Zero: Vec2 = Vec2(Fixed.Zero, Fixed.Zero)
   val UnitX: Vec2 = Vec2(Fixed.One, Fixed.Zero)
   val UnitY: Vec2 = Vec2(Fixed.Zero, Fixed.One)
+  private val NegUnitX: Vec2 = Vec2(Fixed.NegOne, Fixed.Zero)
+  private val NegUnitY: Vec2 = Vec2(Fixed.Zero, Fixed.NegOne)
 
   def fromInts(x: Int, y: Int): Vec2 = Vec2(Fixed.fromInt(x), Fixed.fromInt(y))
-
-  private inline def unsignedAbs(value: Long): Long =
-    val mask: Long = value >> SignShift
-    (value ^ mask) - mask
-  end unsignedAbs
 end Vec2
