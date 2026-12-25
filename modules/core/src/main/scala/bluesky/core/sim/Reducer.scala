@@ -96,6 +96,7 @@ object Reducer:
     private var producers: IntMap[ProductionQueue] = initial.producers
     private var underConstruction: IntMap[ConstructionState] = initial.underConstruction
     private var dropoffs: IntMap[Vector[EntityId]] = initial.dropoffs
+    private var buildings: IntMap[Vector[EntityId]] = initial.buildings
     private var dynamicBlocked: BitSet = initial.dynamicBlocked
     private var spatialGrid: SpatialGrid = initial.spatialGrid
     private var fogOfWar: IntMap[VisionGrid] = initial.fogOfWar
@@ -130,6 +131,7 @@ object Reducer:
             producers = producers,
             underConstruction = underConstruction,
             dropoffs = dropoffs,
+            buildings = buildings,
             dynamicBlocked = dynamicBlocked,
             spatialGrid = spatialGrid,
             fogOfWar = fogOfWar,
@@ -405,6 +407,7 @@ object Reducer:
             if spec.isBuilding then
               val anchor: TileCoord = buildingAnchorFromCenter(position, spec.footprintTiles)
               dynamicBlocked = markFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
+              buildings = addOwned(buildings, owner, entityId)
               if spec.isRefinery then attachRefinery(entityId, anchor, spec.footprintTiles)
               footprintCenter(anchor, spec.footprintTiles)
             else position
@@ -419,7 +422,7 @@ object Reducer:
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
           if spec.isDropoff then
-            dropoffs = addDropoff(dropoffs, owner, entityId)
+            dropoffs = addOwned(dropoffs, owner, entityId)
             dropoffVersion += 1
           val effectiveOrders: OrderQueue =
             if spec.isBuilding || initialOrders.isEmpty then OrderQueue.Empty
@@ -506,6 +509,7 @@ object Reducer:
             nextEntityId = entityId.next
             updatePlayer(owner, _.addBuildingCount(1))
             entities = entities.updated(key, base)
+            buildings = addOwned(buildings, owner, entityId)
             vitals = vitals.updated(key, Vitals(hp = spec.maxHp, maxHp = spec.maxHp))
             velocities = velocities.updated(key, Vec2.Zero)
             orders = orders.updated(key, OrderQueue.Empty)
@@ -570,7 +574,7 @@ object Reducer:
           if spec.trainableKinds.nonEmpty then
             producers = producers.updated(key, ProductionQueue.Empty)
           if spec.isDropoff then
-            dropoffs = addDropoff(dropoffs, base.owner, buildingId)
+            dropoffs = addOwned(dropoffs, base.owner, buildingId)
             dropoffVersion += 1
           underConstruction = underConstruction - key
           mutated = true
@@ -597,10 +601,11 @@ object Reducer:
           if spec.isBuilding then
             val anchor: TileCoord = buildingAnchorFromCenter(base.transform.position, spec.footprintTiles)
             dynamicBlocked = clearFootprint(dynamicBlocked, rules.map, anchor, spec.footprintTiles)
+            buildings = removeOwned(buildings, base.owner, entityId)
             buildingDestroyed = true
           if spec.isRefinery then detachRefinery(entityId)
           if spec.isDropoff && !underConstruction.contains(key) then
-            dropoffs = removeDropoff(dropoffs, base.owner, entityId)
+            dropoffs = removeOwned(dropoffs, base.owner, entityId)
             dropoffVersion += 1
           refundDroppedBuilds(entityId, base.owner, OrderQueue.Empty)
           entities = entities - key
@@ -627,36 +632,37 @@ object Reducer:
 
   end StateAccumulator
 
-  private def addDropoff(
-    dropoffs: IntMap[Vector[EntityId]],
+  /** Adds `id` to the entities of `owner` in `index`, which stay in ascending order. */
+  private def addOwned(
+    index: IntMap[Vector[EntityId]],
     owner: PlayerId,
     id: EntityId,
   ): IntMap[Vector[EntityId]] =
     val ownerKey: Int = owner.value
-    val existing: Vector[EntityId] = dropoffs.getOrElse(ownerKey, Vector.empty)
+    val existing: Vector[EntityId] = index.getOrElse(ownerKey, Vector.empty)
     val updated: Vector[EntityId] =
       if existing.isEmpty || existing.last.value < id.value then existing :+ id
       else if existing.contains(id) then existing
       else
         val insertAt: Int = existing.indexWhere(_.value > id.value)
         existing.patch(insertAt, Vector(id), 0)
-    dropoffs.updated(ownerKey, updated)
-  end addDropoff
+    index.updated(ownerKey, updated)
+  end addOwned
 
-  private def removeDropoff(
-    dropoffs: IntMap[Vector[EntityId]],
+  private def removeOwned(
+    index: IntMap[Vector[EntityId]],
     owner: PlayerId,
     id: EntityId,
   ): IntMap[Vector[EntityId]] =
     val ownerKey: Int = owner.value
-    dropoffs.get(ownerKey) match
+    index.get(ownerKey) match
       case Some(existing) =>
         val remaining: Vector[EntityId] = existing.filterNot(_ == id)
-        if remaining.isEmpty then dropoffs - ownerKey
-        else dropoffs.updated(ownerKey, remaining)
+        if remaining.isEmpty then index - ownerKey
+        else index.updated(ownerKey, remaining)
       case None =>
-        dropoffs
-  end removeDropoff
+        index
+  end removeOwned
 
   private def applyTransformBatch(
     entities: IntMap[EntityBase],

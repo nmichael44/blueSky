@@ -20,12 +20,19 @@ object FogView:
               base.owner.isNeutral ||
               vision.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt)
         val inFog: IntMap[RememberedBuilding] = PlayerKnowledge.buildingsInFog(state, playerId)
+        val knownEntities: IntMap[EntityBase] =
+          visibleEntities ++ inFog.map((id, remembered) => id -> remembered.base)
+        val knownBuildings: Map[Int, Vector[EntityId]] =
+          knownEntities.toVector
+            .collect:
+              case (id, base) if base.spec.isBuilding => base.owner.value -> EntityId(id)
+            .groupMap(_._1)(_._2)
         val knownConstruction: IntMap[ConstructionState] =
           state.underConstruction.filter((id, _) => visibleEntities.contains(id)) ++
             inFog.flatMap((id, remembered) => remembered.construction.map(id -> _))
         // Taken from what is known, because the real table changes when a remembered building is finished or destroyed.
         val knownEnemyDropoffs: Map[Int, Vector[EntityId]] =
-          (visibleEntities ++ inFog.map((id, remembered) => id -> remembered.base)).toVector
+          knownEntities.toVector
             .collect:
               case (id, base) if base.owner != playerId && base.spec.isDropoff && !knownConstruction.contains(id) =>
                 base.owner.value -> EntityId(id)
@@ -50,7 +57,7 @@ object FogView:
             else ownerId -> player.copy(buildingCount = 0)
         state.copy(
           players = visiblePlayers,
-          entities = visibleEntities ++ inFog.map((id, remembered) => id -> remembered.base),
+          entities = knownEntities,
           vitals = state.vitals.filter((id, _) => visibleEntities.contains(id)) ++
             inFog.map((id, remembered) => id -> remembered.vitals),
           velocities = state.velocities.filter((id, _) => visibleEntities.contains(id)),
@@ -58,6 +65,7 @@ object FogView:
           resources = knownResources,
           underConstruction = knownConstruction,
           dropoffs = knownDropoffs,
+          buildings = IntMap.from(knownBuildings),
           rememberedBuildings = state.rememberedBuildings.filter((id, _) => id == playerId.value),
         )
   end forPlayer
