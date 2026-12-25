@@ -26,10 +26,28 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
 
   def isZero: Boolean = x.isZero && y.isZero
 
-  /** Unit vector in the same direction, or `Vec2.Zero` if this vector has zero length. */
+  /** Unit vector in the same direction, or `Vec2.Zero` if this vector has zero length.
+    *
+    * Scales raw coordinates into `[2^29, 2^30)` before computing length so short vectors keep full precision and
+    * large vectors never overflow `Long`.
+    */
   def normalized: Vec2 =
-    val len: Fixed = length
-    if len.isZero then Vec2.Zero else Vec2(x / len, y / len)
+    if x.isZero && y.isZero then Vec2.Zero
+    else
+      val rx: Long = x.raw
+      val ry: Long = y.raw
+      val absX: Long = Vec2.unsignedAbs(rx)
+      val absY: Long = Vec2.unsignedAbs(ry)
+      val shift: Int = java.lang.Long.numberOfLeadingZeros(absX | absY) - Vec2.NormalizeTargetLeadingZeros
+      val scaledAbsX: Long = if shift >= 0 then absX << shift else absX >>> -shift
+      val scaledAbsY: Long = if shift >= 0 then absY << shift else absY >>> -shift
+      val len: Long = Fixed.isqrtLong((scaledAbsX * scaledAbsX) + (scaledAbsY * scaledAbsY))
+      val ux: Long = (scaledAbsX << Fixed.FractionalBits) / len
+      val uy: Long = (scaledAbsY << Fixed.FractionalBits) / len
+      Vec2(
+        Fixed.fromRaw(if rx < 0L then -ux else ux),
+        Fixed.fromRaw(if ry < 0L then -uy else uy),
+      )
   end normalized
 
   /** Clamps vector magnitude to at most `maxLength`. */
@@ -45,9 +63,18 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
 end Vec2
 
 object Vec2:
+  private inline val SignShift = 63
+  // Target leading zeros for `max(|x|, |y|)` so it lies in `[2^29, 2^30)` and `x^2 + y^2 < 2^61 < Long.MaxValue`.
+  private inline val NormalizeTargetLeadingZeros = 34
+
   val Zero: Vec2 = Vec2(Fixed.Zero, Fixed.Zero)
   val UnitX: Vec2 = Vec2(Fixed.One, Fixed.Zero)
   val UnitY: Vec2 = Vec2(Fixed.Zero, Fixed.One)
 
   def fromInts(x: Int, y: Int): Vec2 = Vec2(Fixed.fromInt(x), Fixed.fromInt(y))
+
+  private inline def unsignedAbs(value: Long): Long =
+    val mask: Long = value >> SignShift
+    (value ^ mask) - mask
+  end unsignedAbs
 end Vec2

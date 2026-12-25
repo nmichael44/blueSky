@@ -8,7 +8,7 @@ package bluesky.core.math
 opaque type Fixed = Long
 
 object Fixed:
-  private inline val FractionalBits = 16
+  private[math] inline val FractionalBits = 16
   private inline val IntegerBits = 64 - FractionalBits
   private inline val Scale = 1L << FractionalBits
   private inline val ScaleDouble = 65536.0
@@ -135,7 +135,7 @@ object Fixed:
     * Seeding with `2^k` (even `bitLength = 2k`) or `1.5 * 2^k` (odd `bitLength = 2k + 1`) bounds initial relative
     * error to `<= 0.5`, so 4 integer Newton steps reach `{floor(sqrt(n)), floor(sqrt(n)) + 1}` for all `Long > 0`.
     */
-  private def isqrtLong(n: Long): Long =
+  private[math] def isqrtLong(n: Long): Long =
     val bitLength: Int = LongBits - java.lang.Long.numberOfLeadingZeros(n)
     val halfBits: Int = bitLength >>> 1
     var x: Long =

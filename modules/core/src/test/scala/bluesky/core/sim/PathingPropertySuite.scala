@@ -14,6 +14,8 @@ final class PathingPropertySuite extends ScalaCheckSuite:
 
   private inline val Runs = 40
   private inline val Attempts = 200
+  private inline val StepRoundingToleranceRaw = 4L
+  private inline val RegressionStepSeed = -4202897048686762L
 
   override def scalaCheckTestParameters: Test.Parameters =
     super.scalaCheckTestParameters.withMinSuccessfulTests(Runs)
@@ -207,17 +209,26 @@ final class PathingPropertySuite extends ScalaCheckSuite:
           )
       Prop.passed
 
+  private def assertNoStepJumpOrWallEntry(seed: Long): Unit =
+    val tolerance: Fixed = Fixed.fromRaw(StepRoundingToleranceRaw)
+    chaos(seed, 200, dropCaches = false): (before, next) =>
+      next.state.entities.foreach: (rawId, base) =>
+        val id: EntityId = EntityId(rawId)
+        if !base.spec.isBuilding && before.has(id) then
+          val step: Fixed = base.transform.position.distanceTo(before.pos(id))
+          assert(
+            step <= base.spec.maxStepPerTick + tolerance,
+            s"seed $seed: $id jumped $step (max ${base.spec.maxStepPerTick})",
+          )
+          if before.isClear(id) then assert(next.isClear(id), s"seed $seed: $id walked into something")
+  end assertNoStepJumpOrWallEntry
+
+  test("seed that previously caused a pushed unit to step too far stays within maxStepPerTick"):
+    assertNoStepJumpOrWallEntry(RegressionStepSeed)
+
   property("no unit ever walks into a wall or building, or jumps"):
     Prop.forAll(seeds): seed =>
-      chaos(seed, 200, dropCaches = false): (before, next) =>
-        next.state.entities.foreach: (rawId, base) =>
-          val id: EntityId = EntityId(rawId)
-          if !base.spec.isBuilding && before.has(id) then
-            // A step can be a bit too long: `Vec2.normalized` rounds a lot when the pull toward the goal and the push
-            // away from a neighbor almost cancel out.
-            val step: Fixed = base.transform.position.distanceTo(before.pos(id))
-            assert(step <= base.spec.maxStepPerTick * Fixed.fromRatio(3L, 2L), s"seed $seed: $id jumped $step")
-            if before.isClear(id) then assert(next.isClear(id), s"seed $seed: $id walked into something")
+      assertNoStepJumpOrWallEntry(seed)
       Prop.passed
 
   property("battles replay bit-identically, with and without cached flow fields"):

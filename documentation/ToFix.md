@@ -210,18 +210,6 @@ Done in English and Greek, see `tools/voices/README.md`. Still open:
 
 **Priority:** Low once "Buildings can be placed on top of units" (below) is fixed, because units then no longer end up inside a building that way. The worker in the example stood exactly on the edge of the depot, which may still happen.
 
-## A unit pushed by a neighbor can step too far
-
-**Problem:** A ground unit that is pushed by a neighbor can occasionally move farther in one tick than its speed allows.
-
-**Seen with:** Seed `-4202897048686762` in `PathingPropertySuite`: a unit with a step of 0.2 tiles per tick moved 0.211 tiles.
-
-**Likely cause** (from reading the code, not confirmed by debugging): `MovementPhase` adds the push of the neighbors to the direction toward the goal and calls `Vec2.normalized`. When the two almost cancel out, the sum is very short. Its squared length then has only a few significant bits left in `Fixed`, so the computed length is too small and the result is longer than 1. For a sum shorter than about 1/256 the squared length can even become 0, and the unit does not move at all.
-
-**Possible fix:** Scale short vectors up in `Vec2.normalized` before computing the length, which does not change their direction. This changes the movement of units slightly, so tests with exact positions may need new values.
-
-**Test to add:** `Vec2.normalized` returns a length close to 1 for very short vectors in all directions. Then lower the limit in the `PathingPropertySuite` test "no unit ever walks into a wall or building, or jumps", which allows 1.5 times the normal step because of this problem.
-
 ## Show how many workers mine at each base and refinery
 
 **Missing:** The player cannot see whether a base or refinery has too few or too many workers.
