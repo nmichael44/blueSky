@@ -2026,5 +2026,44 @@
       "visionGrid": 0.1149,
       "total": 2.1751
     }
+  },
+  {
+    "sha": "9b95c6eb93828d8d4ed238d52640af197549fe80",
+    "shortSha": "9b95c6e",
+    "date": "2026-12-25T14:09:52+02:00",
+    "message": "perf(core): compute flow fields in one pass (#110)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 534,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "5724336235642519282",
+    "sequential": {
+      "avgMs": 2.473,
+      "p50Ms": 2.2549,
+      "p95Ms": 3.9114,
+      "p99Ms": 7.1755,
+      "maxMs": 8.0795
+    },
+    "parallel": {
+      "avgMs": 2.1056,
+      "p50Ms": 1.8944,
+      "p95Ms": 4.048,
+      "p99Ms": 5.8254,
+      "maxMs": 6.1502
+    },
+    "phasesMs": {
+      "command": 0.0308,
+      "economy": 0.0756,
+      "flowFields": 0.2524,
+      "movement": 1.6934,
+      "combat": 0.1384,
+      "resolution": 0.0119,
+      "spatialGrid": 0.0403,
+      "visionGrid": 0.1859,
+      "total": 2.4287
+    }
   }
 ]
