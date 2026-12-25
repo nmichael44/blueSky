@@ -2143,5 +2143,44 @@
       "visionGrid": 0.1481,
       "total": 2.855
     }
+  },
+  {
+    "sha": "8565b0f8d3ed2edc4a6a036bfc85619fbc76b8af",
+    "shortSha": "8565b0f",
+    "date": "2026-12-25T17:29:37+02:00",
+    "message": "fix(core): always push units on the same spot in opposite directions (#116)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "8795555792861625083",
+    "sequential": {
+      "avgMs": 2.1902,
+      "p50Ms": 2.01,
+      "p95Ms": 3.3882,
+      "p99Ms": 5.6578,
+      "maxMs": 7.4533
+    },
+    "parallel": {
+      "avgMs": 1.7474,
+      "p50Ms": 1.4789,
+      "p95Ms": 3.046,
+      "p99Ms": 4.1685,
+      "maxMs": 4.8409
+    },
+    "phasesMs": {
+      "command": 0.0341,
+      "economy": 0.075,
+      "flowFields": 0.2316,
+      "movement": 1.638,
+      "combat": 0.1503,
+      "resolution": 0.0132,
+      "spatialGrid": 0.0367,
+      "visionGrid": 0.139,
+      "total": 2.318
+    }
   }
 ]
