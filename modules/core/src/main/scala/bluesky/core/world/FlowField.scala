@@ -171,7 +171,8 @@ object FlowField:
           else
             queue(tail) = nIdx
             inQueue(nIdx) = true
-            if tail + 1 == queueCap then 0 else tail + 1
+            val newTail: Int = tail + 1
+            if newTail == queueCap then 0 else newTail
         else tail
       end relaxNeighbor
 
