@@ -31,17 +31,14 @@ final class FlowField private (
   end distanceAt
 
   def directionAt(coord: TileCoord): Vec2 =
-    if inBounds(coord) then
-      val dirIdx: Int = dirIndices(indexOf(coord)).toInt
-      if dirIdx >= 0 then NeighborVec(dirIdx) else Vec2.Zero
-    else Vec2.Zero
+    if inBounds(coord) then NeighborVec(dirIndices(indexOf(coord))) else Vec2.Zero
   end directionAt
 
   /** Returns the next tile on a shortest way from `coord`, or `None` at the goal or unreachable tiles. */
   def nextTileFrom(coord: TileCoord): Option[TileCoord] =
     if inBounds(coord) then
       val dirIdx: Int = dirIndices(indexOf(coord)).toInt
-      if dirIdx < 0 then None
+      if dirIdx == NoDirection then None
       else Some(TileCoord(coord.x + NeighborDx(dirIdx), coord.y + NeighborDy(dirIdx)))
     else None
   end nextTileFrom
@@ -83,23 +80,27 @@ object FlowField:
   private inline val UnreachableCost = Int.MaxValue
   private inline val MaxGoalSeedRing = 3
   private inline val InvSqrt2Raw = 46341L // round(65536 / sqrt(2))
-  private inline val DirNorth = 0
-  private inline val DirEast = 1
-  private inline val DirSouth = 2
-  private inline val DirWest = 3
-  private inline val DirNorthEast = 4
-  private inline val DirSouthEast = 5
-  private inline val DirSouthWest = 6
-  private inline val DirNorthWest = 7
 
-  private val NoDirection: Byte = -1
+  // Positions in the neighbor tables below. None of them, `NoDirection` included, may contain `QueuedFlag`.
+  private inline val NoDirection = 0
+  private inline val DirNorth = 1
+  private inline val DirEast = 2
+  private inline val DirSouth = 3
+  private inline val DirWest = 4
+  private inline val DirNorthEast = 5
+  private inline val DirSouthEast = 6
+  private inline val DirSouthWest = 7
+  private inline val DirNorthWest = 8
+  private inline val QueuedFlag = 16 // Set in the direction of a tile while it is in the queue
+
   private val InvSqrt2: Fixed = Fixed.fromRaw(InvSqrt2Raw)
   private val NegInvSqrt2: Fixed = -InvSqrt2
 
-  // Deterministic 8-neighbor order: N, E, S, W, NE, SE, SW, NW
-  private val NeighborDx: IArray[Int] = IArray(0, 1, 0, -1, 1, 1, -1, -1)
-  private val NeighborDy: IArray[Int] = IArray(-1, 0, 1, 0, -1, 1, 1, -1)
+  // No direction, then the 8 neighbors in deterministic order: N, E, S, W, NE, SE, SW, NW
+  private val NeighborDx: IArray[Int] = IArray(0, 0, 1, 0, -1, 1, 1, -1, -1)
+  private val NeighborDy: IArray[Int] = IArray(0, -1, 0, 1, 0, -1, 1, 1, -1)
   private val NeighborVec: IArray[Vec2] = IArray(
+    Vec2.Zero,
     Vec2(Fixed.Zero, Fixed.NegOne),
     Vec2(Fixed.One, Fixed.Zero),
     Vec2(Fixed.Zero, Fixed.One),
@@ -152,25 +153,25 @@ object FlowField:
     val dist: Array[Int] = new Array[Int](totalTiles)
     val dirIdx: Array[Byte] = new Array[Byte](totalTiles)
     Arrays.fill(dist, UnreachableCost)
-    Arrays.fill(dirIdx, NoDirection)
+    // A new array is already full of zeros.
+    if NoDirection != 0 then Arrays.fill(dirIdx, NoDirection.toByte)
 
     if map.inBounds(goal) then
       val lastX: Int = width - 1
       val lastY: Int = height - 1
       val queueCap: Int = totalTiles + 1
       val queue: Array[Int] = new Array[Int](queueCap)
-      val inQueue: Array[Boolean] = new Array[Boolean](totalTiles)
 
       // `dirBack` leads from the neighbor to the current tile. The last one written belongs to the shortest way.
       // Returns the new `tail`: if it changed a `var` outside, the compiler would move that into an `IntRef` object.
       def relaxNeighbor(nIdx: Int, candidateDist: Int, dirBack: Int, tail: Int): Int =
         if candidateDist < dist(nIdx) then
           dist(nIdx) = candidateDist
-          dirIdx(nIdx) = dirBack.toByte
-          if inQueue(nIdx) then tail
+          val isQueued: Boolean = (dirIdx(nIdx) & QueuedFlag) != 0
+          dirIdx(nIdx) = (dirBack | QueuedFlag).toByte
+          if isQueued then tail
           else
             queue(tail) = nIdx
-            inQueue(nIdx) = true
             val newTail: Int = tail + 1
             if newTail == queueCap then 0 else newTail
         else tail
@@ -182,7 +183,7 @@ object FlowField:
         val currentIdx: Int = queue(head)
         head += 1
         if head == queueCap then head = 0
-        inQueue(currentIdx) = false
+        dirIdx(currentIdx) = (dirIdx(currentIdx) & ~QueuedFlag).toByte
 
         val cy: Int = currentIdx / width
         val cx: Int = currentIdx - cy * width
