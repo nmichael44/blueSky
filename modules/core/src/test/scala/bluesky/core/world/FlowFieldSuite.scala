@@ -174,8 +174,9 @@ final class FlowFieldSuite extends ScalaCheckSuite:
     val goalKey: Int = openMap.indexOf(goal.x, goal.y)
     val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
 
+    val activeGoals: SortedVector[Int] = SortedVector.fromSorted(Vector(goalKey))
     val populated: FlowFieldCache =
-      FlowFieldCache.Empty.forBlocked(BitSet(3)).putAll(0L, Vector(field), Vector(goalKey), openMap)
+      FlowFieldCache.Empty.forBlocked(BitSet(3)).putAll(0L, Vector(field), activeGoals, openMap)
 
     assertEquals(populated.get(goalKey), Some(field))
     // Equal as a set, although it is stored in more words.
@@ -184,7 +185,7 @@ final class FlowFieldSuite extends ScalaCheckSuite:
       assertEquals(populated.forBlocked(other), FlowFieldCache(other, IntMap.empty, IntMap.empty))
 
     val unchanged: FlowFieldCache =
-      populated.putAll(1L, Vector.empty, Vector(goalKey), openMap)
+      populated.putAll(1L, Vector.empty, SortedVector.fromSorted(Vector(goalKey)), openMap)
     assert(unchanged eq populated, "Hit-only tick should reuse existing FlowFieldCache instance without allocation")
 
   test("FlowFieldCache bounds entries to MaxEntries while preserving active goals"):
@@ -196,7 +197,7 @@ final class FlowFieldSuite extends ScalaCheckSuite:
       val goal: TileCoord = TileCoord(i % GridSize, i / GridSize)
       val key: Int = openMap.indexOf(goal.x, goal.y)
       val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
-      cache = cache.putAll(i.toLong, Vector(field), Vector(key), openMap)
+      cache = cache.putAll(i.toLong, Vector(field), SortedVector.fromSorted(Vector(key)), openMap)
       lastGoalKey = key
 
     assertEquals(cache.size, FlowFieldCache.MaxEntries)
@@ -208,16 +209,16 @@ final class FlowFieldSuite extends ScalaCheckSuite:
     for i <- 0 until FlowFieldCache.MaxEntries do
       val goal: TileCoord = TileCoord(i % GridSize, i / GridSize)
       val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
-      cache = cache.putAll(i.toLong, Vector(field), Vector.empty, openMap)
+      cache = cache.putAll(i.toLong, Vector(field), SortedVector.empty, openMap)
 
     val overflowIdx: Int = FlowFieldCache.MaxEntries
     val overflowGoal: TileCoord = TileCoord(overflowIdx % GridSize, overflowIdx / GridSize)
     val overflowKey: Int = openMap.indexOf(overflowGoal.x, overflowGoal.y)
     val overflowField: FlowField = FlowField.compute(openMap, BitSet.empty, overflowGoal)
 
-    // Keep key 0 (tick 0) active alongside the new key (sorted ascending) so key 1 (tick 1) is evicted instead.
+    // Keep key 0 (tick 0) active alongside the new key so key 1 (tick 1) is evicted instead.
     val updated: FlowFieldCache =
-      cache.putAll(overflowIdx.toLong, Vector(overflowField), Vector(0, overflowKey), openMap)
+      cache.putAll(overflowIdx.toLong, Vector(overflowField), SortedVector.fromSorted(Vector(0, overflowKey)), openMap)
 
     assertEquals(updated.size, FlowFieldCache.MaxEntries)
     assert(updated.get(0).isDefined, "Older active goal must be protected from eviction")

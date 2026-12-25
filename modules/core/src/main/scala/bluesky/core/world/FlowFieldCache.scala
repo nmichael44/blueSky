@@ -1,6 +1,6 @@
 package bluesky.core.world
 
-import scala.annotation.tailrec
+import bluesky.core.model.SortedVector
 import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Pure immutable memoization cache of one player's computed `FlowField`s, keyed by packed goal tile index.
@@ -28,15 +28,11 @@ final case class FlowFieldCache(
     if blocked == current then this else FlowFieldCache(current, IntMap.empty, IntMap.empty)
   end forBlocked
 
-  /** Stores newly computed flow fields that avoid `blocked`, dropping excess entries.
-    *
-    * `activeGoalKeys` must be sorted in ascending order (as produced by `MovementPhase.finishRoutes`) so eviction can
-    * binary-search it directly without copying or sorting.
-    */
+  /** Stores newly computed flow fields that avoid `blocked`, dropping excess entries. */
   def putAll(
     currentTick: Long,
     computed: Vector[FlowField],
-    activeGoalKeys: Vector[Int],
+    activeGoalKeys: SortedVector[Int],
     map: StaticMap,
   ): FlowFieldCache =
     if computed.isEmpty then this
@@ -55,14 +51,12 @@ final case class FlowFieldCache(
   private def evictExcess(
     allFields: IntMap[FlowField],
     allTicks: IntMap[Long],
-    activeGoalKeys: Vector[Int],
+    activeGoalKeys: SortedVector[Int],
   ): FlowFieldCache =
-    // `activeGoalKeys` is required to be sorted ascending by callers (see `putAll`).
-    val lastActiveIdx: Int = activeGoalKeys.length - 1
     val excess: Int = allFields.size - MaxEntries
     val evictCandidates: Vector[Int] =
       allFields.keysIterator
-        .filterNot(containsSorted(activeGoalKeys, _, 0, lastActiveIdx))
+        .filterNot(activeGoalKeys.contains)
         .toVector
         .sortBy(key => (allTicks.getOrElse(key, DefaultTick), key))
         .take(excess)
@@ -87,15 +81,4 @@ object FlowFieldCache:
     fields = IntMap.empty,
     insertedTicks = IntMap.empty,
   )
-
-  @tailrec
-  private def containsSorted(sorted: Vector[Int], target: Int, low: Int, high: Int): Boolean =
-    if low > high then false
-    else
-      val mid: Int = (low + high) >>> 1
-      val value: Int = sorted(mid)
-      if value < target then containsSorted(sorted, target, mid + 1, high)
-      else if value > target then containsSorted(sorted, target, low, mid - 1)
-      else true
-  end containsSorted
 end FlowFieldCache

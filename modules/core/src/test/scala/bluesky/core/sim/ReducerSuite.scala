@@ -129,7 +129,14 @@ final class ReducerSuite extends FunSuite:
     val goal: TileCoord = TileCoord(4, 4)
     val field: FlowField = FlowField.compute(rules.map, s2.dynamicBlocked, goal)
     val caches: IntMap[FlowFieldCache] =
-      IntMap(player1.value -> FlowFieldCache.Empty.putAll(s2.tick.value, Vector(field), Vector(0), rules.map))
+      IntMap(
+        player1.value -> FlowFieldCache.Empty.putAll(
+          s2.tick.value,
+          Vector(field),
+          SortedVector.fromSorted(Vector(0)),
+          rules.map,
+        ),
+      )
     val (s3, e3) = Reducer.applyDeltas(s2, Vector(WorldDelta.SetFlowFieldCaches(caches)), rules)
     assertEquals(s3.flowFieldCaches, caches)
     assertEquals(e3, Vector.empty)
