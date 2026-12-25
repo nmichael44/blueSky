@@ -160,22 +160,23 @@ object FlowField:
       val queueCap: Int = totalTiles + 1
       val queue: Array[Int] = new Array[Int](queueCap)
       val inQueue: Array[Boolean] = new Array[Boolean](totalTiles)
-      var head: Int = 0
-      var tail: Int = enqueueSeeds(map, passable, goal, building, dist, queue)
 
       // `dirBack` leads from the neighbor to the current tile. The last one written belongs to the shortest way.
-      // `inline`, because `tail` would become an `IntRef` object on the heap if a real method changed it.
-      inline def relaxNeighbor(nIdx: Int, candidateDist: Int, dirBack: Int): Unit =
+      // Returns the new `tail`: if it changed a `var` outside, the compiler would move that into an `IntRef` object.
+      def relaxNeighbor(nIdx: Int, candidateDist: Int, dirBack: Int, tail: Int): Int =
         if candidateDist < dist(nIdx) then
           dist(nIdx) = candidateDist
           dirIdx(nIdx) = dirBack.toByte
-          if !inQueue(nIdx) then
+          if inQueue(nIdx) then tail
+          else
             queue(tail) = nIdx
-            tail += 1
-            if tail == queueCap then tail = 0
             inQueue(nIdx) = true
+            if tail + 1 == queueCap then 0 else tail + 1
+        else tail
       end relaxNeighbor
 
+      var head: Int = 0
+      var tail: Int = enqueueSeeds(map, passable, goal, building, dist, queue)
       while head != tail do
         val currentIdx: Int = queue(head)
         head += 1
@@ -199,14 +200,14 @@ object FlowField:
         val passW: Boolean = cx > 0 && passable(nIdxW)
 
         // Deterministic relaxation order: N, E, S, W, NE, SE, SW, NW
-        if passN then relaxNeighbor(nIdxN, orthoDist, DirSouth)
-        if passE then relaxNeighbor(nIdxE, orthoDist, DirWest)
-        if passS then relaxNeighbor(nIdxS, orthoDist, DirNorth)
-        if passW then relaxNeighbor(nIdxW, orthoDist, DirEast)
-        if passE && passN && passable(nIdxN + 1) then relaxNeighbor(nIdxN + 1, diagDist, DirSouthWest)
-        if passE && passS && passable(nIdxS + 1) then relaxNeighbor(nIdxS + 1, diagDist, DirNorthWest)
-        if passW && passS && passable(nIdxS - 1) then relaxNeighbor(nIdxS - 1, diagDist, DirNorthEast)
-        if passW && passN && passable(nIdxN - 1) then relaxNeighbor(nIdxN - 1, diagDist, DirSouthEast)
+        if passN then tail = relaxNeighbor(nIdxN, orthoDist, DirSouth, tail)
+        if passE then tail = relaxNeighbor(nIdxE, orthoDist, DirWest, tail)
+        if passS then tail = relaxNeighbor(nIdxS, orthoDist, DirNorth, tail)
+        if passW then tail = relaxNeighbor(nIdxW, orthoDist, DirEast, tail)
+        if passE && passN && passable(nIdxN + 1) then tail = relaxNeighbor(nIdxN + 1, diagDist, DirSouthWest, tail)
+        if passE && passS && passable(nIdxS + 1) then tail = relaxNeighbor(nIdxS + 1, diagDist, DirNorthWest, tail)
+        if passW && passS && passable(nIdxS - 1) then tail = relaxNeighbor(nIdxS - 1, diagDist, DirNorthEast, tail)
+        if passW && passN && passable(nIdxN - 1) then tail = relaxNeighbor(nIdxN - 1, diagDist, DirSouthEast, tail)
 
     FlowField(
       width = width,
