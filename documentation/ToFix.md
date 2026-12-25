@@ -292,19 +292,6 @@ Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/
 - **Limit of 5 units:** Like SC2, a building takes at most 5 units, including the one in training. We have no limit today. `core` has to refuse the sixth without charging for it, also when several orders arrive in the same tick. The client disables the train buttons and says why, for example "Queue full", which also needs a voice line.
 - **Several buildings selected:** The panel shows no training at all then. At least the number of queued units should be on each building's icon.
 
-## Workers always deliver at the same corner of a Command Base
-
-**Problem:** Workers returning with minerals or gas walk to the same corner of the Command Base, even when another side is closer. They walk too far, and crowd together there.
-
-**Cause:** Found by reading the code, not yet confirmed with a test. A worker returns with a `MoveTo` to the center of the base. That tile is blocked, so `FlowField.computeWithMask` starts from the first square ring around it that has a free tile. This only works for buildings with an odd size. The base is 4x4, so its center lies between tiles and the goal tile is the one to the lower right of it. The ring 2 tiles out is then free only along the right and bottom sides. Workers from the left are led to the bottom left corner, and workers from above to the top right one.
-
-**Wanted:** A worker takes the shortest way from its mineral patch or geyser to the nearest free point beside the base, on any side.
-
-- **Possible fix:** Start the flow field from all free tiles around the building's real footprint, instead of a ring around the goal tile. All workers of a base then still share one flow field, and each gets the shortest way around obstacles too.
-- **Also affected:** Anything else that walks to the center of a building with an even size, such as units attacking a Supply Depot (2x2).
-- **Check the delivery distance:** `EconomyPhase` measures it as a circle around the center of the base, but the base is square. A worker beside the wall near a corner may be too far away to deliver, and has to slide along the wall first. Measuring to the nearest edge of the footprint would fix that.
-- **Tests:** Workers coming from each of the four sides deliver on that side, for even and odd building sizes. With a side blocked, they use the nearest free one.
-
 ## Buildings can be placed on top of units
 
 **Problem:** A building can be started while units stand on its site. They end up inside it and can get stuck, see "A unit inside a building can get stuck when ordered across it".

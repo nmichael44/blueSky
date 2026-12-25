@@ -20,6 +20,8 @@ final class FlowFieldSuite extends FunSuite:
   private inline val ExtraEntriesBeyondCap = 10
   private inline val DeterminismTicks = 25
 
+  private val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
+
   private val walledMapWithGap: StaticMap =
     StaticMap.fromBuilder(GridSize, GridSize): (x, y) =>
       if x == WallColumn && y != GapRow then Tile.Wall else Tile.Open
@@ -61,7 +63,6 @@ final class FlowFieldSuite extends FunSuite:
     assertEquals(field.directionAt(isolated), Vec2.Zero)
 
   test("dynamicBlocked tiles are avoided identically to static walls"):
-    val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
     val dynamicWall: BitSet = (0 until GridSize).foldLeft(BitSet.empty): (acc, y) =>
       if y != GapRow then acc + openMap.indexOf(WallColumn, y) else acc
     val goal: TileCoord = TileCoord(GoalX, GoalY)
@@ -70,8 +71,56 @@ final class FlowFieldSuite extends FunSuite:
     val fromDynamic: FlowField = FlowField.compute(openMap, dynamicWall, goal)
     assertEquals(fromDynamic, fromStatic)
 
+  private def tilesOf(building: Footprint): Vector[TileCoord] =
+    for
+      y <- Vector.range(building.anchor.y, building.anchor.y + building.size)
+      x <- Vector.range(building.anchor.x, building.anchor.x + building.size)
+    yield TileCoord(x, y)
+  end tilesOf
+
+  /** The flow field toward `goal` inside `building`, on open ground with some more blocked tiles. */
+  private def fieldInto(building: Footprint, goal: TileCoord, alsoBlocked: Vector[TileCoord]): FlowField =
+    val blocked: BitSet =
+      BitSet.fromSpecific((tilesOf(building) ++ alsoBlocked).map(tile => openMap.indexOf(tile.x, tile.y)))
+    FlowField.computeWithMask(openMap, FlowField.buildPassabilityMask(openMap, blocked), goal, Some(building))
+  end fieldInto
+
+  private def endOfWay(field: FlowField, start: TileCoord): TileCoord =
+    Iterator.iterate(Option(start))(_.flatMap(field.nextTileFrom)).takeWhile(_.isDefined).flatten.toVector.last
+  end endOfWay
+
+  test("a flow field into a building leads straight to the side it is approached from, for even and odd sizes"):
+    Vector(2, 3, 4).foreach: size =>
+      val building: Footprint = Footprint(TileCoord(4, 4), size)
+      val far: Int = 4 + size
+      tilesOf(building).foreach: goal =>
+        val field: FlowField = fieldInto(building, goal, Vector.empty)
+        (4 until far).foreach: i =>
+          val ways: Vector[(TileCoord, TileCoord)] = Vector(
+            TileCoord(1, i) -> TileCoord(3, i),
+            TileCoord(far + 2, i) -> TileCoord(far, i),
+            TileCoord(i, 1) -> TileCoord(i, 3),
+            TileCoord(i, far + 2) -> TileCoord(i, far),
+          )
+          ways.foreach: (start, end) =>
+            assertEquals(endOfWay(field, start), end, s"size $size, goal $goal, from $start")
+        Vector(TileCoord(3, 3), TileCoord(far, 3), TileCoord(3, far), TileCoord(far, far)).foreach: corner =>
+          assertEquals(field.distanceAt(corner), 10, s"size $size, goal $goal: should not end at $corner")
+
+  test("a flow field into a building leads to the nearest free tile beside it when a side is blocked"):
+    val building: Footprint = Footprint(TileCoord(4, 4), 4)
+    val westSide: Vector[TileCoord] = Vector.tabulate(4)(i => TileCoord(3, 4 + i))
+    val field: FlowField = fieldInto(building, TileCoord(6, 6), westSide)
+    assertEquals(endOfWay(field, TileCoord(1, 4)), TileCoord(4, 3))
+    assertEquals(endOfWay(field, TileCoord(1, 7)), TileCoord(4, 8))
+
+  test("a flow field into a building without a free side still leads to the ground around it"):
+    val building: Footprint = Footprint(TileCoord(4, 4), 2)
+    val sides: Vector[TileCoord] =
+      Vector(4, 5).flatMap(i => Vector(TileCoord(3, i), TileCoord(6, i), TileCoord(i, 3), TileCoord(i, 6)))
+    assert(fieldInto(building, TileCoord(5, 5), sides).isReachable(TileCoord(StartX, StartY)))
+
   test("FlowFieldCache keeps its entries for the same blocked tiles and drops them for any others"):
-    val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
     val goal: TileCoord = TileCoord(GoalX, GoalY)
     val goalKey: Int = openMap.indexOf(goal.x, goal.y)
     val field: FlowField = FlowField.compute(openMap, BitSet.empty, goal)
@@ -90,7 +139,6 @@ final class FlowFieldSuite extends FunSuite:
     assert(unchanged eq populated, "Hit-only tick should reuse existing FlowFieldCache instance without allocation")
 
   test("FlowFieldCache bounds entries to MaxEntries while preserving active goals"):
-    val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
     val totalToInsert: Int = FlowFieldCache.MaxEntries + ExtraEntriesBeyondCap
     var cache: FlowFieldCache = FlowFieldCache.Empty
     var lastGoalKey: Int = 0

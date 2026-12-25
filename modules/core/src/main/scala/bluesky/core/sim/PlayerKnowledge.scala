@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ FlowField, StaticMap, VisionGrid }
+import bluesky.core.world.{ FlowField, Footprint, StaticMap, VisionGrid }
 import scala.collection.immutable.{ BitSet, IntMap }
 import scala.collection.mutable
 
@@ -24,6 +24,18 @@ object PlayerKnowledge:
       remembered.valuesIterator.foreach(building => foreachTile(building.base, map)(blocked += _))
       BitSet.fromBitMaskNoCopy(blocked.toBitMask)
   end blockedTiles
+
+  /** For each of `tiles` that a building covers as far as `player` knows, the footprint of that building. */
+  def footprintsAt(state: GameState, player: PlayerId, tiles: Vector[TileCoord]): Map[TileCoord, Footprint] =
+    if tiles.isEmpty then Map.empty
+    else
+      val standing: Iterator[EntityBase] =
+        state.entities.valuesIterator.filter(base => base.spec.isBuilding && !isHiddenBuilding(state, player, base))
+      val remembered: Iterator[EntityBase] = buildingsInFog(state, player).valuesIterator.map(_.base)
+      val footprints: Vector[Footprint] =
+        (standing ++ remembered).map(base => Footprint(anchorOf(base), base.spec.footprintTiles)).toVector
+      tiles.flatMap(tile => footprints.find(_.contains(tile)).map(tile -> _)).toMap
+  end footprintsAt
 
   /** The enemy buildings that `player` saw before but does not see now, by entity id. */
   def buildingsInFog(state: GameState, player: PlayerId): IntMap[RememberedBuilding] =

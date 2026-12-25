@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ FlowField, FlowFieldCache, StaticMap, VisionGrid }
+import bluesky.core.world.{ FlowField, FlowFieldCache, Footprint, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
 import scala.collection.mutable
@@ -22,18 +22,21 @@ final case class MovementShardResult(
   */
 final case class PlayerRoutes(blocked: BitSet, fields: Map[TileCoord, FlowField])
 
-/** What it takes to get one player's routes: `cache` holds the flow fields that are still valid, `misses` are the goals
-  * without one.
+/** Where units want to go, and the building that covers this tile as far as their player knows. */
+final case class RouteGoal(tile: TileCoord, building: Option[Footprint])
+
+/** What it takes to get one player's routes: `cache` holds the flow fields computed so far, `misses` are the goals
+  * without a valid one.
   */
 final case class RoutePlan(
   rawPlayerId: Int,
   goals: Vector[TileCoord],
   cache: FlowFieldCache,
-  misses: Vector[TileCoord],
+  misses: Vector[RouteGoal],
 )
 
 /** A flow field to compute. All requests of one player share the `passable` mask. */
-final case class FlowFieldRequest(rawPlayerId: Int, goal: TileCoord, passable: IArray[Boolean])
+final case class FlowFieldRequest(rawPlayerId: Int, goal: RouteGoal, passable: IArray[Boolean])
 
 /** Pure, shardable movement, flow-field steering, and local boids separation phase.
   *
@@ -103,15 +106,24 @@ object MovementPhase:
     IntMap.from(goals.view.mapValues(_.toVector.sortBy(c => (c.y, c.x))))
   end collectGoals
 
-  /** Looks up each player's goals among the cached flow fields that avoid exactly the tiles the player knows of. */
+  /** Looks up each player's goals among the cached flow fields that avoid exactly the tiles the player knows of, and
+    * lead to the building that the player knows of at the goal.
+    */
   def planRoutes(goals: IntMap[Vector[TileCoord]], state: GameState, rules: GameRules): Vector[RoutePlan] =
     val map: StaticMap = rules.map
     goals.iterator
       .map: (rawPlayerId, playerGoals) =>
-        val blocked: BitSet = PlayerKnowledge.blockedTiles(state, map, PlayerId(rawPlayerId))
+        val player: PlayerId = PlayerId(rawPlayerId)
+        val blocked: BitSet = PlayerKnowledge.blockedTiles(state, map, player)
         val cache: FlowFieldCache =
           state.flowFieldCaches.getOrElse(rawPlayerId, FlowFieldCache.Empty).forBlocked(blocked)
-        val misses: Vector[TileCoord] = playerGoals.filter(goal => cache.get(map.indexOf(goal.x, goal.y)).isEmpty)
+        val covered: Vector[TileCoord] = playerGoals.filter(goal => blocked.contains(map.indexOf(goal.x, goal.y)))
+        val footprints: Map[TileCoord, Footprint] = PlayerKnowledge.footprintsAt(state, player, covered)
+        val misses: Vector[RouteGoal] =
+          playerGoals
+            .map(tile => RouteGoal(tile, footprints.get(tile)))
+            .filterNot: goal =>
+              cache.get(map.indexOf(goal.tile.x, goal.tile.y)).exists(_.building == goal.building)
         RoutePlan(rawPlayerId, playerGoals, cache, misses)
       .toVector
   end planRoutes
@@ -126,7 +138,8 @@ object MovementPhase:
   end flowFieldRequests
 
   def computeFlowField(request: FlowFieldRequest, rules: GameRules): (Int, FlowField) =
-    request.rawPlayerId -> FlowField.computeWithMask(rules.map, request.passable, request.goal)
+    val goal: RouteGoal = request.goal
+    request.rawPlayerId -> FlowField.computeWithMask(rules.map, request.passable, goal.tile, goal.building)
   end computeFlowField
 
   /** Combines cached and newly `computed` flow fields into routes, with the updated caches if there are any changes. */

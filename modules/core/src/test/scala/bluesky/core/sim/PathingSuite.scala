@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ StaticMap, Tile }
+import bluesky.core.world.{ Footprint, StaticMap, Tile }
 import munit.{ FunSuite, Location }
 
 /** Units find their way by what their player knows: around buildings they have seen, whether or not these still stand,
@@ -357,6 +357,40 @@ final class PathingSuite extends FunSuite:
     assert(discovered > 20 && discovered < 300)
     assertNeverInside(history, Unit1)
     assert(history.last.pos(Unit1).distanceTo(target) <= Fixed.fromInt(4), s"Ended at ${history.last.pos(Unit1)}")
+
+  test("units sent into a building each go to the side they come from, for even and odd sizes"):
+    Vector((depotKind, 2), (barracksKind, 3), (baseKind, 4)).foreach: (kind, footprint) =>
+      val center: Vec2 = Reducer.footprintCenter(TileCoord(20, 14), footprint)
+      val half: Fixed = Fixed.fromRatio(footprint.toLong, 2L)
+      val directions: Vector[Vec2] = Vector(-Vec2.UnitX, Vec2.UnitX, -Vec2.UnitY, Vec2.UnitY)
+      val units: Vector[EntityId] = Vector.tabulate(directions.size)(i => EntityId(FirstUnit.value + i))
+      val world: World = start(openMap)
+        .spawn(player1, workerKind, directions.map(direction => center + direction * Fixed.fromInt(7))*)
+        .spawn(player1, kind, center)
+      val history: Vector[World] = world.order(moveTo(center), units*).history(60)
+      assertNeverInside(history, units*)
+      units.zip(directions).foreach: (id, direction) =>
+        val offset: Vec2 = history.last.pos(id) - center
+        val outward: Fixed = offset.dot(direction)
+        val sideways: Fixed = (offset - direction * outward).length
+        assert(outward > half && outward < half + Fixed.One && sideways <= half, s"$footprint: $id ended at $offset")
+
+  test("a building replaced by others on exactly the same ground gets a new flow field"):
+    val center: Vec2 = Vec2.fromInts(30, 16)
+    val world: World = lone(marineKind, openMap).spawn(player1, baseKind, center)
+    val walking: World = world.order(moveTo(center), Unit1)
+    val depots: Vector[Vec2] =
+      for
+        y <- Vector(15, 17)
+        x <- Vector(29, 31)
+      yield Vec2.fromInts(x, y)
+    val replaced: World = walking.destroy(world.lastId).spawn(player1, depotKind, depots*)
+    assertEquals(replaced.state.dynamicBlocked, walking.state.dynamicBlocked)
+    def approached(world: World): Option[Footprint] =
+      world.step.state.flowFieldCaches(player1.value).get(openMap.indexOf(30, 16)).flatMap(_.building)
+    end approached
+    assertEquals(approached(walking), Some(Footprint(TileCoord(28, 14), 4)))
+    assertEquals(approached(replaced), Some(Footprint(TileCoord(30, 16), 2)))
 
   test("a row of unseen buildings across the way is discovered piece by piece and walked around"):
     val rows: Vector[Vec2] = Vector.tabulate(6)(i => Vec2.fromInts(26, 9 + 2 * i))
