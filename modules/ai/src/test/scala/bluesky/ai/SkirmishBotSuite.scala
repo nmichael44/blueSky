@@ -175,10 +175,13 @@ final class SkirmishBotSuite extends CatsEffectSuite:
     val after: GameState = FogView.forPlayer(gone, player1)
     assertEquals(before.entities.keySet, Set(1, 2, 3, 4, 5))
     assertEquals(before.dropoffs(player2.value), Vector(enemyBaseId))
+    // The second base of player 2 was never seen, so it is not listed.
+    assertEquals(before.buildings(player2.value), Vector(enemyBaseId, refineryId))
     assertEquals(before.resources(1).refineryId, Some(refineryId))
     assertEquals(after.entities, before.entities)
     assertEquals(after.vitals, before.vitals)
     assertEquals(after.dropoffs, before.dropoffs)
+    assertEquals(after.buildings, before.buildings)
     assertEquals(after.resources, before.resources)
     assertEquals(after.underConstruction, before.underConstruction)
     assertEquals(after.rememberedBuildings.keySet, Set(player1.value))

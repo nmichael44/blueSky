@@ -12,7 +12,7 @@ final class ReducerSuite extends FunSuite:
   private inline val InitialMinerals = 500
   private inline val InitialGas = 200
   private inline val InitialSupplyCap = 20
-  private inline val ExpectedGameStateArity = 23
+  private inline val ExpectedGameStateArity = 24
 
   private val player1: PlayerId = PlayerId(1)
   private val player2: PlayerId = PlayerId(2)
@@ -256,6 +256,31 @@ final class ReducerSuite extends FunSuite:
       customRules,
     )
     assertEquals(afterSlowCompletes.dropoffs.get(player1.value), Some(Vector(slowBaseId, fastBaseId)))
+
+  test("the buildings of each player are listed from the start of their construction until they are destroyed"):
+    val (started, _) = Reducer.applyDeltas(
+      initialState,
+      Vector(
+        WorldDelta.SpawnEntity(marineKind, player1, Vec2.fromInts(2, 2)),
+        WorldDelta.SpawnEntity(barracksKind, player1, Vec2.fromInts(6, 6)),
+        WorldDelta.StartBuilding(instantDepotKind, player2, TileCoord(20, 6), None),
+        WorldDelta.StartBuilding(barracksKind, player1, TileCoord(12, 6), None),
+      ),
+      rules,
+    )
+    val (spawned, depot, unfinished) = (EntityId(2), EntityId(3), EntityId(4))
+    assert(started.underConstruction.contains(unfinished.value))
+    assertEquals(
+      started.buildings,
+      IntMap(player1.value -> Vector(spawned, unfinished), player2.value -> Vector(depot)),
+    )
+
+    val (finished, _) = Reducer.applyDeltas(started, Vector(WorldDelta.SetConstructionState(unfinished, None)), rules)
+    assertEquals(finished.buildings, started.buildings)
+
+    val destroyed: Vector[WorldDelta] = Vector(EntityId(1), spawned, depot).map(WorldDelta.DestroyEntity(_))
+    val (remaining, _) = Reducer.applyDeltas(finished, destroyed, rules)
+    assertEquals(remaining.buildings, IntMap(player1.value -> Vector(unfinished)))
 
   test("PlayerState.buildingCount stays in sync across spawn, start, complete, and destroy"):
     val (afterSpawn, _) = Reducer.applyDeltas(

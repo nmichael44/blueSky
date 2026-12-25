@@ -6,7 +6,8 @@ import bluesky.core.model.TileCoord
 import java.util.Arrays
 import scala.collection.immutable.BitSet
 
-/** Immutable 2D vector flow field pointing every walkable tile downhill toward `goal`.
+/** Immutable 2D vector flow field pointing every walkable tile downhill toward `goal`, or toward the nearest side of
+  * `building` when the goal is inside one.
   *
   * Built purely via referentially transparent local mutation (local `Array`s frozen to `IArray`).
   * Safe to compute concurrently across CPU cores via Cats Effect `Parallel` (`parTraverse`).
@@ -15,6 +16,7 @@ final class FlowField private (
   val width: Int,
   val height: Int,
   val goal: TileCoord,
+  val building: Option[Footprint],
   private val distances: IArray[Int],
   private val dirIndices: IArray[Byte],
 ):
@@ -56,6 +58,7 @@ final class FlowField private (
         width == that.width &&
         height == that.height &&
         goal == that.goal &&
+        building == that.building &&
         distances.sameElements(that.distances) &&
         dirIndices.sameElements(that.dirIndices)
       case _ =>
@@ -121,20 +124,26 @@ object FlowField:
     IArray.unsafeFromArray(mask)
   end buildPassabilityMask
 
-  /** Computes a deterministic flow field toward `goal` avoiding static and dynamic blocked tiles. */
+  /** Computes a deterministic flow field toward `goal` avoiding static and dynamic blocked tiles. A blocked goal is
+    * approached from the free tiles nearest to it, whatever blocks it.
+    */
   def compute(
     map: StaticMap,
     dynamicBlocked: BitSet,
     goal: TileCoord,
   ): FlowField =
-    computeWithMask(map, buildPassabilityMask(map, dynamicBlocked), goal)
+    computeWithMask(map, buildPassabilityMask(map, dynamicBlocked), goal, None)
   end compute
 
-  /** Computes a deterministic flow field using a precomputed passability mask (zero `BitSet` lookups in BFS). */
+  /** Computes a deterministic flow field using a precomputed passability mask (zero `BitSet` lookups in BFS).
+    *
+    * `building` is the one that covers `goal`, if any. The flow field then leads to the nearest of its four sides.
+    */
   def computeWithMask(
     map: StaticMap,
     passable: IArray[Boolean],
     goal: TileCoord,
+    building: Option[Footprint],
   ): FlowField =
     val width: Int = map.width
     val height: Int = map.height
@@ -164,6 +173,19 @@ object FlowField:
             inQueue(idx) = true
       end enqueueSeed
 
+      // Leaves out the tiles that only touch a corner: a worker in the middle of one is too far away to deliver.
+      def enqueueSides(footprint: Footprint): Unit =
+        val left: Int = footprint.anchor.x
+        val top: Int = footprint.anchor.y
+        var i: Int = 0
+        while i < footprint.size do
+          enqueueSeed(left + i, top - 1)
+          enqueueSeed(left + footprint.size, top + i)
+          enqueueSeed(left + i, top + footprint.size)
+          enqueueSeed(left - 1, top + i)
+          i += 1
+      end enqueueSides
+
       def relaxNeighbor(nIdx: Int, candidateDist: Int): Unit =
         if candidateDist < dist(nIdx) then
           dist(nIdx) = candidateDist
@@ -178,7 +200,8 @@ object FlowField:
       if passable(goalIdx) then
         enqueueSeed(goal.x, goal.y)
       else
-        // Goal tile is occupied (e.g. a building); seed from the nearest passable ring around it.
+        building.foreach(enqueueSides)
+        // Not a building (e.g. a cliff), or one without a free side: seed from the nearest passable ring around `goal`.
         var ring: Int = 1
         while head == tail && ring <= MaxGoalSeedRing do
           var dy: Int = -ring
@@ -294,6 +317,7 @@ object FlowField:
       width = width,
       height = height,
       goal = goal,
+      building = building,
       distances = IArray.unsafeFromArray(dist),
       dirIndices = IArray.unsafeFromArray(dirIdx),
     )

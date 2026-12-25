@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ FlowField, StaticMap, VisionGrid }
+import bluesky.core.world.{ FlowField, Footprint, StaticMap, VisionGrid }
 import scala.collection.immutable.{ BitSet, IntMap }
 import scala.collection.mutable
 
@@ -13,17 +13,21 @@ import scala.collection.mutable
   * whether a remembered one still stands. Units find their way by it for the same reason (`MovementPhase`).
   */
 object PlayerKnowledge:
-  /** `GameState.dynamicBlocked`, but with the enemy buildings in the fog of war as `player` remembers them. */
+  /** The tiles under the buildings that `player` knows of. */
   def blockedTiles(state: GameState, map: StaticMap, player: PlayerId): BitSet =
-    val hidden: Vector[EntityBase] = state.entities.valuesIterator.filter(isHiddenBuilding(state, player, _)).toVector
-    val remembered: IntMap[RememberedBuilding] = buildingsInFog(state, player)
-    if hidden.isEmpty && remembered.isEmpty then state.dynamicBlocked
-    else
-      val blocked: mutable.BitSet = mutable.BitSet.fromBitMaskNoCopy(state.dynamicBlocked.toBitMask)
-      hidden.foreach(foreachTile(_, map)(blocked -= _))
-      remembered.valuesIterator.foreach(building => foreachTile(building.base, map)(blocked += _))
-      BitSet.fromBitMaskNoCopy(blocked.toBitMask)
+    val blocked: mutable.BitSet = new mutable.BitSet(map.width * map.height)
+    knownBuildings(state, player).foreach(foreachTile(_, map)(blocked += _))
+    BitSet.fromBitMaskNoCopy(blocked.toBitMask)
   end blockedTiles
+
+  /** For each of `tiles` that a building covers as far as `player` knows, the footprint of that building. */
+  def footprintsAt(state: GameState, player: PlayerId, tiles: Vector[TileCoord]): Map[TileCoord, Footprint] =
+    if tiles.isEmpty then Map.empty
+    else
+      val footprints: Vector[Footprint] =
+        knownBuildings(state, player).map(base => Footprint(anchorOf(base), base.spec.footprintTiles)).toVector
+      tiles.flatMap(tile => footprints.find(_.contains(tile)).map(tile -> _)).toMap
+  end footprintsAt
 
   /** The enemy buildings that `player` saw before but does not see now, by entity id. */
   def buildingsInFog(state: GameState, player: PlayerId): IntMap[RememberedBuilding] =
@@ -57,12 +61,14 @@ object PlayerKnowledge:
         .getOrElse(player.value, IntMap.empty)
         .filter: (id, remembered) =>
           state.entities.contains(id) || !isGroundKnown(state, player, vision, remembered.base)
-    state.entities.foreach: (id, base) =>
-      if isEnemyBuilding(player, base) &&
-        (vision.isPositionVisible(base.transform.position) || isTouched(state, player, base))
-      then
-        state.vitals.get(id).foreach: vitals =>
-          memory = memory.updated(id, RememberedBuilding(base, vitals, state.underConstruction.get(id)))
+    state.buildings.foreach: (ownerId, ids) =>
+      if isEnemy(player, PlayerId(ownerId)) then
+        ids.foreach: id =>
+          state.entityOf(id).foreach: base =>
+            if vision.isPositionVisible(base.transform.position) || isTouched(state, player, base) then
+              state.vitals.get(id.value).foreach: vitals =>
+                val construction: Option[ConstructionState] = state.underConstruction.get(id.value)
+                memory = memory.updated(id.value, RememberedBuilding(base, vitals, construction))
     memory
   end updateMemory
 
@@ -116,14 +122,27 @@ object PlayerKnowledge:
     sides.minByOption(distances.distanceAt)
   end nearestSideTile
 
-  private def isEnemyBuilding(player: PlayerId, base: EntityBase): Boolean =
-    base.spec.isBuilding && !base.owner.isNeutral && base.owner != player
-  end isEnemyBuilding
+  /** All buildings that `player` knows of. `rememberedBuildings` also has the enemy buildings in sight, as of the end of
+    * the last tick. Without a fog of war, a player knows of everything.
+    */
+  private def knownBuildings(state: GameState, player: PlayerId): Iterator[EntityBase] =
+    if state.fogOfWar.contains(player.value) then
+      val enemies: Iterator[EntityBase] =
+        state.rememberedBuildings.getOrElse(player.value, IntMap.empty).valuesIterator.map(_.base)
+      standingBuildings(state, ownerId => !isEnemy(player, ownerId)) ++ enemies
+    else standingBuildings(state, _ => true)
+  end knownBuildings
 
-  private def isHiddenBuilding(state: GameState, player: PlayerId, base: EntityBase): Boolean =
-    isEnemyBuilding(player, base) &&
-      state.fogOfWar.get(player.value).exists(!_.isPositionVisible(base.transform.position))
-  end isHiddenBuilding
+  private def standingBuildings(state: GameState, isIncluded: PlayerId => Boolean): Iterator[EntityBase] =
+    for
+      (ownerId, ids) <- state.buildings.iterator
+      if isIncluded(PlayerId(ownerId))
+      id <- ids.iterator
+      base <- state.entityOf(id)
+    yield base
+  end standingBuildings
+
+  private def isEnemy(player: PlayerId, owner: PlayerId): Boolean = !owner.isNeutral && owner != player
 
   private def isGroundKnown(state: GameState, player: PlayerId, vision: VisionGrid, building: EntityBase): Boolean =
     val anchor: TileCoord = anchorOf(building)

@@ -2,7 +2,7 @@ package bluesky.core.scenario
 
 import bluesky.core.math.Vec2
 import bluesky.core.model.*
-import bluesky.core.sim.{ Placement, Simulation, StateHash }
+import bluesky.core.sim.{ GameEvent, Placement, Simulation, StateHash }
 import munit.FunSuite
 
 final class ScenarioRegistrySuite extends FunSuite:
@@ -67,6 +67,18 @@ final class ScenarioRegistrySuite extends FunSuite:
         assertEquals(targets(initial), Vector.fill(4)(middlePatch))
         val (later, _) = Simulation.runScript(initial, Skirmish80x56.rules, Map.empty, 40L)
         assert(targets(later).distinct.size > 1, s"Workers did not fan out: ${targets(later)}")
+
+  test("both Skirmish80x56 players mine about the same amount, although their minerals are on opposite sides"):
+    val initial: GameState = Skirmish80x56.buildInitialState(SampleSeed)
+    val (_, events) = Simulation.runScript(initial, Skirmish80x56.rules, Map.empty, 2400L)
+    def mined(player: PlayerId): Int =
+      events
+        .collect { case GameEvent.ResourcesDeposited(owner, _, amount) if owner == player => amount }
+        .sum
+    end mined
+    val west: Int = mined(Skirmish80x56.Player1)
+    val east: Int = mined(Skirmish80x56.Player2)
+    assert(west > 0 && math.abs(west - east) * 20 <= west, s"Player 1 mined $west, player 2 mined $east")
 
   test("a refinery fits on every Skirmish80x56 geyser"):
     val initial: GameState = Skirmish80x56.buildInitialState(SampleSeed)

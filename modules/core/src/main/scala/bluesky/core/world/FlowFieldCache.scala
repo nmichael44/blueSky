@@ -6,7 +6,9 @@ import scala.collection.immutable.{ BitSet, IntMap }
   *
   * All entries avoid the same `blocked` tiles, so they are only valid while the player knows of exactly these
   * (`forBlocked`). Bounded to `MaxEntries` with deterministic eviction of oldest inactive entries.
-  * Excluded from `StateHash` because every cached entry is a pure function of `(StaticMap, blocked, goal)`.
+  * An entry also depends on the building that covers its goal (`FlowField.building`), so callers have to check that it
+  * is still the same one. Excluded from `StateHash` because every cached entry is a pure function of
+  * `(StaticMap, blocked, goal, building)`.
   */
 final case class FlowFieldCache(
   blocked: BitSet,

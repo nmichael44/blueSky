@@ -175,6 +175,11 @@ final class PathingPropertySuite extends ScalaCheckSuite:
       chaos(seed, 200, dropCaches = false): (_, next) =>
         val state: GameState = next.state
         val map: StaticMap = next.rules.map
+        val standing: Map[Int, Vector[EntityId]] =
+          state.entities.toVector
+            .filter((_, base) => base.spec.isBuilding)
+            .groupMap((_, base) => base.owner.value)((id, _) => EntityId(id))
+        assertEquals(state.buildings.toMap, standing, s"seed $seed: the listed buildings")
         Vector(player1, player2).foreach: player =>
           val vision: VisionGrid = state.fogOfWar(player.value)
           val memory: IntMap[RememberedBuilding] = state.rememberedBuildings(player.value)
