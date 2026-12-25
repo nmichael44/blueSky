@@ -245,12 +245,19 @@ object FlowField:
     def enqueueSides(footprint: Footprint): Unit =
       val left: Int = footprint.anchor.x
       val top: Int = footprint.anchor.y
+      val size: Int = footprint.size
+      val northY: Int = top - 1
+      val eastX: Int = left + size
+      val southY: Int = top + size
+      val westX: Int = left - 1
       var i: Int = 0
-      while i < footprint.size do
-        enqueueSeed(left + i, top - 1)
-        enqueueSeed(left + footprint.size, top + i)
-        enqueueSeed(left + i, top + footprint.size)
-        enqueueSeed(left - 1, top + i)
+      while i < size do
+        val x: Int = left + i
+        val y: Int = top + i
+        enqueueSeed(x, northY)
+        enqueueSeed(eastX, y)
+        enqueueSeed(x, southY)
+        enqueueSeed(westX, y)
         i += 1
     end enqueueSides
 
