@@ -19,6 +19,7 @@ final class MovementSuite extends FunSuite:
   private inline val WallNavTicks = 220L
   private inline val ClumpCount = 30
   private inline val ClumpSpreadTicks = 40L
+  private inline val PileSettleTicks = 200L
   private inline val ArrivalTolerance = 1
   private inline val FastStepOffsetNum = 3L
   private inline val FastStepOffsetDen = 8L
@@ -29,6 +30,8 @@ final class MovementSuite extends FunSuite:
   private val groundKind: UnitKindId = UnitKindId(1)
   private val airKind: UnitKindId = UnitKindId(2)
   private val fastKind: UnitKindId = UnitKindId(3)
+  // Twice the radius of the units, less a little, because the push fades out as they get there.
+  private val SettledDistance: Fixed = Fixed.fromRatio(74L, 100L)
 
   private val walledMap: StaticMap =
     StaticMap.fromBuilder(MapSize, MapSize): (x, y) =>
@@ -175,10 +178,56 @@ final class MovementSuite extends FunSuite:
 
     val (finalState, _) = Simulation.runScript(freshState, rules, Map(Tick.Zero -> spawnCmds), ClumpSpreadTicks)
     val distinctPositions: Int = finalState.entities.values.map(_.transform.position).toSet.size
-    assert(distinctPositions > 1, "Expected overlapping units to separate into distinct positions")
+    assertEquals(distinctPositions, ClumpCount, "Expected all overlapping units to separate")
     finalState.entities.values.foreach: base =>
       val tile: TileCoord = walledMap.worldToTile(base.transform.position)
       assert(walledMap.isWalkable(tile), s"Unit pushed into blocked tile $tile")
+
+  /** Spawns one unit for each of the first ids: at the given position, or out of the way if there is none. */
+  private def spawnInIdOrder(kind: UnitKindId, positions: Vector[Option[Vec2]]): Vector[PlayerCommand] =
+    positions.zipWithIndex.map: (position, i) =>
+      val outOfTheWay: Vec2 = Vec2.fromInts(10 + i % 9, 2 + i / 9)
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(kind, position.getOrElse(outOfTheWay)))
+  end spawnInIdOrder
+
+  /** Asserts that the units at `at` have moved apart, but not wandered off. */
+  private def assertSettledAround(at: Vec2, state: GameState, ids: Vector[EntityId], clue: String): Unit =
+    val positions: Vector[Vec2] = ids.map(id => state.entityOf(id).get.transform.position)
+    positions.combinations(2).foreach: pair =>
+      val distance: Fixed = pair(0).distanceTo(pair(1))
+      assert(distance >= SettledDistance, s"$clue: only $distance apart")
+    positions.foreach(pos => assert(pos.distanceTo(at) <= Fixed.fromInt(2), s"$clue: wandered off to $pos"))
+  end assertSettledAround
+
+  test("two idle units on the same spot, or too close to measure, move apart whatever their ids"):
+    val at: Vec2 = Vec2.fromInts(4, 10)
+    for
+      kind <- Vector(groundKind, airKind)
+      (dx, dy) <- Vector((0L, 0L), (1L, 0L), (0L, -250L), (3L, 4L), (255L, 255L), (256L, 0L))
+      skippedIds <- 0 to 3
+      idsBetween <- 0 to 3
+    do
+      val near: Vec2 = at + Vec2(Fixed.fromRaw(dx), Fixed.fromRaw(dy))
+      val positions: Vector[Option[Vec2]] =
+        Vector.fill(skippedIds)(None) ++ Vector(Some(at)) ++ Vector.fill(idsBetween)(None) :+ Some(near)
+      val first: EntityId = EntityId(EntityId.First.value + skippedIds)
+      val second: EntityId = EntityId(first.value + idsBetween + 1)
+
+      val script: Map[Tick, Vector[PlayerCommand]] = Map(Tick.Zero -> spawnInIdOrder(kind, positions))
+      val (finalState, _) = Simulation.runScript(freshState, rules, script, ClumpSpreadTicks)
+      assertSettledAround(at, finalState, Vector(first, second), s"$kind, offset ($dx, $dy), ids $first and $second")
+
+  test("a pile of idle units separates even if all of them are pushed along the same line"):
+    val at: Vec2 = Vec2.fromInts(4, 10)
+    // Units whose ids agree in bit 1 push each other along one diagonal only.
+    val isInPile: Int => Boolean = i => ((EntityId.First.value + i) & 2) == 0
+    val positions: Vector[Option[Vec2]] = Vector.tabulate(16)(i => Option.when(isInPile(i))(at))
+    val pile: Vector[EntityId] =
+      positions.indices.toVector.filter(isInPile).map(i => EntityId(EntityId.First.value + i))
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(Tick.Zero -> spawnInIdOrder(groundKind, positions))
+    val (finalState, _) = Simulation.runScript(freshState, rules, script, PileSettleTicks)
+    assertSettledAround(at, finalState, pile, s"pile of ${pile.size}")
 
   test("fast unit clamps final step to exact remaining distance without overshooting"):
     val start: Vec2 = Vec2.fromInts(3, 3)

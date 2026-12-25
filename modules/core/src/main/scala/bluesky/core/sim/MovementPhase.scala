@@ -59,7 +59,6 @@ object MovementPhase:
   private inline val SeparationMarginDen = 8L
   private inline val ClearanceMarginNum = 1L
   private inline val ClearanceMarginDen = 16L
-  private inline val ParityBitX = 1
   private inline val ParityBitY = 2
 
   private val ArrivalThreshold: Fixed = Fixed.fromRatio(ArrivalThresholdNum, ArrivalThresholdDen)
@@ -69,7 +68,10 @@ object MovementPhase:
   private val WorkSpeedScale: Fixed = Fixed.fromRatio(WorkSpeedScaleNum, WorkSpeedScaleDen)
   private val SeparationMargin: Fixed = Fixed.fromRatio(SeparationMarginNum, SeparationMarginDen)
   private val ClearanceMargin: Fixed = Fixed.fromRatio(ClearanceMarginNum, ClearanceMarginDen)
-  private val OverlapNudgeUnit: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
+  private val OverlapNudgeSouthEast: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
+  private val OverlapNudgeNorthEast: Vec2 = Vec2(OverlapNudgeSouthEast.x, -OverlapNudgeSouthEast.y)
+  private val OverlapNudgeNorthWest: Vec2 = -OverlapNudgeSouthEast
+  private val OverlapNudgeSouthWest: Vec2 = -OverlapNudgeNorthEast
 
   /** Collects the distinct destination tiles of each player's moving ground units, in deterministic `(y, x)` order. */
   def collectGoals(state: GameState, rules: GameRules): IntMap[Vector[TileCoord]] =
@@ -536,27 +538,31 @@ object MovementPhase:
         if distSq < minDist.squared then
           val sameLayer: Boolean = !otherBase.spec.isResource && otherBase.spec.layer == selfLayer
           if sameLayer then
-            val diffX: Fixed = selfPos.x - otherBase.transform.position.x
-            val diffY: Fixed = selfPos.y - otherBase.transform.position.y
-            val dist: Fixed = distSq.sqrt
-            val overlapRatio: Fixed = (minDist - dist) / minDist
-            if diffX.isZero && diffY.isZero then
+            if distSq.isZero then
+              // Also true for units up to 255 raw units apart on each axis, whose squared distance rounds to 0.
               val pushDir: Vec2 = deterministicOverlapNudge(selfId, otherId)
-              forceX = forceX + (pushDir.x * overlapRatio)
-              forceY = forceY + (pushDir.y * overlapRatio)
-            else if !dist.isZero then
+              forceX = forceX + pushDir.x
+              forceY = forceY + pushDir.y
+            else
+              val diffX: Fixed = selfPos.x - otherBase.transform.position.x
+              val diffY: Fixed = selfPos.y - otherBase.transform.position.y
+              val dist: Fixed = distSq.sqrt
+              val overlapRatio: Fixed = (minDist - dist) / minDist
               forceX = forceX + ((diffX / dist) * overlapRatio)
               forceY = forceY + ((diffY / dist) * overlapRatio)
 
     Vec2(forceX, forceY)
   end computeSeparation
 
-  /** Deterministic tie-breaker when two units occupy the exact same coordinate (no RNG contention). */
+  /** Which way to push a unit away from another one that is on the same spot, or too close to tell the direction.
+    *
+    * The two units of a pair always get opposite directions. Otherwise they would move on together.
+    */
   private def deterministicOverlapNudge(selfId: Int, otherId: Int): Vec2 =
-    val baseX: Fixed = if selfId < otherId then -OverlapNudgeUnit.x else OverlapNudgeUnit.x
-    val dx: Fixed = if (selfId & ParityBitX) == 0 then baseX else -baseX
-    val dy: Fixed = if (selfId & ParityBitY) == 0 then OverlapNudgeUnit.y else -OverlapNudgeUnit.y
-    Vec2(dx, dy)
+    val isSameParity: Boolean = ((selfId ^ otherId) & ParityBitY) == 0
+    if selfId < otherId then if isSameParity then OverlapNudgeNorthWest else OverlapNudgeSouthWest
+    else if isSameParity then OverlapNudgeSouthEast
+    else OverlapNudgeNorthEast
   end deterministicOverlapNudge
 
   private def resolveMove(
