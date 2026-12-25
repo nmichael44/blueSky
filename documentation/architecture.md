@@ -206,6 +206,7 @@ type Phase = (GameState, GameRules) => (Vector[WorldDelta], Vector[GameEvent])
 
 ### 6.3 Pathfinding & Steering (Flow Fields + Boids Separation)
 - **Flow Fields (`FlowField`):** A single SPFA/BFS outward from `goalTile` (using referentially transparent local `Array`s frozen to `IArray`) computes downhill directions around static walls and the buildings the unit's player knows of:
+  - Records the direction of a tile whenever the search finds a shorter way to it, so no second pass over the map is needed and every direction is the first step of a shortest way.
   - Precomputes a flat `IArray[Boolean]` passability mask once per tick (`buildPassabilityMask`, shared across parallel cache-miss computations) to eliminate per-neighbor `BitSet.contains` lookups.
   - Stores compact `IArray[Byte]` direction indices (`-1` or `0..7` into the 8-neighbor vector table) rather than per-tile `Vec2` object references.
   - **Goals inside a building:** The field starts from all free tiles along the four sides of the building's `Footprint`, so units go to the side nearest to them, whatever the size of the building. All workers returning to a base share this one field. Any other blocked goal (a cliff, or a building without a free side) is approached from the nearest ring of free tiles around the goal tile.

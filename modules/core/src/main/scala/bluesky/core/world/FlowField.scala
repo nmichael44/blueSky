@@ -37,7 +37,7 @@ final class FlowField private (
     else Vec2.Zero
   end directionAt
 
-  /** Returns the lowest-cost neighbor tile from `coord`, or `None` at the goal or unreachable tiles. */
+  /** Returns the next tile on a shortest way from `coord`, or `None` at the goal or unreachable tiles. */
   def nextTileFrom(coord: TileCoord): Option[TileCoord] =
     if inBounds(coord) then
       val dirIdx: Int = dirIndices(indexOf(coord)).toInt
@@ -148,6 +148,7 @@ object FlowField:
     val width: Int = map.width
     val height: Int = map.height
     val totalTiles: Int = width * height
+    require(passable.length == totalTiles, s"Mask has ${passable.length} tiles, but the map is ${width}x$height")
     val dist: Array[Int] = new Array[Int](totalTiles)
     val dirIdx: Array[Byte] = new Array[Byte](totalTiles)
     Arrays.fill(dist, UnreachableCost)
@@ -160,59 +161,20 @@ object FlowField:
       val queue: Array[Int] = new Array[Int](queueCap)
       val inQueue: Array[Boolean] = new Array[Boolean](totalTiles)
       var head: Int = 0
-      var tail: Int = 0
+      var tail: Int = enqueueSeeds(map, passable, goal, building, dist, queue)
 
-      def enqueueSeed(tx: Int, ty: Int): Unit =
-        if tx >= 0 && tx < width && ty >= 0 && ty < height then
-          val idx: Int = ty * width + tx
-          if passable(idx) && dist(idx) == UnreachableCost then
-            dist(idx) = GoalCost
-            queue(tail) = idx
-            tail += 1
-            if tail == queueCap then tail = 0
-            inQueue(idx) = true
-      end enqueueSeed
-
-      // Leaves out the tiles that only touch a corner: a worker in the middle of one is too far away to deliver.
-      def enqueueSides(footprint: Footprint): Unit =
-        val left: Int = footprint.anchor.x
-        val top: Int = footprint.anchor.y
-        var i: Int = 0
-        while i < footprint.size do
-          enqueueSeed(left + i, top - 1)
-          enqueueSeed(left + footprint.size, top + i)
-          enqueueSeed(left + i, top + footprint.size)
-          enqueueSeed(left - 1, top + i)
-          i += 1
-      end enqueueSides
-
-      def relaxNeighbor(nIdx: Int, candidateDist: Int): Unit =
+      // `dirBack` leads from the neighbor to the current tile. The last one written belongs to the shortest way.
+      // `inline`, because `tail` would become an `IntRef` object on the heap if a real method changed it.
+      inline def relaxNeighbor(nIdx: Int, candidateDist: Int, dirBack: Int): Unit =
         if candidateDist < dist(nIdx) then
           dist(nIdx) = candidateDist
+          dirIdx(nIdx) = dirBack.toByte
           if !inQueue(nIdx) then
             queue(tail) = nIdx
             tail += 1
             if tail == queueCap then tail = 0
             inQueue(nIdx) = true
       end relaxNeighbor
-
-      val goalIdx: Int = goal.y * width + goal.x
-      if passable(goalIdx) then
-        enqueueSeed(goal.x, goal.y)
-      else
-        building.foreach(enqueueSides)
-        // Not a building (e.g. a cliff), or one without a free side: seed from the nearest passable ring around `goal`.
-        var ring: Int = 1
-        while head == tail && ring <= MaxGoalSeedRing do
-          var dy: Int = -ring
-          while dy <= ring do
-            var dx: Int = -ring
-            while dx <= ring do
-              if math.abs(dx) == ring || math.abs(dy) == ring then
-                enqueueSeed(goal.x + dx, goal.y + dy)
-              dx += 1
-            dy += 1
-          ring += 1
 
       while head != tail do
         val currentIdx: Int = queue(head)
@@ -237,81 +199,14 @@ object FlowField:
         val passW: Boolean = cx > 0 && passable(nIdxW)
 
         // Deterministic relaxation order: N, E, S, W, NE, SE, SW, NW
-        if passN then relaxNeighbor(nIdxN, orthoDist)
-        if passE then relaxNeighbor(nIdxE, orthoDist)
-        if passS then relaxNeighbor(nIdxS, orthoDist)
-        if passW then relaxNeighbor(nIdxW, orthoDist)
-        if passE && passN && passable(nIdxN + 1) then relaxNeighbor(nIdxN + 1, diagDist)
-        if passE && passS && passable(nIdxS + 1) then relaxNeighbor(nIdxS + 1, diagDist)
-        if passW && passS && passable(nIdxS - 1) then relaxNeighbor(nIdxS - 1, diagDist)
-        if passW && passN && passable(nIdxN - 1) then relaxNeighbor(nIdxN - 1, diagDist)
-
-      // Build compact direction indices pointing to lowest-cost reachable neighbor
-      var y: Int = 0
-      while y < height do
-        val rowBase: Int = y * width
-        var x: Int = 0
-        while x < width do
-          val idx: Int = rowBase + x
-          val myDist: Int = dist(idx)
-          if myDist > GoalCost && myDist < UnreachableCost then
-            var bestDist: Int = myDist
-            var bestDir: Int = NoDirection.toInt
-
-            val nIdxN: Int = idx - width
-            val nIdxE: Int = idx + 1
-            val nIdxS: Int = idx + width
-            val nIdxW: Int = idx - 1
-
-            val passN: Boolean = y > 0 && passable(nIdxN)
-            val passE: Boolean = x < lastX && passable(nIdxE)
-            val passS: Boolean = y < lastY && passable(nIdxS)
-            val passW: Boolean = x > 0 && passable(nIdxW)
-
-            if passN then
-              val d: Int = dist(nIdxN)
-              if d < bestDist then
-                bestDist = d
-                bestDir = DirNorth
-            if passE then
-              val d: Int = dist(nIdxE)
-              if d < bestDist then
-                bestDist = d
-                bestDir = DirEast
-            if passS then
-              val d: Int = dist(nIdxS)
-              if d < bestDist then
-                bestDist = d
-                bestDir = DirSouth
-            if passW then
-              val d: Int = dist(nIdxW)
-              if d < bestDist then
-                bestDist = d
-                bestDir = DirWest
-            if passE && passN && passable(nIdxN + 1) then
-              val d: Int = dist(nIdxN + 1)
-              if d < bestDist then
-                bestDist = d
-                bestDir = DirNorthEast
-            if passE && passS && passable(nIdxS + 1) then
-              val d: Int = dist(nIdxS + 1)
-              if d < bestDist then
-                bestDist = d
-                bestDir = DirSouthEast
-            if passW && passS && passable(nIdxS - 1) then
-              val d: Int = dist(nIdxS - 1)
-              if d < bestDist then
-                bestDist = d
-                bestDir = DirSouthWest
-            if passW && passN && passable(nIdxN - 1) then
-              val d: Int = dist(nIdxN - 1)
-              if d < bestDist then
-                bestDist = d
-                bestDir = DirNorthWest
-
-            dirIdx(idx) = bestDir.toByte
-          x += 1
-        y += 1
+        if passN then relaxNeighbor(nIdxN, orthoDist, DirSouth)
+        if passE then relaxNeighbor(nIdxE, orthoDist, DirWest)
+        if passS then relaxNeighbor(nIdxS, orthoDist, DirNorth)
+        if passW then relaxNeighbor(nIdxW, orthoDist, DirEast)
+        if passE && passN && passable(nIdxN + 1) then relaxNeighbor(nIdxN + 1, diagDist, DirSouthWest)
+        if passE && passS && passable(nIdxS + 1) then relaxNeighbor(nIdxS + 1, diagDist, DirNorthWest)
+        if passW && passS && passable(nIdxS - 1) then relaxNeighbor(nIdxS - 1, diagDist, DirNorthEast)
+        if passW && passN && passable(nIdxN - 1) then relaxNeighbor(nIdxN - 1, diagDist, DirSouthEast)
 
     FlowField(
       width = width,
@@ -323,4 +218,55 @@ object FlowField:
     )
   end computeWithMask
 
+  /** Puts the tiles where the way ends at the start of `queue`, with distance 0 in `dist`, and returns their number. */
+  private def enqueueSeeds(
+    map: StaticMap,
+    passable: IArray[Boolean],
+    goal: TileCoord,
+    building: Option[Footprint],
+    dist: Array[Int],
+    queue: Array[Int],
+  ): Int =
+    var count: Int = 0
+
+    def enqueueSeed(tx: Int, ty: Int): Unit =
+      if map.inBounds(tx, ty) then
+        val idx: Int = map.indexOf(tx, ty)
+        if passable(idx) && dist(idx) == UnreachableCost then
+          dist(idx) = GoalCost
+          queue(count) = idx
+          count += 1
+    end enqueueSeed
+
+    // Leaves out the tiles that only touch a corner: a worker in the middle of one is too far away to deliver.
+    def enqueueSides(footprint: Footprint): Unit =
+      val left: Int = footprint.anchor.x
+      val top: Int = footprint.anchor.y
+      var i: Int = 0
+      while i < footprint.size do
+        enqueueSeed(left + i, top - 1)
+        enqueueSeed(left + footprint.size, top + i)
+        enqueueSeed(left + i, top + footprint.size)
+        enqueueSeed(left - 1, top + i)
+        i += 1
+    end enqueueSides
+
+    if passable(map.indexOf(goal.x, goal.y)) then
+      enqueueSeed(goal.x, goal.y)
+    else
+      building.foreach(enqueueSides)
+      // Not a building (e.g. a cliff), or one without a free side: seed from the nearest passable ring around `goal`.
+      var ring: Int = 1
+      while count == 0 && ring <= MaxGoalSeedRing do
+        var dy: Int = -ring
+        while dy <= ring do
+          var dx: Int = -ring
+          while dx <= ring do
+            if math.abs(dx) == ring || math.abs(dy) == ring then
+              enqueueSeed(goal.x + dx, goal.y + dy)
+            dx += 1
+          dy += 1
+        ring += 1
+    count
+  end enqueueSeeds
 end FlowField

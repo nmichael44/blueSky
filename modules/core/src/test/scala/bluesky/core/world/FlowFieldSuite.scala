@@ -4,10 +4,11 @@ import bluesky.core.math.Vec2
 import bluesky.core.model.*
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.sim.*
-import munit.FunSuite
+import munit.ScalaCheckSuite
+import org.scalacheck.{ Gen, Prop }
 import scala.collection.immutable.{ BitSet, IntMap }
 
-final class FlowFieldSuite extends FunSuite:
+final class FlowFieldSuite extends ScalaCheckSuite:
 
   private inline val GridSize = 12
   private inline val WallColumn = 5
@@ -119,6 +120,54 @@ final class FlowFieldSuite extends FunSuite:
     val sides: Vector[TileCoord] =
       Vector(4, 5).flatMap(i => Vector(TileCoord(3, i), TileCoord(6, i), TileCoord(i, 3), TileCoord(i, 6)))
     assert(fieldInto(building, TileCoord(5, 5), sides).isReachable(TileCoord(StartX, StartY)))
+
+  private val tiles: Gen[TileCoord] =
+    Gen.zip(Gen.choose(0, GridSize - 1), Gen.choose(0, GridSize - 1)).map((x, y) => TileCoord(x, y))
+
+  /** The tiles one step from `from` with the cost of the step. A diagonal one needs both tiles beside it to be free. */
+  private def stepsFrom(from: TileCoord, isFree: TileCoord => Boolean): Vector[(TileCoord, Int)] =
+    for
+      dy <- Vector(-1, 0, 1)
+      dx <- Vector(-1, 0, 1)
+      if dx != 0 || dy != 0
+      to = TileCoord(from.x + dx, from.y + dy)
+      if isFree(to) && isFree(TileCoord(to.x, from.y)) && isFree(TileCoord(from.x, to.y))
+    yield (to, if dx != 0 && dy != 0 then 14 else 10)
+  end stepsFrom
+
+  property("every direction is the first step of a shortest way, however many obstacles there are"):
+    Prop.forAll(tiles, Gen.choose(0, 60).flatMap(Gen.listOfN(_, tiles))): (goal, obstacles) =>
+      val blocked: Set[TileCoord] = obstacles.toSet - goal
+      val field: FlowField =
+        FlowField.compute(openMap, BitSet.fromSpecific(blocked.map(tile => openMap.indexOf(tile.x, tile.y))), goal)
+      def isFree(tile: TileCoord): Boolean = openMap.inBounds(tile) && !blocked.contains(tile)
+
+      assertEquals(field.distanceAt(goal), 0)
+      assertEquals(field.nextTileFrom(goal), None)
+      for
+        y <- 0 until GridSize
+        x <- 0 until GridSize
+        tile = TileCoord(x, y)
+        if tile != goal
+      do
+        val ways: Vector[(TileCoord, Int)] =
+          if isFree(tile) then
+            stepsFrom(tile, isFree).collect:
+              case (next, cost) if field.isReachable(next) => (next, field.distanceAt(next) + cost)
+          else Vector.empty
+        assertEquals(field.isReachable(tile), ways.nonEmpty, s"$tile")
+        field.nextTileFrom(tile) match
+          case Some(next) =>
+            assertEquals(field.distanceAt(tile), ways.map(_._2).min, s"$tile")
+            assert(ways.contains((next, field.distanceAt(tile))), s"$tile leads to $next, which is a detour")
+          case None =>
+            assert(ways.isEmpty, s"$tile has a way to the goal, but no direction")
+      Prop.passed
+
+  test("a passability mask of another size than the map is refused"):
+    val mask: IArray[Boolean] = FlowField.buildPassabilityMask(StaticMap.open(GridSize, GridSize + 1), BitSet.empty)
+    intercept[IllegalArgumentException]:
+      FlowField.computeWithMask(openMap, mask, TileCoord(GoalX, GoalY), None)
 
   test("FlowFieldCache keeps its entries for the same blocked tiles and drops them for any others"):
     val goal: TileCoord = TileCoord(GoalX, GoalY)
