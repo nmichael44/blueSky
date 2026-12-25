@@ -15,13 +15,17 @@ object SortedVector:
     * order.
     */
   def fromSorted[A: { Ordering as ord }](values: Vector[A]): SortedVector[A] =
-    var i: Int = 1
-    while i < values.length do
-      require(
-        ord.lteq(values(i - 1), values(i)),
-        s"Expected sorted vector, but element at ${i - 1} (${values(i - 1)}) > element at $i (${values(i)})",
-      )
-      i += 1
+    if values.nonEmpty then
+      var prev: A = values(0)
+      var i: Int = 1
+      while i < values.length do
+        val curr: A = values(i)
+        if !ord.lteq(prev, curr) then
+          throw IllegalArgumentException(
+            s"Expected sorted vector, but element at ${i - 1} ($prev) > element at $i ($curr)",
+          )
+        prev = curr
+        i += 1
     values
   end fromSorted
 
