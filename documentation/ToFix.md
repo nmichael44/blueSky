@@ -400,3 +400,52 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
 - **Keep the sound queue going:** Still call `SoundPlayer.update(muted = true)`, so that nothing old is said when the window comes back.
 - **Short timeout:** About 50 ms, so that `stopRequested` and new events are still handled quickly.
 - **Check by hand:** Minimize and restore, both in a window and in full screen. The zoom and position of the camera stay the same (`Camera.clampedToMap` takes care of this since PR #120), and a match that ends while minimized shows its result afterwards.
+
+## The bot does not defend its Barracks, army and ramp on `Skirmish160x160`
+
+**Problem:** On the 160x160 map (PR #122, the new default) a player can walk up the ramp of the bot's main base and destroy its Barracks and army bit by bit. The bot gives no order to defend them.
+
+**Cause:** `SkirmishBot.decide` only reacts to enemies within `BaseDefenseRadiusTiles` (12) of its Command Base, which was enough for the small map:
+
+| Distance from the Command Base | `Skirmish80x56` | `Skirmish160x160` |
+| :--- | :--- | :--- |
+| Barracks | about 8 tiles | 12.7 tiles |
+| Marines at the start | about 6 to 10 tiles | 15 to 18 tiles |
+| Middle of the ramp | about 14 tiles | about 25 tiles |
+
+Idle units never walk toward an enemy, they only shoot at what is already in range. So without an order only the units closest to the fight take part. Attack waves are also turned off in `Main` for testing (`attackWaveSize = Int.MaxValue`), so the bot never fights in any other way.
+
+**Wanted:** The bot sends its idle army against visible enemies near any of its buildings, not only near a Command Base. This also covers expansions and other maps.
+
+- **How far:** About 16 tiles around each building. The middle of the ramp is 12.7 tiles away from the Barracks, so 12 is just too little.
+- **Several threats:** Decide which one comes first, for example the one nearest to a building.
+- **Afterwards:** The army stays where the fight ended. Check whether it should return to the base.
+- **Where:** `baseThreatOpt` in `SkirmishBot.decide`.
+- **Tests:** An enemy next to the Barracks, but more than 12 tiles away from the Command Base, makes the idle army attack it. An enemy far away from all buildings does not. `SkirmishBotSuite` has no test for defending yet.
+
+## The bot never trains workers on `Skirmish160x160`
+
+**Problem:** The bot's income never grows on the 160x160 map. It only trains workers while it has fewer than `BotConfig.DefaultTargetWorkers` (6), but starts with 8 there. On `Skirmish80x56` it starts with 4.
+
+**Wanted:** The number of workers fits the base. SC2 uses 2 per mineral patch, which would be 16 for the 8 patches of a base on this map, and 10 for the 5 patches on the small one.
+
+- **Suggested:** Count the mineral patches near the bot's own Command Bases instead of using a fixed number.
+- **Supply:** The bot starts with 32 of 40 supply and never builds Supply Depots. With 8 more workers it would be at 40 and could not train any soldiers. So it also has to learn to build depots (see Track 3 in `architecture.md`), or keep some supply for the army until then.
+- **Test to add:** With 8 workers and 8 patches the bot trains another worker, and it stops at the wanted number.
+
+## Joining a room on another map fails with a confusing message
+
+**Problem:** A player who joins with only the room code is refused when the host did not pick the default map. All they see is `Rules hash mismatch: expected ..., got ...` with two long numbers.
+
+**Seen when:** The host starts with `--create --scenario skirmish-80x56`, and the other player with `--join <CODE>`, exactly as the host's own message tells them to. This could not happen while there was only one map (before PR #122).
+
+**Cause:** `Main.runNetworkedJoin` takes the map from the joining player's own `--scenario`, or else the default one, and sends its `rulesHash` in `ClientMessage.Hello`, before the room is known. `RoomManager.joinRoomState` then compares it with the one of the room.
+
+**Quick fix:**
+
+- The host's message in `Main.runNetworkedHost` shows the whole command, with `--scenario` if the map is not the default one.
+- The error of the server names the map of the room (`Room.scenarioId`), so that the player knows what to add.
+
+**Better:** The joining player needs no `--scenario` at all. The server tells the client the map of the room, the client looks it up in `ScenarioRegistry` and only then sends its `rulesHash`. The check itself has to stay, because it finds players with different versions of the game. A map that the client does not know needs its own message.
+
+**Tests to add:** Joining a room on a map that is not the default one works, or for the quick fix, the error names the map. A client with really different rules is still refused.
