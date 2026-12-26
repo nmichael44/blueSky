@@ -484,3 +484,20 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 **Tests to add:**
 - Ground units path around a bare geyser and cannot walk through or stop inside its 3×3 footprint.
 - A Refinery can still be placed and built on a bare geyser, and destroying or cancelling the Refinery keeps the geyser impassable.
+
+## Marines slide with rigid legs while moving
+
+**Problem:** When Marines move, their legs stay frozen in their static braced stance. This looks unnatural — especially when walking horizontally or vertically across tiles, where they appear to glide or fly instead of running.
+
+**Cause:** `tools/assets/marine.py` exports a single static pose (`marine.glb`), and the 3D model pipeline (`ModelMesh`, `GlModelRenderer`, `model.vert`) currently only supports a single vertical-axis `yawWeight` (used for turning the Command Base radar or a tank turret) — there is no walk-cycle or limb animation when a unit has non-zero velocity.
+
+**Wanted:** Animate Marine legs (and a subtle stride bob / torso sway) while moving, returning smoothly to the braced stance when stopped:
+
+- **Lightweight option (fits the existing instanced renderer):** Tag left-leg and right-leg vertices in `tools/assets/marine.py` (with hip pivot from `HIP` / `KNEE`), pass per-instance walk phase & speed in `ModelBatches` (zero when idle, advancing with distance travelled or `timeSeconds` while moving, offset by entity id so squads do not march in lockstep), and swing the legs in `model.vert` with a small vertical stride bob.
+- **Full option:** Add skeletal skinning (`JOINTS_0` / `WEIGHTS_0`) to `marine.py`, `ModelMesh`, and `GlModelRenderer`, using the joint positions already defined in `tools/assets/marine.py` (`HIP`, `KNEE`, `ANKLE`, `TOE`, `SHOULDER`, `ELBOW`, `HAND`, `HEAD`), which would also support future infantry models and firing/death animations.
+
+**Where:** `tools/assets/marine.py`, `ModelMesh`, `ModelBatches`, `BattlefieldPacker.packUnits`, `GlModelRenderer`, and `modules/renderer-gl/src/main/resources/shaders/model.vert`.
+
+**Tests to add:**
+- `ModelLoadingSuite`: verifies the exported `marine.glb` carries the expected animation/part weights (or skinning data) and parses cleanly.
+- `InstanceBatchAndPackerSuite`: verifies moving Marines pack a non-zero walk amplitude/phase while stationary Marines pack zero.
