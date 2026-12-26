@@ -2299,5 +2299,44 @@
       "visionGrid": 0.0937,
       "total": 1.5076
     }
+  },
+  {
+    "sha": "528109d5e321fb7e31f167d393ab2e50945a1bf1",
+    "shortSha": "528109d",
+    "date": "2026-12-26T14:48:33+02:00",
+    "message": "feat(core): add 160x160 SC2-scale 1v1 map and set as default scenario (#122)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "8795555792861625083",
+    "sequential": {
+      "avgMs": 2.0233,
+      "p50Ms": 1.858,
+      "p95Ms": 3.1107,
+      "p99Ms": 5.665,
+      "maxMs": 5.9611
+    },
+    "parallel": {
+      "avgMs": 1.6168,
+      "p50Ms": 1.3956,
+      "p95Ms": 3.1925,
+      "p99Ms": 3.6453,
+      "maxMs": 4.6552
+    },
+    "phasesMs": {
+      "command": 0.0268,
+      "economy": 0.0665,
+      "flowFields": 0.2056,
+      "movement": 1.5286,
+      "combat": 0.1223,
+      "resolution": 0.0107,
+      "spatialGrid": 0.0333,
+      "visionGrid": 0.1281,
+      "total": 2.122
+    }
   }
 ]
