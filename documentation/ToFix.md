@@ -501,3 +501,26 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 **Tests to add:**
 - `ModelLoadingSuite`: verifies the exported `marine.glb` carries the expected animation/part weights (or skinning data) and parses cleanly.
 - `InstanceBatchAndPackerSuite`: verifies moving Marines pack a non-zero walk amplitude/phase while stationary Marines pack zero.
+
+## Workers stay outside the Refinery while extracting gas, and carried gas is barely visible
+
+**Problem:**
+1. While extracting gas, a worker stands visibly outside the Refinery instead of entering it and reappearing when it finishes extracting (like SC2).
+2. While carrying gas back to the Command Base, the miniature gas model on the worker's rear tray is too small and barely visible compared to carried minerals.
+
+**Cause:**
+1. `EconomyPhase` leaves the worker at its arrival spot outside the Refinery wall during `HarvestStage.Gathering`, and `BattlefieldPacker.packUnits`, `CombatPhase`, `MovementPhase`, and `WorldPicking` treat it identically to any worker on the ground.
+2. `BattlefieldPacker` draws carried gas with `GasCargoScale = 0.17f` (smaller than `MineralCargoScale = 0.24f`), reusing the `gas_geyser` model at `CargoHeight = 0.24f`, which blends into the worker's rear tray.
+
+**Wanted:**
+1. **Worker enters Refinery during gas extraction:**
+   - When a worker claims a Refinery (`HarvestStage.Gathering` on a `ResourceKind.Gas` node), hide it inside the Refinery until extraction finishes, then have it reappear at the Refinery edge facing the dropoff ready to return cargo (and immediately eject it if the Refinery is destroyed or cancelled, or if the player cancels/redirects it — or keep it inside until done, matching SC2).
+   - While inside: skip rendering (`BattlefieldPacker`), selection picking (`WorldPicking`), unit separation (`MovementPhase`), and enemy targeting/splash (`CombatPhase`), while keeping it counted in `WorkerSaturation` (`3/3`) and supply.
+2. **More visible carried gas:**
+   - Enlarge `GasCargoScale` in `BattlefieldPacker` (and raise `CargoHeight` slightly if needed, or add a distinct glowing green gas-canister mesh in `tools/assets`) so carried gas is immediately recognizable at normal zoom.
+
+**Where:** `BattlefieldPacker` (`packUnits`, `packCargo`, `GasCargoScale`), `EconomyPhase`, `MovementPhase`, `CombatPhase`, and `WorldPicking`.
+
+**Tests to add:**
+- `InstanceBatchAndPackerSuite`: a worker in `HarvestStage.Gathering` on gas is omitted from packed unit models, and reappears in `HarvestStage.ReturningToDropoff` with cargo.
+- `EconomySuite` / `CombatAndVisionSuite`: a worker inside a Refinery cannot be targeted while extracting, reappears when done or if the Refinery is destroyed, and still counts toward `WorkerSaturation`.
