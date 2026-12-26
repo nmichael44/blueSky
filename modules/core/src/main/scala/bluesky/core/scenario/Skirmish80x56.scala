@@ -33,8 +33,8 @@ object Skirmish80x56 extends Scenario:
   private inline val MineralPatchAmount = 1500
   private inline val GasGeyserAmount = 2000
   private inline val MineralPatchCount = 5
-  private inline val P1MineralX = 3
-  private inline val P2MineralX = 77
+  private inline val P1MineralX = 4
+  private inline val P2MineralX = 76
   private inline val FirstMineralY = 24
   private inline val MineralSpacing = 2
   private inline val InitialWorkers = 4
@@ -116,16 +116,16 @@ object Skirmish80x56 extends Scenario:
       spawnResource(ResourceKind.Minerals, P1MineralX, FirstMineralY + i * MineralSpacing, MineralPatchAmount)
 
     val p1Gas: Vector[PlayerCommand] = Vector(
-      spawnGeyser(5, 22),
-      spawnGeyser(5, 33),
+      spawnGeyser(6, 20),
+      spawnGeyser(6, 35),
     )
 
     val p2Minerals: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
       spawnResource(ResourceKind.Minerals, P2MineralX, FirstMineralY + i * MineralSpacing, MineralPatchAmount)
 
     val p2Gas: Vector[PlayerCommand] = Vector(
-      spawnGeyser(74, 22),
-      spawnGeyser(74, 33),
+      spawnGeyser(73, 20),
+      spawnGeyser(73, 35),
     )
 
     val p1Expansions: Vector[PlayerCommand] =

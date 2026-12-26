@@ -59,4 +59,16 @@ final class MinimapSuite extends FunSuite:
 
     assertEquals(Minimap.clipToMap(inner.map((x, y) => (x + 50.0, y)), 10, 10), Vector.empty)
 
+  test("overlapsPanel detects rectangles intersecting the minimap panel and ignores disjoint ones"):
+    val rect: MinimapRect = Minimap.layoutFor(1280.0, 820.0, mapWidth = 160, mapHeight = 160)
+    // Inside panel
+    assert(rect.overlapsPanel(rect.panelX + 10.0, rect.panelY + 10.0, 40.0, 20.0))
+    // Straddling the top edge of the panel
+    assert(rect.overlapsPanel(rect.panelX + 10.0, rect.panelY - 10.0, 40.0, 20.0))
+    // Straddling the right edge of the panel
+    assert(rect.overlapsPanel(rect.panelRight - 5.0, rect.panelY + 10.0, 40.0, 20.0))
+    // Strictly above or to the right of the panel
+    assert(!rect.overlapsPanel(rect.panelX + 10.0, rect.panelY - 25.0, 40.0, 20.0))
+    assert(!rect.overlapsPanel(rect.panelRight + 5.0, rect.panelY + 10.0, 40.0, 20.0))
+
 end MinimapSuite

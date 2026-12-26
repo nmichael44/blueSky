@@ -368,10 +368,10 @@ final class CommandCardSuite extends FunSuite:
     val state: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
     val refinery: UnitSpec = Skirmish80x56.rules.specOf(UnitKinds.Refinery).get
     val barracks: UnitSpec = Skirmish80x56.rules.specOf(UnitKinds.Barracks).get
-    // Player 1's northern geyser is centered on (5.5, 22.5)
-    assertEquals(CommandCard.placementAnchor(state, refinery, 5.5, 22.5), TileCoord(4, 21))
-    assertEquals(CommandCard.placementAnchor(state, refinery, 7.2, 21.1), TileCoord(4, 21))
-    assertEquals(CommandCard.placementAnchor(state, refinery, 15.5, 22.5), TileCoord(14, 21))
-    assertEquals(CommandCard.placementAnchor(state, barracks, 7.2, 21.1), TileCoord(6, 20))
+    // Player 1's northern geyser is centered on (6.5, 20.5)
+    assertEquals(CommandCard.placementAnchor(state, refinery, 6.5, 20.5), TileCoord(5, 19))
+    assertEquals(CommandCard.placementAnchor(state, refinery, 8.2, 19.1), TileCoord(5, 19))
+    assertEquals(CommandCard.placementAnchor(state, refinery, 15.5, 20.5), TileCoord(14, 19))
+    assertEquals(CommandCard.placementAnchor(state, barracks, 8.2, 19.1), TileCoord(7, 18))
 
 end CommandCardSuite

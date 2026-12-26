@@ -3,13 +3,30 @@ package bluesky.ui
 import bluesky.core.math.Fixed
 import bluesky.core.model.{ EntityBase, EntityId, GameState, PlayerId }
 import bluesky.core.world.VisionGrid
-import bluesky.engine.NetworkStatus
+import bluesky.engine.{ NetworkStatus, RenderFrame }
 import scala.annotation.switch
 
 /** Presentation-agnostic world entity picking, coordinate conversion, and HUD formatting helpers. */
 object WorldPicking:
   inline val ClickSelectPaddingTiles = 0.25
+  inline val MinUnitPickRadiusTiles = 0.75
   private inline val FixedScaleDouble = 65536.0
+  private inline val FullInterpolationAlpha = 1.0
+
+  /** Selects the closest friendly entity under screen coordinate `(sx, sy)` at its interpolated drawn position. */
+  def selectSingleAt(
+    sx: Double,
+    sy: Double,
+    camera: Camera,
+    frame: RenderFrame,
+    alpha: Double,
+    player: PlayerId,
+  ): Set[EntityId] =
+    closest(
+      frame.current.entities.iterator.filter((_, base) => base.owner == player),
+      screenDistance(sx, sy, camera, frame, alpha),
+    ).toSet
+  end selectSingleAt
 
   /** Selects the closest friendly entity under screen coordinate `(sx, sy)`, if within its padded radius. */
   def selectSingleAt(
@@ -19,10 +36,10 @@ object WorldPicking:
     state: GameState,
     player: PlayerId,
   ): Set[EntityId] =
-    closest(state.entities.iterator.filter((_, base) => base.owner == player), screenDistance(sx, sy, camera)).toSet
+    selectSingleAt(sx, sy, camera, staticFrame(state), FullInterpolationAlpha, player)
   end selectSingleAt
 
-  /** Selects friendly entities whose projected position is inside screen drag box `(x0, y0)..(x1, y1)`.
+  /** Selects friendly entities whose interpolated projected position is inside screen drag box `(x0, y0)..(x1, y1)`.
     *
     * Testing on screen matters: under perspective, a screen rectangle covers a trapezoid of ground.
     * Follows standard RTS priority: if any mobile units are inside the box, only mobile units are selected;
@@ -34,7 +51,8 @@ object WorldPicking:
     x1: Double,
     y1: Double,
     camera: Camera,
-    state: GameState,
+    frame: RenderFrame,
+    alpha: Double,
     player: PlayerId,
   ): Set[EntityId] =
     val left: Double = math.min(x0, x1)
@@ -44,9 +62,9 @@ object WorldPicking:
     val units = Set.newBuilder[EntityId]
     val buildings = Set.newBuilder[EntityId]
     var hasUnits: Boolean = false
-    state.entities.foreach: (id, base) =>
+    frame.current.entities.foreach: (id, base) =>
       if base.owner == player && !base.spec.isResource then
-        val p: ScreenPoint = projectBody(base, camera)
+        val p: ScreenPoint = projectBody(id, base, camera, frame, alpha)
         if p.x >= left && p.x <= right && p.y >= top && p.y <= bottom then
           if base.spec.isBuilding then buildings += EntityId(id)
           else
@@ -54,6 +72,32 @@ object WorldPicking:
             units += EntityId(id)
     if hasUnits then units.result() else buildings.result()
   end selectInBox
+
+  /** Selects friendly entities whose projected position is inside screen drag box `(x0, y0)..(x1, y1)`. */
+  def selectInBox(
+    x0: Double,
+    y0: Double,
+    x1: Double,
+    y1: Double,
+    camera: Camera,
+    state: GameState,
+    player: PlayerId,
+  ): Set[EntityId] =
+    selectInBox(x0, y0, x1, y1, camera, staticFrame(state), FullInterpolationAlpha, player)
+  end selectInBox
+
+  /** Returns the closest visible enemy under screen coordinate `(sx, sy)` at its interpolated drawn position. */
+  def findEnemyAtScreen(
+    sx: Double,
+    sy: Double,
+    camera: Camera,
+    frame: RenderFrame,
+    alpha: Double,
+    player: PlayerId,
+    visionOpt: Option[VisionGrid],
+  ): Option[EntityId] =
+    closest(visibleEnemies(frame.current, player, visionOpt), screenDistance(sx, sy, camera, frame, alpha))
+  end findEnemyAtScreen
 
   /** Returns the closest visible enemy under screen coordinate `(sx, sy)`, if within its padded radius. */
   def findEnemyAtScreen(
@@ -64,7 +108,7 @@ object WorldPicking:
     player: PlayerId,
     visionOpt: Option[VisionGrid],
   ): Option[EntityId] =
-    closest(visibleEnemies(state, player, visionOpt), screenDistance(sx, sy, camera))
+    findEnemyAtScreen(sx, sy, camera, staticFrame(state), FullInterpolationAlpha, player, visionOpt)
   end findEnemyAtScreen
 
   /** Returns the closest visible enemy entity under world coordinate `(wx, wy)`, if within its padded radius. */
@@ -80,7 +124,7 @@ object WorldPicking:
 
   /** Returns the closest resource node under screen coordinate `(sx, sy)`, if within its padded radius. */
   def findResourceAtScreen(sx: Double, sy: Double, camera: Camera, state: GameState): Option[EntityId] =
-    closest(resourceNodes(state), screenDistance(sx, sy, camera))
+    closest(resourceNodes(state), staticScreenDistance(sx, sy, camera))
   end findResourceAtScreen
 
   /** Returns the closest node under screen coordinate `(sx, sy)` that workers of `player` can harvest. Gas is picked by
@@ -97,7 +141,7 @@ object WorldPicking:
       state.resources.iterator
         .filter((id, _) => state.isHarvestableBy(player, EntityId(id)))
         .flatMap((id, node) => state.entityOf(node.refineryId.getOrElse(EntityId(id))).map(id -> _))
-    closest(targets, screenDistance(sx, sy, camera))
+    closest(targets, staticScreenDistance(sx, sy, camera))
   end findGatherTargetAtScreen
 
   /** Returns the closest paused building of `player` under screen coordinate `(sx, sy)` that a worker can resume. */
@@ -112,8 +156,12 @@ object WorldPicking:
       state.underConstruction.keysIterator
         .filter(id => state.isPausedConstruction(player, EntityId(id)))
         .flatMap(id => state.entities.get(id).map(id -> _))
-    closest(paused, screenDistance(sx, sy, camera))
+    closest(paused, staticScreenDistance(sx, sy, camera))
   end findPausedBuildingAtScreen
+
+  private def staticFrame(state: GameState): RenderFrame =
+    RenderFrame(state, state, 0L)
+  end staticFrame
 
   private def visibleEnemies(
     state: GameState,
@@ -129,30 +177,62 @@ object WorldPicking:
     state.resources.keysIterator.flatMap(id => state.entities.get(id).map(id -> _))
   end resourceNodes
 
+  private def pickRadius(base: EntityBase): Double =
+    val padded: Double = base.transform.radius.toDouble + ClickSelectPaddingTiles
+    if base.spec.isBuilding || base.spec.isResource then padded
+    else math.max(padded, MinUnitPickRadiusTiles)
+  end pickRadius
+
   /** The candidate nearest by `distanceTiles`, among those within their own padded radius. */
   private def closest(
     candidates: Iterator[(Int, EntityBase)],
-    distanceTiles: EntityBase => Double,
+    distanceTiles: (Int, EntityBase) => Double,
   ): Option[EntityId] =
     candidates
-      .map((id, base) => (id, distanceTiles(base), base.transform.radius.toDouble + ClickSelectPaddingTiles))
-      .filter((_, distance, pickRadius) => distance <= pickRadius)
+      .map((id, base) => (id, distanceTiles(id, base), pickRadius(base)))
+      .filter((_, distance, radius) => distance <= radius)
       .minByOption((_, distance, _) => distance)
       .map((id, _, _) => EntityId(id))
   end closest
 
-  private def worldDistance(wx: Double, wy: Double)(base: EntityBase): Double =
+  private def worldDistance(wx: Double, wy: Double)(id: Int, base: EntityBase): Double =
     math.hypot(base.transform.position.x.toDouble - wx, base.transform.position.y.toDouble - wy)
   end worldDistance
 
-  /** On-screen distance from the cursor to the entity, in tiles at the entity's depth. */
-  private def screenDistance(sx: Double, sy: Double, camera: Camera)(base: EntityBase): Double =
-    val p: ScreenPoint = projectBody(base, camera)
+  /** On-screen distance from the cursor to a stationary entity, in tiles at the entity's depth. */
+  private def staticScreenDistance(sx: Double, sy: Double, camera: Camera)(id: Int, base: EntityBase): Double =
+    val p: ScreenPoint = camera.project(
+      base.transform.position.x.toDouble,
+      base.transform.position.y.toDouble,
+      BodyHeight.center(base),
+    )
+    math.hypot(p.x - sx, p.y - sy) / p.pixelsPerTile
+  end staticScreenDistance
+
+  /** On-screen distance from the cursor to the entity's interpolated position, in tiles at the entity's depth. */
+  private def screenDistance(
+    sx: Double,
+    sy: Double,
+    camera: Camera,
+    frame: RenderFrame,
+    alpha: Double,
+  )(id: Int, base: EntityBase): Double =
+    val p: ScreenPoint = projectBody(id, base, camera, frame, alpha)
     math.hypot(p.x - sx, p.y - sy) / p.pixelsPerTile
   end screenDistance
 
-  private def projectBody(base: EntityBase, camera: Camera): ScreenPoint =
-    camera.project(base.transform.position.x.toDouble, base.transform.position.y.toDouble, BodyHeight.center(base))
+  private def projectBody(
+    id: Int,
+    base: EntityBase,
+    camera: Camera,
+    frame: RenderFrame,
+    alpha: Double,
+  ): ScreenPoint =
+    val (wx, wy) =
+      if base.spec.isBuilding || base.spec.isResource then
+        (base.transform.position.x.toDouble, base.transform.position.y.toDouble)
+      else Interpolation.interpolatedPosition(id, base, frame, alpha)
+    camera.project(wx, wy, BodyHeight.center(base))
   end projectBody
   /** Converts a continuous world coordinate `Double` to 48.16 `Fixed`. */
   def doubleToFixed(value: Double): Fixed =

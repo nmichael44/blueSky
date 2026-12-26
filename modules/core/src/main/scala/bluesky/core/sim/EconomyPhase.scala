@@ -7,21 +7,63 @@ import scala.collection.immutable.IntMap
 
 /** Pure economy phase: construction progress, unit production queues, and worker harvesting FSM. */
 object EconomyPhase:
-  private inline val CarryCapacity = 5
-  private inline val HarvestDurationTicks = 40
+  private inline val MineralCarryCapacity = 5
+  private inline val GasCarryCapacity = 4
+  private inline val MineralHarvestDurationTicks = 40
+  private inline val GasHarvestDurationTicks = 23
   private inline val NoEntityId = -1
-  private inline val HarvestReachMarginNum = 3L
-  private inline val HarvestReachMarginDen = 4L
+  private inline val BuildingReachMarginNum = 1L
+  private inline val BuildingReachMarginDen = 4L
+  private inline val ResourceReachMarginNum = 1L
+  private inline val ResourceReachMarginDen = 4L
   private inline val SpawnOffsetMarginNum = 3L
   private inline val SpawnOffsetMarginDen = 4L
   private inline val MaxSpawnSearchRings = 4
   private inline val DefaultRallyOffsetTiles = 4
   private inline val PatchSwitchRadiusTiles = 10
 
-  private val HarvestReachMargin: Fixed = Fixed.fromRatio(HarvestReachMarginNum, HarvestReachMarginDen)
+  private val BuildingReachMargin: Fixed = Fixed.fromRatio(BuildingReachMarginNum, BuildingReachMarginDen)
+  private val ResourceReachMargin: Fixed = Fixed.fromRatio(ResourceReachMarginNum, ResourceReachMarginDen)
   private val SpawnOffsetMargin: Fixed = Fixed.fromRatio(SpawnOffsetMarginNum, SpawnOffsetMarginDen)
   private val DefaultRallyOffset: Fixed = Fixed.fromInt(DefaultRallyOffsetTiles)
   private val PatchSwitchRadiusSq: Fixed = Fixed.fromInt(PatchSwitchRadiusTiles).squared
+
+  private def harvestDuration(kind: ResourceKind): Int =
+    (kind.tag: @switch) match
+      case ResourceKind.MineralsTag => MineralHarvestDurationTicks
+      case ResourceKind.GasTag      => GasHarvestDurationTicks
+      case other                    => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
+  end harvestDuration
+
+  private def carryCapacity(kind: ResourceKind): Int =
+    (kind.tag: @switch) match
+      case ResourceKind.MineralsTag => MineralCarryCapacity
+      case ResourceKind.GasTag      => GasCarryCapacity
+      case other                    => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
+  end carryCapacity
+
+  /** Whether `worker` is close enough to extract from or deposit at `target`.
+    *
+    * For buildings (Command Bases and Refineries), distance is measured from the footprint walls — matching
+    * `MovementPhase.canOccupy` — so workers walk up to the structure instead of stopping a tile away.
+    */
+  private def isInHarvestReach(worker: EntityBase, target: EntityBase): Boolean =
+    val pos: Vec2 = worker.transform.position
+    if target.spec.isBuilding then
+      val fp: Int = target.spec.footprintTiles
+      val anchor: TileCoord = Reducer.buildingAnchorFromCenter(target.transform.position, fp)
+      val minX: Fixed = Fixed.fromInt(anchor.x)
+      val minY: Fixed = Fixed.fromInt(anchor.y)
+      val maxX: Fixed = Fixed.fromInt(anchor.x + fp)
+      val maxY: Fixed = Fixed.fromInt(anchor.y + fp)
+      val dx: Fixed = pos.x - pos.x.clamp(minX, maxX)
+      val dy: Fixed = pos.y - pos.y.clamp(minY, maxY)
+      val reach: Fixed = worker.transform.radius + BuildingReachMargin
+      dx.squared + dy.squared <= reach.squared
+    else
+      val reach: Fixed = worker.transform.radius + target.transform.radius + ResourceReachMargin
+      pos.distanceSquaredTo(target.transform.position) <= reach.squared
+  end isInHarvestReach
 
   /** Phase-local view of which resource nodes a worker is extracting from, and who is next in line for them.
     *
@@ -50,16 +92,16 @@ object EconomyPhase:
           else acc
 
     /** Claims the node for `workerId`. Returns `false` when another worker is extracting from it or is next in line. */
-    def tryClaim(resourceId: EntityId, workerId: EntityId): Boolean =
+    def tryClaim(resourceId: EntityId, workerId: EntityId, durationTicks: Int): Boolean =
       val isFree: Boolean =
         !busyTicks.contains(resourceId.value) && nextInLine.get(resourceId.value).forall((id, _) => id == workerId)
-      if isFree then busyTicks = busyTicks.updated(resourceId.value, HarvestDurationTicks)
+      if isFree then busyTicks = busyTicks.updated(resourceId.value, durationTicks)
       isFree
     end tryClaim
 
     /** Whether the worker extracting from this node is more than halfway through, so waiting for it is worthwhile. */
-    def isPastHalfway(resourceId: EntityId): Boolean =
-      busyTicks.get(resourceId.value).exists(_ * 2 < HarvestDurationTicks)
+    def isPastHalfway(resourceId: EntityId, durationTicks: Int): Boolean =
+      busyTicks.get(resourceId.value).exists(_ * 2 < durationTicks)
     end isPastHalfway
 
     /** The mineral patch nearest to `from` that no worker is extracting from or waiting for, within the patch switch
@@ -196,11 +238,10 @@ object EconomyPhase:
             (state.entityOf(harvester.resourceId), state.resources.get(harvester.resourceId.value)) match
               case (Some(resBase), Some(resNode)) if state.isHarvestableBy(worker.owner, harvester.resourceId) =>
                 // Gas is collected at the walls of the refinery, which covers the whole geyser.
-                val nodeRadius: Fixed =
-                  resNode.refineryId.flatMap(state.entityOf).getOrElse(resBase).transform.radius
-                val reach: Fixed = worker.transform.radius + nodeRadius + HarvestReachMargin
+                val harvestTarget: EntityBase = resNode.refineryId.flatMap(state.entityOf).getOrElse(resBase)
                 val resourcePos: Vec2 = resBase.transform.position
-                if workerPos.distanceSquaredTo(resourcePos) > reach.squared then
+                val duration: Int = harvestDuration(resNode.kind)
+                if !isInHarvestReach(worker, harvestTarget) then
                   // A waiting worker that was pushed out of reach gives up its place in line.
                   if harvester.stage.tag == HarvestStage.WaitingTag then
                     deltas += WorldDelta.SetHarvesterState(
@@ -212,11 +253,11 @@ object EconomyPhase:
                   // Already carrying this resource: deliver it first, then come back to this node. Cargo of the other
                   // kind does not stop the worker, but is lost once it finishes extracting here.
                   returnCargo(workerId, harvester, worker.owner, workerPos, state, deltas)
-                else if occupancy.tryClaim(harvester.resourceId, workerId) then
+                else if occupancy.tryClaim(harvester.resourceId, workerId, duration) then
                   deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue.Empty)
                   deltas += WorldDelta.SetHarvesterState(
                     workerId,
-                    Some(harvester.copy(stage = HarvestStage.Gathering(HarvestDurationTicks))),
+                    Some(harvester.copy(stage = HarvestStage.Gathering(duration))),
                   )
                 else
                   waitOrSwitchPatch(workerId, harvester, resNode.kind, workerPos, occupancy, state, deltas)
@@ -235,7 +276,7 @@ object EconomyPhase:
                     Some(harvester.copy(stage = HarvestStage.Gathering(ticksRemaining - 1))),
                   )
                 else
-                  val taken: Int = math.min(CarryCapacity, resNode.remaining)
+                  val taken: Int = math.min(carryCapacity(resNode.kind), resNode.remaining)
                   deltas += WorldDelta.DepleteResource(harvester.resourceId, taken, worker.owner)
                   deltas += WorldDelta.SetCargo(workerId, Some(Cargo(resNode.kind, taken)))
                   returnCargo(workerId, harvester, worker.owner, workerPos, state, deltas)
@@ -248,8 +289,7 @@ object EconomyPhase:
 
             dropoffOpt match
               case Some((dropoffId, dropoffBase)) =>
-                val reach: Fixed = worker.transform.radius + dropoffBase.transform.radius + HarvestReachMargin
-                if workerPos.distanceSquaredTo(dropoffBase.transform.position) <= reach.squared then
+                if isInHarvestReach(worker, dropoffBase) then
                   cargo.foreach: carried =>
                     val (m, g) = (carried.kind.tag: @switch) match
                       case ResourceKind.MineralsTag => (carried.amount, 0)
@@ -323,8 +363,8 @@ object EconomyPhase:
     deltas: scala.collection.mutable.Builder[WorldDelta, Vector[WorldDelta]],
   ): Unit =
     val switchTo: Option[(EntityId, EntityBase)] =
-      if kind == ResourceKind.Minerals && !occupancy.isPastHalfway(harvester.resourceId) then
-        occupancy.nearestFreePatch(workerPos)
+      if kind == ResourceKind.Minerals && !occupancy.isPastHalfway(harvester.resourceId, MineralHarvestDurationTicks)
+      then occupancy.nearestFreePatch(workerPos)
       else None
     switchTo match
       case Some((patchId, patchBase)) =>

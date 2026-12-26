@@ -424,7 +424,7 @@ final class ConstructionSuite extends FunSuite:
     val (ordered, _) = issue(start(RefineryCost), place(kind = refineryKind, anchor = GeyserAnchor))
     val (end, events) = Simulation.runScript(ordered, rules, Map.empty, WalkTicks + BuildTicks + 200L)
     assert(events.contains(GameEvent.BuildingCompleted(SiteId, refineryKind, player1)))
-    assert(events.contains(GameEvent.ResourcesDeposited(player1, ResourceKind.Gas, 5)))
+    assert(events.contains(GameEvent.ResourcesDeposited(player1, ResourceKind.Gas, 4)))
     assertEquals(end.harvesters(WorkerId.value).resourceId, GeyserId)
 
     val (withQueue, _) = issue(ordered, order(UnitOrder.Gather(PatchId), queued = true))

@@ -449,3 +449,107 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 **Better:** The joining player needs no `--scenario` at all. The server tells the client the map of the room, the client looks it up in `ScenarioRegistry` and only then sends its `rulesHash`. The check itself has to stay, because it finds players with different versions of the game. A map that the client does not know needs its own message.
 
 **Tests to add:** Joining a room on a map that is not the default one works, or for the quick fix, the error names the map. A client with really different rules is still refused.
+
+## Test and verify rallying a Command Base to a geyser / Refinery
+
+**Status:** Rallying a Command Base to an already-completed Refinery works (just like rallying to a mineral patch), so this needs verification rather than being confirmed broken overall. The edge cases to test and decide on are rallying onto a **bare geyser** or an **under-construction Refinery**.
+
+**What to check in the code:**
+- On right-click in `GlClient`, `WorldPicking.findGatherTargetAtScreen` filters with `state.isHarvestableBy(player, geyserId)`, which is `true` for a completed Refinery but `false` for bare geysers and unfinished Refineries (producing a plain `UnitOrder.MoveTo` rally instead of `UnitOrder.Gather(geyserId)`).
+- If `UnitOrder.Gather(geyserId)` is ever stored on an unfinished Refinery, `Reducer.spawnEntity` puts the newly trained worker into `harvesters`, and `EconomyPhase.stepHarvesters` redirects it to minerals on the next tick while `!state.isHarvestableBy`.
+
+**Wanted:**
+- Verify end-to-end (in-game and with tests) that rallying a Command Base to a completed Refinery sends trained workers straight into gas mining.
+- Decide and test the desired behavior when rallying onto an own under-construction Refinery (or bare geyser): e.g., store `UnitOrder.Gather(geyserId)` and wait for the Refinery to complete instead of standing idle at a `MoveTo` point.
+
+**Where:** `WorldPicking.findGatherTargetAtScreen`, `GlClient` right-click handling for buildings, `EconomyPhase.stepHarvesters`, and `Reducer.spawnEntity`.
+
+**Tests to add:**
+- Rallying a Command Base to a completed Refinery sends newly trained workers to mine gas automatically.
+- Rallying a Command Base to an under-construction Refinery (and to a bare geyser) behaves as decided once specified.
+
+## Ground units pass through bare gas geysers and can stand inside them
+
+**Problem:** Workers and other ground units walk straight through a gas geyser without a Refinery as if it were open ground, and can stop and sit right in the middle of it.
+
+**Cause:** `Reducer` (`SpawnResource`) spawns geysers with `UnitSpec.Resource` (`footprintTiles = 0`, `isBuilding = false`), so bare geysers do not mark their 3×3 tiles in `dynamicBlocked`, and `MovementPhase` (`canOccupy`, `FlowField`, separation) only avoids impassable terrain, `dynamicBlocked`, and other mobile units. A geyser only becomes solid once a Refinery (`footprintTiles = 3`) is started on it, and turns walkable again if that Refinery is cancelled or destroyed.
+
+**Wanted:** Bare gas geysers block ground movement and pathfinding across their 3×3 footprint (matching the Refinery that goes on them), while still allowing a Refinery to be placed on a free geyser and keeping the geyser impassable if a Refinery is cancelled or destroyed. (Note: check whether mineral patches should also block walking through them, or only geysers.)
+
+- **Watch out for:** `Placement.canPlace` currently calls `Reducer.canPlaceFootprint(dynamicBlocked, ...)`, which rejects tiles already in `dynamicBlocked`; `Reducer.destroyEntity` / `clearFootprint` also clears all 3×3 tiles when a Refinery is removed. Whichever representation is used (marking geyser tiles in `dynamicBlocked` with refinery placement/removal handling, or a dedicated resource-blocked mask), keep `PlayerKnowledge.blockedTiles`, `FlowField`, `MovementPhase.canOccupy`, `Placement.canPlace`, and `ConstructionPhase` (building a Refinery from outside its 3×3 walls) consistent.
+
+**Where:** `Reducer` (`SpawnResource`, `startBuilding`, `destroyEntity`), `Placement.canPlace`, `PlayerKnowledge.blockedTiles`, and `MovementPhase`.
+
+**Tests to add:**
+- Ground units path around a bare geyser and cannot walk through or stop inside its 3×3 footprint.
+- A Refinery can still be placed and built on a bare geyser, and destroying or cancelling the Refinery keeps the geyser impassable.
+
+## Marines slide with rigid legs while moving
+
+**Problem:** When Marines move, their legs stay frozen in their static braced stance. This looks unnatural — especially when walking horizontally or vertically across tiles, where they appear to glide or fly instead of running.
+
+**Cause:** `tools/assets/marine.py` exports a single static pose (`marine.glb`), and the 3D model pipeline (`ModelMesh`, `GlModelRenderer`, `model.vert`) currently only supports a single vertical-axis `yawWeight` (used for turning the Command Base radar or a tank turret) — there is no walk-cycle or limb animation when a unit has non-zero velocity.
+
+**Wanted:** Animate Marine legs (and a subtle stride bob / torso sway) while moving, returning smoothly to the braced stance when stopped:
+
+- **Lightweight option (fits the existing instanced renderer):** Tag left-leg and right-leg vertices in `tools/assets/marine.py` (with hip pivot from `HIP` / `KNEE`), pass per-instance walk phase & speed in `ModelBatches` (zero when idle, advancing with distance travelled or `timeSeconds` while moving, offset by entity id so squads do not march in lockstep), and swing the legs in `model.vert` with a small vertical stride bob.
+- **Full option:** Add skeletal skinning (`JOINTS_0` / `WEIGHTS_0`) to `marine.py`, `ModelMesh`, and `GlModelRenderer`, using the joint positions already defined in `tools/assets/marine.py` (`HIP`, `KNEE`, `ANKLE`, `TOE`, `SHOULDER`, `ELBOW`, `HAND`, `HEAD`), which would also support future infantry models and firing/death animations.
+
+**Where:** `tools/assets/marine.py`, `ModelMesh`, `ModelBatches`, `BattlefieldPacker.packUnits`, `GlModelRenderer`, and `modules/renderer-gl/src/main/resources/shaders/model.vert`.
+
+**Tests to add:**
+- `ModelLoadingSuite`: verifies the exported `marine.glb` carries the expected animation/part weights (or skinning data) and parses cleanly.
+- `InstanceBatchAndPackerSuite`: verifies moving Marines pack a non-zero walk amplitude/phase while stationary Marines pack zero.
+
+## Workers stay outside the Refinery while extracting gas, and carried gas is barely visible
+
+**Problem:**
+1. While extracting gas, a worker stands visibly outside the Refinery instead of entering it and reappearing when it finishes extracting (like SC2).
+2. While carrying gas back to the Command Base, the miniature gas model on the worker's rear tray is too small and barely visible compared to carried minerals.
+
+**Cause:**
+1. `EconomyPhase` leaves the worker at its arrival spot outside the Refinery wall during `HarvestStage.Gathering`, and `BattlefieldPacker.packUnits`, `CombatPhase`, `MovementPhase`, and `WorldPicking` treat it identically to any worker on the ground.
+2. `BattlefieldPacker` draws carried gas with `GasCargoScale = 0.17f` (smaller than `MineralCargoScale = 0.24f`), reusing the `gas_geyser` model at `CargoHeight = 0.24f`, which blends into the worker's rear tray.
+
+**Wanted:**
+1. **Worker enters Refinery during gas extraction:**
+   - When a worker claims a Refinery (`HarvestStage.Gathering` on a `ResourceKind.Gas` node), hide it inside the Refinery until extraction finishes, then have it reappear at the Refinery edge facing the dropoff ready to return cargo (and immediately eject it if the Refinery is destroyed or cancelled, or if the player cancels/redirects it — or keep it inside until done, matching SC2).
+   - While inside: skip rendering (`BattlefieldPacker`), selection picking (`WorldPicking`), unit separation (`MovementPhase`), and enemy targeting/splash (`CombatPhase`), while keeping it counted in `WorkerSaturation` (`3/3`) and supply.
+2. **More visible carried gas:**
+   - Enlarge `GasCargoScale` in `BattlefieldPacker` (and raise `CargoHeight` slightly if needed, or add a distinct glowing green gas-canister mesh in `tools/assets`) so carried gas is immediately recognizable at normal zoom.
+
+**Where:** `BattlefieldPacker` (`packUnits`, `packCargo`, `GasCargoScale`), `EconomyPhase`, `MovementPhase`, `CombatPhase`, and `WorldPicking`.
+
+**Tests to add:**
+- `InstanceBatchAndPackerSuite`: a worker in `HarvestStage.Gathering` on gas is omitted from packed unit models, and reappears in `HarvestStage.ReturningToDropoff` with cargo.
+- `EconomySuite` / `CombatAndVisionSuite`: a worker inside a Refinery cannot be targeted while extracting, reappears when done or if the Refinery is destroyed, and still counts toward `WorkerSaturation`.
+
+## Constructing workers cannot Shift-queue buildings (Command Card hides build buttons)
+
+**Problem:** While a worker is busy constructing a building, the player cannot Shift-queue another building (or see normal worker commands on the Command Card). Pressing `T` halts construction instead, and the build hotkeys (`Q`/`W`/`E`/`R`/`T`) disappear completely.
+
+**How SC2 does it (Terran SCV):**
+- An SCV constructing a building keeps its full normal Command Card (Move, Patrol, Hold, Attack, Gather, Build Basic/Advanced) plus **Halt** on its own dedicated slot — Halt never replaces the Build buttons.
+- Non-Shift orders are ignored while constructing (only Halt interrupts it), whereas **any Shift-queued order** is appended after the current construction:
+  - `Shift + Right-click` on minerals / a completed Refinery queues returning to harvest as soon as the building finishes.
+  - Entering Build mode and placing with `Shift + LMB` queues constructing a 2nd/3rd building in sequence (and chaining `Shift + Right-click` minerals after the last building).
+  - `Shift + Right-click` ground / `A` / `P` / `H` queues Move, Attack-Move, Patrol, or Hold Position after construction.
+  - `Shift + Right-click` another paused building queues resuming it after the current one finishes.
+- Queued order lines and translucent building ghosts show the full chain starting from the building under construction.
+
+**Cause in BlueSky:**
+- `CommandPhase` and `CommandCard.builderFor(..., queued = true)` already support Shift-queued `MoveTo`, `Gather`, `AttackMove`, `Patrol`, `HoldPosition`, `Construct`, and `PlaceBuilding` on a constructing worker (and `ConstructionPhase.releaseBuilder` pops `Construct` and continues with the queued orders).
+- However, `CommandCard.buttonsFor` replaces the entire Worker Command Card with a single `Halt [T]` button whenever all selected workers satisfy `state.isConstructing(id)`, hiding all build buttons (`Q`/`W`/`E`/`R`/`T`) and colliding `Halt` with the 5th building hotkey (`T`).
+- Additionally, `CommandPayload.ReturnCargo` has no `queued` option (so a constructing worker carrying cargo cannot Shift-queue returning cargo), and clicking to place a building without Shift while only a constructing worker is selected falls through to the misleading `"Select a Worker to build"` message instead of telling the player to hold Shift (or auto-queuing).
+
+**Wanted:**
+- Keep all Worker build buttons (`Q`/`W`/`E`/`R`/`T`) visible on the Command Card while constructing, and place **Halt** on a non-conflicting hotkey/slot (e.g., `X` or `F` / dedicated slot) so players can Shift-queue buildings right after the current construction.
+- Verify in-game that `Shift + Right-click` (minerals, Refinery, ground, paused building) and `Shift + Build` all work cleanly while constructing, with clear queued order lines / building ghosts.
+- If a player places a building with only constructing workers selected and forgot to hold Shift, either auto-queue it after construction or show a clear hint (instead of `"Select a Worker to build"`).
+- Optionally support `queued` on `ReturnCargo` (or automatically return carried cargo if ordered with Shift).
+
+**Where:** `CommandCard.buttonsFor` (constructing-worker branch and Halt hotkey), `GlClient` (`PlaceBuilding` handling when `builderFor` returns `None`), and optionally `CommandPayload.ReturnCargo`.
+
+**Tests to add:**
+- `CommandCardSuite`: selecting a constructing worker still shows all build buttons alongside a non-conflicting Halt button.
+- `ConstructionSuite`: a constructing worker with a Shift-queued `PlaceBuilding` followed by a Shift-queued `Gather` finishes building 1, walks to and constructs building 2, then mines minerals.

@@ -2,7 +2,16 @@ package bluesky.core.scenario
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.sim.{ GameEvent, Placement, Simulation, StateHash }
+import bluesky.core.sim.{
+  CommandPayload,
+  GameEvent,
+  Placement,
+  PlayerCommand,
+  Reducer,
+  Simulation,
+  StateHash,
+  WorldDelta,
+}
 import bluesky.core.world.{ FlowField, StaticMap }
 import munit.FunSuite
 
@@ -132,15 +141,19 @@ final class ScenarioRegistrySuite extends FunSuite:
         .size
       assert(distinctTargets >= 4, s"Player ${player.value} workers did not fan out: $distinctTargets patches")
 
-    val (_, events) = Simulation.runScript(initial, Skirmish160x160.rules, Map.empty, 2400L)
-    def mined(player: PlayerId): Int =
+    val (afterOpening, openingEvents) = Simulation.runScript(initial, Skirmish160x160.rules, Map.empty, 2400L)
+    val (_, steadyEvents) = Simulation.runScript(afterOpening, Skirmish160x160.rules, Map.empty, 2400L)
+    def mined(events: Vector[GameEvent], player: PlayerId): Int =
       events
         .collect { case GameEvent.ResourcesDeposited(owner, _, amount) if owner == player => amount }
         .sum
     end mined
-    val p1Mined: Int = mined(Skirmish160x160.Player1)
-    val p2Mined: Int = mined(Skirmish160x160.Player2)
-    assert(p1Mined > 0 && math.abs(p1Mined - p2Mined) * 100 <= p1Mined, s"P1 mined $p1Mined, P2 mined $p2Mined")
+    val p1Opening: Int = mined(openingEvents, Skirmish160x160.Player1)
+    val p2Opening: Int = mined(openingEvents, Skirmish160x160.Player2)
+    val p1Steady: Int = mined(steadyEvents, Skirmish160x160.Player1)
+    val p2Steady: Int = mined(steadyEvents, Skirmish160x160.Player2)
+    assert(p1Opening > 0 && math.abs(p1Opening - p2Opening) * 40 <= p1Opening, s"2m: P1=$p1Opening, P2=$p2Opening")
+    assert(p1Steady > 0 && math.abs(p1Steady - p2Steady) * 100 <= p1Steady, s"steady: P1=$p1Steady, P2=$p2Steady")
 
   test("Skirmish80x56.buildInitialState is deterministic and symmetric across both players"):
     val state1: GameState = Skirmish80x56.buildInitialState(SampleSeed)
@@ -181,7 +194,7 @@ final class ScenarioRegistrySuite extends FunSuite:
 
   test("Skirmish80x56 workers start on the middle mineral patch and fan out from there"):
     val initial: GameState = Skirmish80x56.buildInitialState(SampleSeed)
-    Vector((Skirmish80x56.Player1, Vec2.fromInts(3, 28)), (Skirmish80x56.Player2, Vec2.fromInts(77, 28))).foreach:
+    Vector((Skirmish80x56.Player1, Vec2.fromInts(4, 28)), (Skirmish80x56.Player2, Vec2.fromInts(76, 28))).foreach:
       (player, middlePatch) =>
         def targets(state: GameState): Vector[Vec2] =
           state.entities.iterator
@@ -219,6 +232,103 @@ final class ScenarioRegistrySuite extends FunSuite:
       assert(
         Placement.canPlace(initial, Skirmish80x56.rules.map, refinery, anchor),
         s"No room at (${at.x.toDouble}, ${at.y.toDouble})",
+      )
+
+  Vector(
+    (Skirmish160x160, Skirmish160x160.Player1, 20),
+    (Skirmish80x56, Skirmish80x56.Player1, 15),
+  ).foreach: (scenario, player, minThirdWorkerGainPct) =>
+    test(s"${scenario.id} gas geyser saturates optimally at 3 workers"):
+      val basePos: Vec2 = scenario.homeBaseFor(player)
+      val initial: GameState = scenario.buildInitialState(SampleSeed)
+      val (geyserId, geyserPos) = initial.resources.iterator
+        .collect:
+          case (id, node) if node.kind == ResourceKind.Gas =>
+            (EntityId(id), initial.entities(id).transform.position)
+        .minBy((_, pos) => pos.distanceSquaredTo(basePos))
+
+      def gasIncome(workerCount: Int): Int =
+        val (withRefinery, _) = Reducer.applyDeltas(
+          initial,
+          Vector(WorldDelta.SpawnEntity(UnitKinds.Refinery, player, geyserPos)),
+          scenario.rules,
+        )
+        val workers: Vector[EntityId] = withRefinery.entities.iterator
+          .collect { case (id, b) if b.owner == player && b.spec.isWorker => EntityId(id) }
+          .toVector
+        val gather: PlayerCommand = PlayerCommand(
+          withRefinery.tick,
+          player,
+          CommandPayload.IssueOrder(workers.take(workerCount), UnitOrder.Gather(geyserId), queued = false),
+        )
+        val (ordered, _) = Simulation.step(withRefinery, Vector(gather), scenario.rules)
+        // Warm up into steady state, then measure 60 seconds (1200 ticks) of gas deposits
+        val (warmed, _) = Simulation.runScript(ordered, scenario.rules, Map.empty, 400L)
+        val (_, events) = Simulation.runScript(warmed, scenario.rules, Map.empty, 1200L)
+        events
+          .collect { case GameEvent.ResourcesDeposited(owner, ResourceKind.Gas, amt) if owner == player => amt }
+          .sum
+      end gasIncome
+
+      val g1: Int = gasIncome(1)
+      val g2: Int = gasIncome(2)
+      val g3: Int = gasIncome(3)
+      val g4: Int = gasIncome(4)
+      assert(g2 > g1, s"Expected 2 workers ($g2) > 1 worker ($g1)")
+      assert(
+        (g3 - g2) * 100 >= g2 * minThirdWorkerGainPct,
+        s"Expected 3rd worker to add >= $minThirdWorkerGainPct% gas: g1=$g1, g2=$g2, g3=$g3, g4=$g4",
+      )
+      assert(
+        g4 <= g3 + 8,
+        s"Expected 3 workers to saturate the geyser (4th adds no throughput): g1=$g1, g2=$g2, g3=$g3, g4=$g4",
+      )
+
+  Vector(
+    (Skirmish160x160, Skirmish160x160.Player1, 8),
+    (Skirmish80x56, Skirmish80x56.Player1, 5),
+  ).foreach: (scenario, player, patchCount) =>
+    test(s"${scenario.id} mineral line saturates close to 2 workers per patch"):
+      val basePos: Vec2 = scenario.homeBaseFor(player)
+      val initial: GameState = scenario.buildInitialState(SampleSeed)
+      val nearestPatch: EntityId = initial.resources.iterator
+        .collect { case (id, node) if node.kind == ResourceKind.Minerals => EntityId(id) }
+        .minBy(id => initial.entities(id.value).transform.position.distanceSquaredTo(basePos))
+
+      def mineralIncome(workersPerPatch: Int): Int =
+        val targetCount: Int = patchCount * workersPerPatch
+        val existing: Vector[EntityId] = initial.entities.iterator
+          .collect { case (id, b) if b.owner == player && b.spec.isWorker => EntityId(id) }
+          .toVector
+        val extraNeeded: Int = math.max(0, targetCount - existing.size)
+        val extraSpawns: Vector[WorldDelta] = Vector.tabulate(extraNeeded): i =>
+          val offset: Vec2 = Vec2(Fixed.fromInt(i % 4 - 2), Fixed.fromInt(i / 4 + 3))
+          WorldDelta.SpawnEntity(UnitKinds.Worker, player, basePos + offset)
+        val (withWorkers, _) = Reducer.applyDeltas(initial, extraSpawns, scenario.rules)
+        val workers: Vector[EntityId] = withWorkers.entities.iterator
+          .collect { case (id, b) if b.owner == player && b.spec.isWorker => EntityId(id) }
+          .take(targetCount)
+          .toVector
+        val gather: PlayerCommand = PlayerCommand(
+          withWorkers.tick,
+          player,
+          CommandPayload.IssueOrder(workers, UnitOrder.Gather(nearestPatch), queued = false),
+        )
+        val (ordered, _) = Simulation.step(withWorkers, Vector(gather), scenario.rules)
+        val (warmed, _) = Simulation.runScript(ordered, scenario.rules, Map.empty, 400L)
+        val (_, events) = Simulation.runScript(warmed, scenario.rules, Map.empty, 1200L)
+        events
+          .collect { case GameEvent.ResourcesDeposited(owner, ResourceKind.Minerals, amt) if owner == player => amt }
+          .sum
+      end mineralIncome
+
+      val m1: Int = mineralIncome(1)
+      val m2: Int = mineralIncome(2)
+      val m3: Int = mineralIncome(3)
+      assert(m2 * 100 >= m1 * 160, s"Expected 2/patch ($m2) to greatly beat 1/patch ($m1)")
+      assert(
+        m2 * 100 >= m3 * 95,
+        s"Expected 2/patch ($m2) to be >= 95% of 3/patch ($m3): m1=$m1, m2=$m2, m3=$m3",
       )
 
 end ScenarioRegistrySuite

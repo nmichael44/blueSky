@@ -110,28 +110,28 @@ object Skirmish160x160 extends Scenario:
 
   // 8-patch semicircular mineral offsets relative to a 4x4 Command Base anchor (all >= 3 free tiles clear)
   private val WestMineralOffsets: Vector[(Int, Int)] = Vector(
-    (-2, -5),
-    (-4, -4),
-    (-5, -2),
-    (-5, 0),
-    (-5, 3),
-    (-5, 5),
-    (-4, 7),
-    (-2, 8),
+    (0, -4),
+    (-2, -4),
+    (-4, -2),
+    (-4, 0),
+    (-4, 3),
+    (-4, 5),
+    (-2, 7),
+    (0, 7),
   )
-  private val WestGeyserOffsets: Vector[(Int, Int)] = Vector((2, -5), (2, 8))
+  private val WestGeyserOffsets: Vector[(Int, Int)] = Vector((3, -6), (3, 9))
 
   private val SouthMineralOffsets: Vector[(Int, Int)] = Vector(
-    (-5, 5),
-    (-4, 7),
-    (-2, 8),
-    (0, 8),
-    (3, 8),
-    (5, 8),
-    (7, 7),
-    (8, 5),
+    (-4, 3),
+    (-4, 5),
+    (-2, 7),
+    (0, 7),
+    (3, 7),
+    (5, 7),
+    (7, 5),
+    (7, 3),
   )
-  private val SouthGeyserOffsets: Vector[(Int, Int)] = Vector((-5, 1), (8, 1))
+  private val SouthGeyserOffsets: Vector[(Int, Int)] = Vector((-6, 0), (9, 0))
 
   private inline val InitialMarines = 10
   private inline val InitialScouts = 4
@@ -140,14 +140,14 @@ object Skirmish160x160 extends Scenario:
 
   private val P1BarracksTile: TileCoord = TileCoord(24, 130)
   private val P1WorkerTiles: Vector[TileCoord] = Vector(
+    TileCoord(13, 138),
+    TileCoord(13, 139),
+    TileCoord(13, 140),
+    TileCoord(13, 141),
     TileCoord(12, 138),
     TileCoord(12, 139),
     TileCoord(12, 140),
     TileCoord(12, 141),
-    TileCoord(11, 138),
-    TileCoord(11, 139),
-    TileCoord(11, 140),
-    TileCoord(11, 141),
   )
   private val P1MarineTiles: Vector[TileCoord] = Vector.tabulate(InitialMarines): i =>
     TileCoord(21 + (i % MarineSquadCols), 124 + (i / MarineSquadCols))

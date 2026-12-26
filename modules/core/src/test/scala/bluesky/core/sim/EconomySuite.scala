@@ -1293,7 +1293,8 @@ final class EconomySuite extends FunSuite:
 
     val end: GameState = statesAfter(workingRefinery(), 2 * HarvestLoopTicks.toInt).last
     val gas: Int = end.playerOf(player1).fold(0)(_.gas)
-    assert(gas >= 10, s"Expected at least 2 gas trips, got $gas gas")
+    assert(gas >= 8, s"Expected at least 2 gas trips (4 gas each), got $gas gas")
+    assertEquals(gas % 4, 0, s"Expected gas deposits in multiples of 4, got $gas")
     assert(end.resources(GeyserId.value).remaining < MineralPatchAmount)
 
   test("a refinery can only be placed exactly on a free geyser"):
@@ -1377,7 +1378,7 @@ final class EconomySuite extends FunSuite:
   test("a worker standing on the geyser when the refinery is placed is not trapped inside it"):
     val onGeyser: Vec2 = Vec2(Fixed.fromInt(4) + Fixed.Half, Fixed.fromInt(10) + Fixed.Half)
     val end: GameState = statesAfter(workingRefinery(onGeyser), 2 * HarvestLoopTicks.toInt).last
-    assert(end.playerOf(player1).exists(_.gas >= 10), s"Expected 2 gas trips, got ${end.playerOf(player1)}")
+    assert(end.playerOf(player1).exists(_.gas >= 8), s"Expected 2 gas trips, got ${end.playerOf(player1)}")
 
     val site: GameState = refinerySite(onGeyser)
     val target: Vec2 = Vec2.fromInts(4, 4)
@@ -1396,7 +1397,7 @@ final class EconomySuite extends FunSuite:
     )
     val (stateA, eventsA) = Simulation.runScript(bare, rules, script, SaturationTicks.toLong)
     val (stateB, eventsB) = Simulation.runScript(bare, rules, script, SaturationTicks.toLong)
-    assert(eventsA.contains(GameEvent.ResourcesDeposited(player1, ResourceKind.Gas, 5)))
+    assert(eventsA.contains(GameEvent.ResourcesDeposited(player1, ResourceKind.Gas, 4)))
     assertEquals(stateA, stateB)
     assertEquals(StateHash.compute(stateA), StateHash.compute(stateB))
     assertEquals(eventsA, eventsB)
