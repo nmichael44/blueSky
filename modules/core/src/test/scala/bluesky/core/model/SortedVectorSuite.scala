@@ -1,8 +1,30 @@
 package bluesky.core.model
 
-import munit.FunSuite
+import munit.ScalaCheckSuite
+import org.scalacheck.Gen
+import org.scalacheck.Prop.*
 
-final class SortedVectorSuite extends FunSuite:
+final class SortedVectorSuite extends ScalaCheckSuite:
+
+  private inline val MaxPropVectorSize = 96
+  private inline val SmallValueBound = 64
+
+  private val genIntValue: Gen[Int] =
+    Gen.oneOf(Gen.choose(Int.MinValue, Int.MaxValue), Gen.choose(-SmallValueBound, SmallValueBound))
+
+  private val genIntVector: Gen[Vector[Int]] =
+    for
+      size <- Gen.choose(0, MaxPropVectorSize)
+      elems <- Gen.containerOfN[Vector, Int](size, genIntValue)
+    yield elems
+
+  test("empty returns an empty SortedVector"):
+    val empty: SortedVector[Int] = SortedVector.empty
+    assert(empty.isEmpty)
+    assertEquals(empty.size, 0)
+    assertEquals(empty.toVector, Vector.empty)
+    assert(!empty.contains(0))
+    assertEquals(empty, SortedVector.fromSorted(Vector.empty[Int]))
 
   test("fromSorted accepts empty, single-element, strictly ascending, and duplicate-adjacent vectors"):
     val empty: SortedVector[Int] = SortedVector.fromSorted(Vector.empty)
@@ -35,5 +57,13 @@ final class SortedVectorSuite extends FunSuite:
     assert(sorted.contains(2))
     assert(sorted.contains(9))
     assert(!sorted.contains(4))
+
+  property("from and contains match Vector membership across arbitrary sizes and Int bounds"):
+    forAll(genIntVector, genIntValue): (xs: Vector[Int], probe: Int) =>
+      val sorted: SortedVector[Int] = SortedVector.from(xs)
+      val roundTripped: SortedVector[Int] = SortedVector.fromSorted(sorted.toVector)
+      assertEquals(roundTripped, sorted)
+      assertEquals(sorted.contains(probe), xs.contains(probe))
+      xs.forall(sorted.contains)
 
 end SortedVectorSuite

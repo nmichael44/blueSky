@@ -217,8 +217,9 @@ final class FlowFieldSuite extends ScalaCheckSuite:
     val overflowField: FlowField = FlowField.compute(openMap, BitSet.empty, overflowGoal)
 
     // Keep key 0 (tick 0) active alongside the new key so key 1 (tick 1) is evicted instead.
+    val activeGoals: SortedVector[Int] = SortedVector.fromSorted(Vector(0, overflowKey))
     val updated: FlowFieldCache =
-      cache.putAll(overflowIdx.toLong, Vector(overflowField), SortedVector.fromSorted(Vector(0, overflowKey)), openMap)
+      cache.putAll(overflowIdx.toLong, Vector(overflowField), activeGoals, openMap)
 
     assertEquals(updated.size, FlowFieldCache.MaxEntries)
     assert(updated.get(0).isDefined, "Older active goal must be protected from eviction")

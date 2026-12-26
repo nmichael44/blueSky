@@ -2,7 +2,11 @@ package bluesky.core.model
 
 import scala.annotation.tailrec
 
-/** Zero-overhead wrapper around a `Vector[A]` guaranteed to be sorted in non-decreasing order. */
+/** Zero-overhead wrapper around a `Vector[A]` guaranteed to be sorted in non-decreasing order.
+  *
+  * Because this opaque type does not store the `Ordering[A]` instance used to construct it, callers must pass a
+  * consistent `Ordering[A]` to `from`/`fromSorted` and `contains`.
+  */
 opaque type SortedVector[A] = Vector[A]
 
 object SortedVector:
@@ -29,7 +33,7 @@ object SortedVector:
     values
   end fromSorted
 
-  given [A]: CanEqual[SortedVector[A], SortedVector[A]] = CanEqual.derived
+  given [A](using CanEqual[A, A]): CanEqual[SortedVector[A], SortedVector[A]] = CanEqual.derived
 
   extension [A](sorted: SortedVector[A])
     def size: Int = sorted.size

@@ -364,5 +364,3 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
   - Deterministic `(tick, key)` tie-breaking when multiple inactive entries share the same tick (lower `goalKey` evicted first).
   - Overwriting an existing `goalKey` (e.g., replaced building footprint on the same tile) replaces the `FlowField` and updates its tick without increasing `size`.
   - Oversubscribed active goals (`> MaxEntries` active on one tick): all active goals stay retrievable on that tick and excess entries are evicted once inactive.
-
-
