@@ -142,12 +142,10 @@ final case class ResourceNode(
   remaining: Int,
   refineryId: Option[EntityId],
 ):
-  private inline val ZeroAmount = 0
-
-  def isDepleted: Boolean = remaining <= ZeroAmount
+  def isDepleted: Boolean = remaining <= 0
 
   def extract(amount: Int): (Int, ResourceNode) =
-    val taken: Int = math.min(remaining, math.max(ZeroAmount, amount))
+    val taken: Int = math.min(remaining, math.max(0, amount))
     (taken, copy(remaining = remaining - taken))
   end extract
 end ResourceNode

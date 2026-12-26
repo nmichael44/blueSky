@@ -11,7 +11,6 @@ object EconomyPhase:
   private inline val CompleteThreshold = 1
   private inline val CarryCapacity = 5
   private inline val HarvestDurationTicks = 40
-  private inline val ZeroAmount = 0
   private inline val NoEntityId = -1
   private inline val HarvestReachMarginNum = 3L
   private inline val HarvestReachMarginDen = 4L
@@ -256,8 +255,8 @@ object EconomyPhase:
                 if workerPos.distanceSquaredTo(dropoffBase.transform.position) <= reach.squared then
                   cargo.foreach: carried =>
                     val (m, g) = (carried.kind.tag: @switch) match
-                      case ResourceKind.MineralsTag => (carried.amount, ZeroAmount)
-                      case ResourceKind.GasTag      => (ZeroAmount, carried.amount)
+                      case ResourceKind.MineralsTag => (carried.amount, 0)
+                      case ResourceKind.GasTag      => (0, carried.amount)
                       case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
                     deltas += WorldDelta.AddResources(worker.owner, m, g)
                     deltas += WorldDelta.SetCargo(workerId, None)
