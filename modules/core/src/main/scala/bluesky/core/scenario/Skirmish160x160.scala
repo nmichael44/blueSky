@@ -19,7 +19,6 @@ object Skirmish160x160 extends Scenario:
   inline val ScenarioId = "skirmish-160x160"
   inline val ArenaWidth = 160
   inline val ArenaHeight = 160
-  inline val DefaultSeed = Scenario.DefaultSeed
 
   private inline val TwoPlayers = 2
   private inline val HighGroundElevation = 1
@@ -298,45 +297,20 @@ object Skirmish160x160 extends Scenario:
 
     resourceSpawns ++ p1Spawns ++ p2Spawns
 
-  /** Sends every starting worker of `player` to a central mineral patch so they fan out naturally, as SC2 does. */
-  private def openingGather(state: GameState, player: PlayerId, targetTile: TileCoord): PlayerCommand =
-    val targetPos: Vec2 = tileCenter(targetTile)
-    val patchId: EntityId = state.resources.keysIterator
-      .map(EntityId(_))
-      .find(id => state.entityOf(id).exists(_.transform.position == targetPos))
-      .getOrElse(throw IllegalStateException(s"No opening mineral patch for player ${player.value}"))
-    val workerIds: Vector[EntityId] = state.entities.iterator
-      .collect:
-        case (rawId, base) if base.owner == player && base.spec.isWorker => EntityId(rawId)
-      .toVector
-    PlayerCommand(
-      Tick.Zero,
-      player,
-      CommandPayload.IssueOrder(workerIds, UnitOrder.Gather(patchId), queued = false),
-    )
-  end openingGather
-
   override def buildInitialState(seed: Long): GameState =
-    val empty: GameState = GameState.initial(
+    Scenario.buildMatchState(
       seed = seed,
       players = Vector(
         PlayerState(Player1, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
         PlayerState(Player2, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
       ),
+      initialSpawns = initialSpawns,
+      openingGatherTargets = Vector(
+        Player1 -> tileCenter(p1OpeningPatchTile),
+        Player2 -> tileCenter(p2OpeningPatchTile),
+      ),
+      rules = rules,
     )
-    val (spawnDeltas, _) = CommandPhase.run(empty, initialSpawns, rules)
-    val (withUnits, _) = Reducer.applyDeltas(empty, spawnDeltas, rules)
-    val openingOrders: Vector[PlayerCommand] = Vector(
-      openingGather(withUnits, Player1, p1OpeningPatchTile),
-      openingGather(withUnits, Player2, p2OpeningPatchTile),
-    )
-    val (orderDeltas, _) = CommandPhase.run(withUnits, openingOrders, rules)
-    val (withOrders, _) = Reducer.applyDeltas(withUnits, orderDeltas, rules)
-    val (spatialDeltas, _) = SpatialPhase.run(withOrders, rules)
-    val (withSpatial, _) = Reducer.applyDeltas(withOrders, spatialDeltas, rules)
-    val (visionDeltas, _) = VisionPhase.run(withSpatial, rules)
-    val (readyState, _) = Reducer.applyDeltas(withSpatial, visionDeltas, rules)
-    readyState
   end buildInitialState
 
 end Skirmish160x160

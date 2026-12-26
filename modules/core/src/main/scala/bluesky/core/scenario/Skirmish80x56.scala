@@ -6,7 +6,7 @@ import bluesky.core.sim.*
 import bluesky.core.world.{ StaticMap, Tile }
 import scala.collection.immutable.IntMap
 
-/** Default 1v1 symmetric skirmish arena (`80x56`) with main bases, natural/third expansions, and full starter tech. */
+/** Compact 1v1 symmetric skirmish arena (`80x56`) with main bases, expansions, and full starter tech. */
 object Skirmish80x56 extends Scenario:
   inline val ScenarioId = "skirmish-80x56"
   inline val ArenaWidth = 80
@@ -192,43 +192,21 @@ object Skirmish80x56 extends Scenario:
       p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++
       p2Buildings ++ p2Workers ++ p2Marines ++ p2Scouts ++ p2Tanks
 
-  /** Sends every starting worker of `player` to the middle patch of its main mineral line, as SC2 does. */
-  private def openingGather(state: GameState, player: PlayerId, mineralX: Int): PlayerCommand =
-    val middle: Vec2 = Vec2.fromInts(mineralX, FirstMineralY + (MineralPatchCount / 2) * MineralSpacing)
-    val patchId: EntityId = state.resources.keysIterator
-      .map(EntityId(_))
-      .find(id => state.entityOf(id).exists(_.transform.position == middle))
-      .getOrElse(throw IllegalStateException(s"No middle mineral patch for player ${player.value}"))
-    val workerIds: Vector[EntityId] = state.entities.iterator
-      .collect:
-        case (rawId, base) if base.owner == player && base.spec.isWorker => EntityId(rawId)
-      .toVector
-    PlayerCommand(
-      Tick.Zero,
-      player,
-      CommandPayload.IssueOrder(workerIds, UnitOrder.Gather(patchId), queued = false),
-    )
-  end openingGather
-
   override def buildInitialState(seed: Long): GameState =
-    val empty: GameState = GameState.initial(
+    val middleY: Int = FirstMineralY + (MineralPatchCount / 2) * MineralSpacing
+    Scenario.buildMatchState(
       seed = seed,
       players = Vector(
         PlayerState(Player1, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
         PlayerState(Player2, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
       ),
+      initialSpawns = initialSpawns,
+      openingGatherTargets = Vector(
+        Player1 -> Vec2.fromInts(P1MineralX, middleY),
+        Player2 -> Vec2.fromInts(P2MineralX, middleY),
+      ),
+      rules = rules,
     )
-    val (spawnDeltas, _) = CommandPhase.run(empty, initialSpawns, rules)
-    val (withUnits, _) = Reducer.applyDeltas(empty, spawnDeltas, rules)
-    val openingOrders: Vector[PlayerCommand] =
-      Vector(openingGather(withUnits, Player1, P1MineralX), openingGather(withUnits, Player2, P2MineralX))
-    val (orderDeltas, _) = CommandPhase.run(withUnits, openingOrders, rules)
-    val (withOrders, _) = Reducer.applyDeltas(withUnits, orderDeltas, rules)
-    val (spatialDeltas, _) = SpatialPhase.run(withOrders, rules)
-    val (withSpatial, _) = Reducer.applyDeltas(withOrders, spatialDeltas, rules)
-    val (visionDeltas, _) = VisionPhase.run(withSpatial, rules)
-    val (readyState, _) = Reducer.applyDeltas(withSpatial, visionDeltas, rules)
-    readyState
   end buildInitialState
 
 end Skirmish80x56

@@ -249,7 +249,7 @@ Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/
 | Scout | 5 s | 30 s (Viking) |
 | Artillery Tank | 7 s | 32 s (Siege Tank) |
 
-- **Where:** The `...BuildTicks` constants in `Skirmish80x56`, at 20 ticks per second.
+- **Where:** The `...BuildTicks` constants in `StandardUnits`, at 20 ticks per second.
 - **Check before using the SC2 numbers:** They are from memory, and only a starting point. Our costs, mining speed and map size differ, so the right times have to be found by playing.
 - **Also look at:** Buildings, which take 8 s (Supply Depot) to 18 s (Command Base) and are also much faster than in SC2. If only the units get slower, the balance between the two changes.
 
