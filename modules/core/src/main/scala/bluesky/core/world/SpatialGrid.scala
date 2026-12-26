@@ -78,7 +78,8 @@ final class SpatialGrid private (
   override def equals(other: Any): Boolean =
     other match
       case that: SpatialGrid =>
-        if cols != that.cols || rows != that.rows || cellSize != that.cellSize || cells.length != that.cells.length then
+        // `cells.length` is always `cols * rows` (enforced by the private constructor's only callers).
+        if cols != that.cols || rows != that.rows || cellSize != that.cellSize then
           false
         else
           var i: Int = 0
@@ -96,6 +97,7 @@ final class SpatialGrid private (
     var i: Int = 0
     while i < cells.length do
       val bucket: IArray[Int] = cells(i)
+      h = h * HashPrime + bucket.length
       var j: Int = 0
       while j < bucket.length do
         h = h * HashPrime + bucket(j)

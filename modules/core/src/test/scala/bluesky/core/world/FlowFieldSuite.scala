@@ -71,6 +71,23 @@ final class FlowFieldSuite extends ScalaCheckSuite:
     val fromStatic: FlowField = FlowField.compute(walledMapWithGap, BitSet.empty, goal)
     val fromDynamic: FlowField = FlowField.compute(openMap, dynamicWall, goal)
     assertEquals(fromDynamic, fromStatic)
+    assertEquals(fromDynamic.hashCode(), fromStatic.hashCode())
+
+  test("equals and hashCode account for building even when distances and directions match"):
+    val goal: TileCoord = TileCoord(5, 5)
+    val blocked: BitSet = BitSet.fromSpecific(
+      Vector(goal, TileCoord(4, 4), TileCoord(6, 4), TileCoord(4, 6), TileCoord(6, 6))
+        .map(tile => openMap.indexOf(tile.x, tile.y)),
+    )
+    val mask: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, blocked)
+    val withoutBuilding: FlowField = FlowField.computeWithMask(openMap, mask, goal, None)
+    val withBuilding: FlowField = FlowField.computeWithMask(openMap, mask, goal, Some(Footprint(goal, 1)))
+    val withSameBuilding: FlowField = FlowField.computeWithMask(openMap, mask, goal, Some(Footprint(goal, 1)))
+
+    assertNotEquals(withBuilding, withoutBuilding)
+    assertNotEquals(withBuilding.hashCode(), withoutBuilding.hashCode())
+    assertEquals(withBuilding, withSameBuilding)
+    assertEquals(withBuilding.hashCode(), withSameBuilding.hashCode())
 
   private def tilesOf(building: Footprint): Vector[TileCoord] =
     for

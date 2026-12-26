@@ -63,10 +63,16 @@ final class FlowField private (
   end equals
 
   override def hashCode(): Int =
-    var h: Int = ((width * HashPrime + height) * HashPrime) + goal.hashCode()
+    var h: Int = width * HashPrime + height
+    h = h * HashPrime + goal.hashCode()
+    h = h * HashPrime + building.hashCode()
     var i: Int = 0
     while i < distances.length do
       h = h * HashPrime + distances(i)
+      i += 1
+    i = 0
+    while i < dirIndices.length do
+      h = h * HashPrime + dirIndices(i).toInt
       i += 1
     h
   end hashCode

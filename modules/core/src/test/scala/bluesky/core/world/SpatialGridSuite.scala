@@ -61,6 +61,26 @@ final class SpatialGridSuite extends ScalaCheckSuite:
     val hits: Vector[EntityId] = grid.queryRadius(Vec2.fromInts(4, 3), Fixed.One, entities)
     assertEquals(hits, Vector(EntityId(1), EntityId(2)))
 
+  test("equals and hashCode distinguish different cell distributions of the same entity IDs"):
+    def entityAt(x: Int, y: Int): EntityBase =
+      EntityBase(defaultSpec, defaultOwner, Transform(Vec2.fromInts(x, y), Fixed.Zero, unitRadius))
+    end entityAt
+
+    val bothInCell0: SpatialGrid = SpatialGrid.build(MapSize, MapSize, IntMap(1 -> entityAt(1, 1), 2 -> entityAt(2, 1)))
+    val bothInCell0Copy: SpatialGrid =
+      SpatialGrid.build(MapSize, MapSize, IntMap(1 -> entityAt(1, 1), 2 -> entityAt(2, 1)))
+    val splitAcrossCells: SpatialGrid =
+      SpatialGrid.build(MapSize, MapSize, IntMap(1 -> entityAt(1, 1), 2 -> entityAt(5, 1)))
+    val shiftedSingleCell: SpatialGrid =
+      SpatialGrid.build(MapSize, MapSize, IntMap(1 -> entityAt(5, 1), 2 -> entityAt(6, 1)))
+
+    assertEquals(bothInCell0, bothInCell0Copy)
+    assertEquals(bothInCell0.hashCode(), bothInCell0Copy.hashCode())
+    assertNotEquals(bothInCell0, splitAcrossCells)
+    assertNotEquals(bothInCell0.hashCode(), splitAcrossCells.hashCode())
+    assertNotEquals(bothInCell0, shiftedSingleCell)
+    assertNotEquals(bothInCell0.hashCode(), shiftedSingleCell.hashCode())
+
   property("SpatialGrid.queryRadius matches brute-force scan in exact ascending EntityId order"):
     forAll(genEntities, genQuery):
       case (entities, (center, radius)) =>
