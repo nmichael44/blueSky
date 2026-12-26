@@ -553,3 +553,44 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 **Tests to add:**
 - `CommandCardSuite`: selecting a constructing worker still shows all build buttons alongside a non-conflicting Halt button.
 - `ConstructionSuite`: a constructing worker with a Shift-queued `PlaceBuilding` followed by a Shift-queued `Gather` finishes building 1, walks to and constructs building 2, then mines minerals.
+
+## Workers play musical chairs on mineral patches while leaving a farther patch unclaimed
+
+**Problem:** Workers can spend a very long time bouncing between a subset of mineral patches — repeatedly kicking each other off — while a completely unclaimed patch sits untouched at the other end of the same mineral line.
+
+**Reproduced on:** `Skirmish160x160` right from tick 0 with zero extra commands (8 starting workers on 8 patches). Three workers settle on `P5..P7`, `P8` at `(14.5, 145.5)` stays at **0 workers for 2,000+ ticks (100+ s)**, and the remaining **5 workers** rotate endlessly across the 4 northern patches (`P1..P4`), making **115 patch switches** over 2,000 ticks (`P4 -> P3 -> P2 -> P1 -> P3 -> P2 -> P1...`).
+
+**Cause:**
+1. **`NodeOccupancy.nearestFreePatch` ignores workers in transit:** `NodeOccupancy` only tracks `busyTicks` (`HarvestStage.Gathering`) and `nextInLine` (`HarvestStage.Waiting`), not workers in `MovingToResource` or `ReturningToDropoff`. Because a worker spends ~24–30 ticks of every ~64–70 tick cycle walking to and from the Command Base, its patch looks "free" roughly 40% of the time. A bouncing worker therefore steals a nearby patch whose owner is dropping off instead of walking to a truly unclaimed patch further away; moments later the returning owner gets evicted and steals the next nearby patch, sustaining the loop.
+2. **Same-tick switches are not reserved:** When multiple workers bounce on the same tick (e.g., during the opening split), `moveToPatch` does not update `NodeOccupancy`, so all of them switch to the exact same patch and create the initial imbalance.
+3. **`PatchSwitchRadiusTiles = 10` is narrower than `Skirmish160x160`'s 8-patch crescent:** Opposite ends of `WestMineralOffsets` are `11.0–11.18` tiles apart (up to ~`12.4` tiles including the worker's offset from the patch center), so a worker bouncing at `P1` or `P2` cannot even see `P8` as a candidate.
+
+**Wanted:**
+- Track total assigned harvesters per patch in `NodeOccupancy` across all `HarvestStage`s (`MovingToResource`, `Gathering`, `Waiting`, `ReturningToDropoff`), and update counts live during the tick whenever `moveToPatch` moves a worker from one patch to another.
+- Only switch to a strictly less-crowded patch (`targetAssigned <= currentAssigned - 2`, guaranteeing strict decrease of $\sum_p \text{assigned}(p)^2$ so switching always converges without cycles): prefer fewest assigned workers first (so any unclaimed `0`-assigned patch beats a `1`-assigned patch whose owner is delivering cargo), breaking ties by currently unoccupied (`!busy && !waiting`), nearest distance, then lowest `EntityId`.
+- Widen `PatchSwitchRadiusTiles` from `10` to `13` or `14` so the entire 8-patch mineral crescent is reachable from every patch while staying well below the distance to neighboring expansions (~22 tiles on `Skirmish80x56`, ~42 tiles on `Skirmish160x160`) and the existing 16-tile test in `EconomySuite`.
+- Check interaction with SC2 mineral-walking (below): removing unit bumping makes worker trip timings more regular, which could otherwise make musical-chairs cycles last even longer if `NodeOccupancy` is not fixed alongside it.
+
+**Where:** `EconomyPhase` (`PatchSwitchRadiusTiles`, `NodeOccupancy`, `waitOrSwitchPatch`, `moveToPatch`).
+
+**Tests to add:**
+- `ScenarioRegistrySuite` / `EconomySuite`: on `Skirmish160x160`, all 8 opening workers settle 1-per-patch across all 8 patches quickly (no patch left unclaimed) and stop switching once settled.
+- `EconomySuite`: 5 workers on 4 patches (with no 5th patch) settle into `[2, 1, 1, 1]` with zero ongoing patch-stealing; 5 workers on 4 close patches plus 1 farther unclaimed patch within the mineral line settle 1-per-patch across all 5; 16 workers on 8 patches settle cleanly to 2-per-patch.
+
+## Harvesting workers should pass through other units while mining (SC2 mineral-walking)
+
+**Problem:** Workers currently collide with and separate from all other ground units (including other harvesting workers) at all times. During mining this causes workers to bump and detour around each other, and `MovementPhase.idleSeparate` pushes `Gathering` and `Waiting` workers (which have `OrderQueue.Empty`) out of the way — at 16 workers on 8 patches in `Skirmish160x160`, waiting workers are pushed out of harvest reach and lose their place in line ~90 times per 2,000 ticks.
+
+**Wanted:** Implement the SC2 "mineral-walking" behavior:
+- **Only while actively harvesting** (i.e., `state.harvesters.contains(id)` — moving to a resource, extracting, waiting at a node, or returning cargo), workers ignore unit-vs-unit separation/collision so they pass smoothly through other workers and ground units (and other units do not push or get pushed by harvesting workers).
+- Keep normal terrain and building collision (`resolveMove` / `canOccupy` / flow fields) so harvesting workers still path around cliffs and structures.
+- Workers on non-harvest orders (`MoveTo`, `Attack`, `AttackMove`, `Patrol`, `Build`, `Construct`, `HoldPosition`, or idle) keep normal unit separation.
+- Keep `Gathering` and `Waiting` workers stationary instead of running `idleSeparate` on them.
+- Re-check mineral-line settling and saturation timing (`ScenarioRegistrySuite` 2-worker mineral and 3-worker gas saturation tests) together with the patch-switching fix above, since removing bumping changes arrival phasing and could otherwise prolong patch-switching cycles if done in isolation.
+
+**Where:** `MovementPhase` (`ShardRunner.stepEntity`, `computeSeparation`, `idleSeparate`).
+
+**Tests to add:**
+- `EconomySuite` / `MovementSuite`: harvesting workers pass cleanly through blocking ground units and each other without deflecting or pushing `Gathering`/`Waiting` workers out of harvest reach.
+- `MovementSuite`: idle or move-ordered workers (not in `state.harvesters`) still separate normally from other ground units.
+- `ScenarioRegistrySuite`: 2-worker mineral saturation and 3-worker gas saturation tests remain green, and determinism (`StateHash` replay) holds.
