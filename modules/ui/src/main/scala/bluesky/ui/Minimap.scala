@@ -14,6 +14,11 @@ final case class MinimapRect(
 ):
   def panelRight: Double = panelX + panelW
   def panelBottom: Double = panelY + panelH
+
+  /** Whether screen rectangle `(x, y, w, h)` intersects the minimap panel frame. */
+  def overlapsPanel(x: Double, y: Double, w: Double, h: Double): Boolean =
+    x < panelRight && x + w > panelX && y < panelBottom && y + h > panelY
+  end overlapsPanel
 end MinimapRect
 
 /** Pure bottom-left tactical minimap layout, coordinate mapping, and camera jump helpers. */

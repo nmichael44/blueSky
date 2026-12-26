@@ -116,19 +116,20 @@ final class GlHudRenderer private (
           val x: Float = cx - pw * 0.5f
           val y: Float = cy - ph * 0.5f
 
-          setFill(0.045f, 0.065f, 0.09f, 0.86f)
-          fillRoundRect(x, y, pw, ph, BadgeCornerRadiusPx)
+          if !data.minimapRect.overlapsPanel(x.toDouble, y.toDouble, pw.toDouble, ph.toDouble) then
+            setFill(0.045f, 0.065f, 0.09f, 0.86f)
+            fillRoundRect(x, y, pw, ph, BadgeCornerRadiusPx)
 
-          val (br, bg, bb, tr, tg, tb) = (badge.level.tag: @switch) match
-            case SaturationLevel.UnderTag   => (0.38f, 0.48f, 0.62f, 0.95f, 0.97f, 1.0f)
-            case SaturationLevel.OptimalTag => (0.31f, 0.92f, 0.50f, 0.38f, 0.98f, 0.56f)
-            case SaturationLevel.OverTag    => (1.0f, 0.38f, 0.34f, 1.0f, 0.44f, 0.38f)
-            case other => throw IllegalStateException(s"Unhandled SaturationLevel tag: $other")
+            val (br, bg, bb, tr, tg, tb) = (badge.level.tag: @switch) match
+              case SaturationLevel.UnderTag   => (0.38f, 0.48f, 0.62f, 0.95f, 0.97f, 1.0f)
+              case SaturationLevel.OptimalTag => (0.31f, 0.92f, 0.50f, 0.38f, 0.98f, 0.56f)
+              case SaturationLevel.OverTag    => (1.0f, 0.38f, 0.34f, 1.0f, 0.44f, 0.38f)
+              case other => throw IllegalStateException(s"Unhandled SaturationLevel tag: $other")
 
-          setStroke(br, bg, bb, 0.92f, 1.2f)
-          strokeRoundRect(x, y, pw, ph, BadgeCornerRadiusPx)
-          setFill(tr, tg, tb, 1.0f)
-          nvgText(vg, cx, cy + 0.5f, label)
+            setStroke(br, bg, bb, 0.92f, 1.2f)
+            strokeRoundRect(x, y, pw, ph, BadgeCornerRadiusPx)
+            setFill(tr, tg, tb, 1.0f)
+            nvgText(vg, cx, cy + 0.5f, label)
 
       nvgRestore(vg)
   end drawSaturationBadges

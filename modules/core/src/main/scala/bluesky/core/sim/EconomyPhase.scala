@@ -14,7 +14,7 @@ object EconomyPhase:
   private inline val NoEntityId = -1
   private inline val BuildingReachMarginNum = 1L
   private inline val BuildingReachMarginDen = 4L
-  private inline val ResourceReachMarginNum = 1L
+  private inline val ResourceReachMarginNum = 3L
   private inline val ResourceReachMarginDen = 4L
   private inline val SpawnOffsetMarginNum = 3L
   private inline val SpawnOffsetMarginDen = 4L
