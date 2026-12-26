@@ -3,7 +3,7 @@ package bluesky.app
 import bluesky.ai.{ BotConfig, SkirmishBot }
 import bluesky.core.math.Vec2
 import bluesky.core.model.{ GameState, PlayerId }
-import bluesky.core.scenario.{ Scenario, ScenarioRegistry, Skirmish80x56 }
+import bluesky.core.scenario.{ Scenario, ScenarioRegistry }
 import bluesky.core.sim.StateHash
 import bluesky.engine.*
 import bluesky.protocol.ReplayFile
@@ -82,7 +82,7 @@ object Main extends IOApp:
     windowed: Boolean,
     voice: Option[VoiceLanguage],
   ): IO[Unit] =
-    val startState: GameState = scenario.buildInitialState(Skirmish80x56.DefaultSeed)
+    val startState: GameState = scenario.buildInitialState(Scenario.DefaultSeed)
     val redBotConfig: BotConfig = BotConfig(
       playerId = player2,
       attackTargetFallback = scenario.homeBaseFor(player1),
@@ -90,7 +90,7 @@ object Main extends IOApp:
     )
     for
       queue <- LocalCommandQueue.create[IO]
-      recorder <- RecordingCommandSource.wrap[IO](Skirmish80x56.DefaultSeed, queue)
+      recorder <- RecordingCommandSource.wrap[IO](Scenario.DefaultSeed, queue)
       engine <- SimulationEngine.createParallel[IO](startState, scenario.rules, recorder)
       redBot = SkirmishBot[IO](redBotConfig, scenario.rules, engine, queue)
       simFiber <- engine.runForever.start

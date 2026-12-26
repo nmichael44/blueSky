@@ -6,12 +6,12 @@ import bluesky.core.sim.*
 import bluesky.core.world.{ StaticMap, Tile }
 import scala.collection.immutable.IntMap
 
-/** Default 1v1 symmetric skirmish arena (`80x56`) with main bases, natural/third expansions, and full starter tech. */
+/** Compact 1v1 symmetric skirmish arena (`80x56`) with main bases, expansions, and full starter tech. */
 object Skirmish80x56 extends Scenario:
   inline val ScenarioId = "skirmish-80x56"
   inline val ArenaWidth = 80
   inline val ArenaHeight = 56
-  inline val DefaultSeed = 2026L
+  inline val DefaultSeed = Scenario.DefaultSeed
 
   private inline val TwoPlayers = 2
   private inline val CenterWallStartX = 39
@@ -30,47 +30,6 @@ object Skirmish80x56 extends Scenario:
   private inline val BaseRampEndY = 30
   private inline val HighGroundElevation = 1
 
-  private inline val WorkerHp = 45
-  private inline val MarineHp = 45
-  private inline val ScoutHp = 75
-  private inline val TankHp = 160
-  private inline val BaseHp = 500
-  private inline val BarracksHp = 350
-  private inline val DepotHp = 250
-  private inline val FactoryHp = 420
-  private inline val RefineryHp = 300
-  private inline val WorkerSpeed = 4
-  private inline val MarineSpeed = 4
-  private inline val ScoutSpeed = 6
-  private inline val TankSpeed = 3
-  private inline val WorkerCost = 50
-  private inline val MarineCost = 50
-  private inline val ScoutMineralCost = 100
-  private inline val ScoutGasCost = 25
-  private inline val TankMineralCost = 150
-  private inline val TankGasCost = 75
-  private inline val BaseMineralCost = 400
-  private inline val BarracksMineralCost = 150
-  private inline val DepotMineralCost = 100
-  private inline val FactoryMineralCost = 150
-  private inline val FactoryGasCost = 50
-  private inline val RefineryMineralCost = 75
-  private inline val WorkerBuildTicks = 60
-  private inline val MarineBuildTicks = 80
-  private inline val ScoutBuildTicks = 100
-  private inline val TankBuildTicks = 140
-  private inline val BaseBuildTicks = 360
-  private inline val BarracksBuildTicks = 240
-  private inline val DepotBuildTicks = 160
-  private inline val FactoryBuildTicks = 280
-  private inline val RefineryBuildTicks = 200
-  private inline val BaseSupplyProvided = 40
-  private inline val DepotSupplyProvided = 12
-  private inline val BaseFootprint = 4
-  private inline val BarracksFootprint = 3
-  private inline val DepotFootprint = 2
-  private inline val FactoryFootprint = 3
-  private inline val RefineryFootprint = 3
   private inline val MineralPatchAmount = 1500
   private inline val GasGeyserAmount = 2000
   private inline val MineralPatchCount = 5
@@ -100,9 +59,6 @@ object Skirmish80x56 extends Scenario:
   private val tankKind: UnitKindId = UnitKinds.ArtilleryTank
   private val baseKind: UnitKindId = UnitKinds.CommandBase
   private val barracksKind: UnitKindId = UnitKinds.Barracks
-  private val depotKind: UnitKindId = UnitKinds.SupplyDepot
-  private val factoryKind: UnitKindId = UnitKinds.Factory
-  private val refineryKind: UnitKindId = UnitKinds.Refinery
 
   override val id: String = ScenarioId
   override val name: String = "Symmetric Skirmish (80x56)"
@@ -137,149 +93,7 @@ object Skirmish80x56 extends Scenario:
         Tile.openAt(HighGroundElevation)
       else Tile.Open
 
-  override val rules: GameRules = GameRules.fromSpecs(
-    specs = Seq(
-      UnitSpec(
-        kind = workerKind,
-        name = "Worker",
-        maxHp = Fixed.fromInt(WorkerHp),
-        moveSpeed = Fixed.fromInt(WorkerSpeed),
-        radius = Fixed.fromRatio(1L, 3L),
-        supplyCost = 1,
-        layer = MovementLayer.Ground,
-        mineralCost = WorkerCost,
-        buildTicks = WorkerBuildTicks,
-        isWorker = true,
-      ),
-      UnitSpec(
-        kind = marineKind,
-        name = "Marine",
-        maxHp = Fixed.fromInt(MarineHp),
-        moveSpeed = Fixed.fromInt(MarineSpeed),
-        radius = Fixed.fromRatio(3L, 8L),
-        supplyCost = 1,
-        layer = MovementLayer.Ground,
-        mineralCost = MarineCost,
-        buildTicks = MarineBuildTicks,
-        weapon = Some(WeaponSpec(damage = Fixed.fromInt(6), range = Fixed.fromInt(5), cooldownTicks = 12)),
-        sightRange = Fixed.fromInt(8),
-      ),
-      UnitSpec(
-        kind = scoutKind,
-        name = "Scout",
-        maxHp = Fixed.fromInt(ScoutHp),
-        moveSpeed = Fixed.fromInt(ScoutSpeed),
-        radius = Fixed.fromRatio(2L, 5L),
-        supplyCost = 2,
-        layer = MovementLayer.Air,
-        mineralCost = ScoutMineralCost,
-        gasCost = ScoutGasCost,
-        buildTicks = ScoutBuildTicks,
-        weapon = Some(
-          WeaponSpec(
-            damage = Fixed.fromInt(10),
-            range = Fixed.fromInt(6),
-            cooldownTicks = 16,
-            projectileSpeed = Fixed.fromInt(16),
-          ),
-        ),
-        sightRange = Fixed.fromInt(10),
-      ),
-      UnitSpec(
-        kind = tankKind,
-        name = "Artillery Tank",
-        maxHp = Fixed.fromInt(TankHp),
-        moveSpeed = Fixed.fromInt(TankSpeed),
-        radius = Fixed.fromRatio(3L, 4L),
-        supplyCost = 3,
-        layer = MovementLayer.Ground,
-        mineralCost = TankMineralCost,
-        gasCost = TankGasCost,
-        buildTicks = TankBuildTicks,
-        weapon = Some(
-          WeaponSpec(
-            damage = Fixed.fromInt(28),
-            range = Fixed.fromInt(8),
-            cooldownTicks = 32,
-            projectileSpeed = Fixed.fromInt(12),
-            splashRadius = Fixed.fromInt(2),
-            acquisitionRange = Fixed.fromInt(9),
-          ),
-        ),
-        sightRange = Fixed.fromInt(10),
-      ),
-      UnitSpec(
-        kind = baseKind,
-        name = "Command Base",
-        maxHp = Fixed.fromInt(BaseHp),
-        moveSpeed = Fixed.Zero,
-        radius = Fixed.fromInt(2),
-        supplyCost = 0,
-        layer = MovementLayer.Ground,
-        mineralCost = BaseMineralCost,
-        buildTicks = BaseBuildTicks,
-        supplyProvided = BaseSupplyProvided,
-        footprintTiles = BaseFootprint,
-        isDropoff = true,
-        trainableKinds = Vector(workerKind),
-      ),
-      UnitSpec(
-        kind = barracksKind,
-        name = "Barracks",
-        maxHp = Fixed.fromInt(BarracksHp),
-        moveSpeed = Fixed.Zero,
-        radius = Fixed.fromRatio(3L, 2L),
-        supplyCost = 0,
-        layer = MovementLayer.Ground,
-        mineralCost = BarracksMineralCost,
-        buildTicks = BarracksBuildTicks,
-        footprintTiles = BarracksFootprint,
-        trainableKinds = Vector(marineKind),
-      ),
-      UnitSpec(
-        kind = depotKind,
-        name = "Supply Depot",
-        maxHp = Fixed.fromInt(DepotHp),
-        moveSpeed = Fixed.Zero,
-        radius = Fixed.One,
-        supplyCost = 0,
-        layer = MovementLayer.Ground,
-        mineralCost = DepotMineralCost,
-        buildTicks = DepotBuildTicks,
-        supplyProvided = DepotSupplyProvided,
-        footprintTiles = DepotFootprint,
-      ),
-      UnitSpec(
-        kind = factoryKind,
-        name = "Factory",
-        maxHp = Fixed.fromInt(FactoryHp),
-        moveSpeed = Fixed.Zero,
-        radius = Fixed.fromRatio(3L, 2L),
-        supplyCost = 0,
-        layer = MovementLayer.Ground,
-        mineralCost = FactoryMineralCost,
-        gasCost = FactoryGasCost,
-        buildTicks = FactoryBuildTicks,
-        footprintTiles = FactoryFootprint,
-        prerequisites = Vector(barracksKind),
-        trainableKinds = Vector(tankKind, scoutKind),
-      ),
-      UnitSpec(
-        kind = refineryKind,
-        name = "Refinery",
-        maxHp = Fixed.fromInt(RefineryHp),
-        moveSpeed = Fixed.Zero,
-        radius = Fixed.fromRatio(3L, 2L),
-        supplyCost = 0,
-        layer = MovementLayer.Ground,
-        mineralCost = RefineryMineralCost,
-        buildTicks = RefineryBuildTicks,
-        footprintTiles = RefineryFootprint,
-        isRefinery = true,
-      ),
-    ),
-    map = arenaMap,
-  )
+  override val rules: GameRules = GameRules.fromSpecs(StandardUnits.Specs, arenaMap)
 
   override val rulesHash: Long = StateHash.rulesHash(rules)
 
@@ -378,43 +192,21 @@ object Skirmish80x56 extends Scenario:
       p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++
       p2Buildings ++ p2Workers ++ p2Marines ++ p2Scouts ++ p2Tanks
 
-  /** Sends every starting worker of `player` to the middle patch of its main mineral line, as SC2 does. */
-  private def openingGather(state: GameState, player: PlayerId, mineralX: Int): PlayerCommand =
-    val middle: Vec2 = Vec2.fromInts(mineralX, FirstMineralY + (MineralPatchCount / 2) * MineralSpacing)
-    val patchId: EntityId = state.resources.keysIterator
-      .map(EntityId(_))
-      .find(id => state.entityOf(id).exists(_.transform.position == middle))
-      .getOrElse(throw IllegalStateException(s"No middle mineral patch for player ${player.value}"))
-    val workerIds: Vector[EntityId] = state.entities.iterator
-      .collect:
-        case (rawId, base) if base.owner == player && base.spec.isWorker => EntityId(rawId)
-      .toVector
-    PlayerCommand(
-      Tick.Zero,
-      player,
-      CommandPayload.IssueOrder(workerIds, UnitOrder.Gather(patchId), queued = false),
-    )
-  end openingGather
-
   override def buildInitialState(seed: Long): GameState =
-    val empty: GameState = GameState.initial(
+    val middleY: Int = FirstMineralY + (MineralPatchCount / 2) * MineralSpacing
+    Scenario.buildMatchState(
       seed = seed,
       players = Vector(
         PlayerState(Player1, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
         PlayerState(Player2, InitialMinerals, InitialGas, 0, InitialSupplyCap, 0),
       ),
+      initialSpawns = initialSpawns,
+      openingGatherTargets = Vector(
+        Player1 -> Vec2.fromInts(P1MineralX, middleY),
+        Player2 -> Vec2.fromInts(P2MineralX, middleY),
+      ),
+      rules = rules,
     )
-    val (spawnDeltas, _) = CommandPhase.run(empty, initialSpawns, rules)
-    val (withUnits, _) = Reducer.applyDeltas(empty, spawnDeltas, rules)
-    val openingOrders: Vector[PlayerCommand] =
-      Vector(openingGather(withUnits, Player1, P1MineralX), openingGather(withUnits, Player2, P2MineralX))
-    val (orderDeltas, _) = CommandPhase.run(withUnits, openingOrders, rules)
-    val (withOrders, _) = Reducer.applyDeltas(withUnits, orderDeltas, rules)
-    val (spatialDeltas, _) = SpatialPhase.run(withOrders, rules)
-    val (withSpatial, _) = Reducer.applyDeltas(withOrders, spatialDeltas, rules)
-    val (visionDeltas, _) = VisionPhase.run(withSpatial, rules)
-    val (readyState, _) = Reducer.applyDeltas(withSpatial, visionDeltas, rules)
-    readyState
   end buildInitialState
 
 end Skirmish80x56
