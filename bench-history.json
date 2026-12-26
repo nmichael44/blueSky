@@ -2182,5 +2182,44 @@
       "visionGrid": 0.139,
       "total": 2.318
     }
+  },
+  {
+    "sha": "75ec23ecc7a54c29805da2b2e3182458f2ee6766",
+    "shortSha": "75ec23e",
+    "date": "2026-12-26T12:29:27+02:00",
+    "message": "perf(core): use SortedVector binary search instead of BitSet in FlowFieldCache.evictExcess (#117)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "8795555792861625083",
+    "sequential": {
+      "avgMs": 1.6023,
+      "p50Ms": 1.4543,
+      "p95Ms": 2.482,
+      "p99Ms": 4.1114,
+      "maxMs": 4.2969
+    },
+    "parallel": {
+      "avgMs": 1.6252,
+      "p50Ms": 1.4084,
+      "p95Ms": 3.1167,
+      "p99Ms": 6.1961,
+      "maxMs": 6.6532
+    },
+    "phasesMs": {
+      "command": 0.0257,
+      "economy": 0.055,
+      "flowFields": 0.1624,
+      "movement": 1.1632,
+      "combat": 0.1059,
+      "resolution": 0.0091,
+      "spatialGrid": 0.0231,
+      "visionGrid": 0.1021,
+      "total": 1.6464
+    }
   }
 ]
