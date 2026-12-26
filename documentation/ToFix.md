@@ -450,24 +450,23 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 
 **Tests to add:** Joining a room on a map that is not the default one works, or for the quick fix, the error names the map. A client with really different rules is still refused.
 
-## Rallying a Command Base to a geyser does not make trained workers mine gas
+## Test and verify rallying a Command Base to a geyser / Refinery
 
-**Problem:** Rallying a Command Base onto a mineral patch automatically sends newly trained workers to mine minerals, but rallying it onto a gas geyser (before its Refinery finishes — either a bare geyser or an under-construction Refinery) does not: trained workers walk up to the Refinery and stand idle outside it instead of mining gas once the Refinery is ready.
+**Status:** Rallying a Command Base to an already-completed Refinery works (just like rallying to a mineral patch), so this needs verification rather than being confirmed broken overall. The edge cases to test and decide on are rallying onto a **bare geyser** or an **under-construction Refinery**.
 
-**Cause:**
-- On right-click in `GlClient`, `WorldPicking.findGatherTargetAtScreen` filters with `state.isHarvestableBy(player, geyserId)`, which is `false` for bare geysers and unfinished Refineries. So the Command Base receives a plain `UnitOrder.MoveTo` rally instead of `UnitOrder.Gather(geyserId)` (and only emits a "Build a Refinery" refusal when workers are selected, not when a Command Base is selected).
-- Even if a `UnitOrder.Gather(geyserId)` rally order were stored while a Refinery is still under construction, `Reducer.spawnEntity` puts the newly trained worker straight into `harvesters`, and `EconomyPhase.stepHarvesters` sees `!state.isHarvestableBy` on the next tick and immediately redirects it to a mineral patch via `seekPatch` instead of waiting for the Refinery to finish.
+**What to check in the code:**
+- On right-click in `GlClient`, `WorldPicking.findGatherTargetAtScreen` filters with `state.isHarvestableBy(player, geyserId)`, which is `true` for a completed Refinery but `false` for bare geysers and unfinished Refineries (producing a plain `UnitOrder.MoveTo` rally instead of `UnitOrder.Gather(geyserId)`).
+- If `UnitOrder.Gather(geyserId)` is ever stored on an unfinished Refinery, `Reducer.spawnEntity` puts the newly trained worker into `harvesters`, and `EconomyPhase.stepHarvesters` redirects it to minerals on the next tick while `!state.isHarvestableBy`.
 
-**Wanted:** Rallying a Command Base onto an own under-construction Refinery (or bare geyser, matching SC2) stores a `UnitOrder.Gather(geyserId)` rally (with the blue gather rally line). When a trained worker arrives:
-- If the player's own Refinery is finished, it starts mining gas immediately.
-- If the player's own Refinery is still under construction, it waits outside and starts mining as soon as the Refinery completes (instead of going idle or running off to minerals).
-- If the geyser is still bare (no Refinery started yet), decide whether rallying is allowed (workers wait until a Refinery completes, or redirect to minerals) or refused with a clear message.
+**Wanted:**
+- Verify end-to-end (in-game and with tests) that rallying a Command Base to a completed Refinery sends trained workers straight into gas mining.
+- Decide and test the desired behavior when rallying onto an own under-construction Refinery (or bare geyser): e.g., store `UnitOrder.Gather(geyserId)` and wait for the Refinery to complete instead of standing idle at a `MoveTo` point.
 
 **Where:** `WorldPicking.findGatherTargetAtScreen`, `GlClient` right-click handling for buildings, `EconomyPhase.stepHarvesters`, and `Reducer.spawnEntity`.
 
 **Tests to add:**
-- Right-clicking an under-construction Refinery with a Command Base selected sets a `UnitOrder.Gather(geyserId)` rally.
-- A worker trained from a Command Base rallied to an unfinished Refinery starts mining gas once the Refinery completes (and does not stand idle outside it).
+- Rallying a Command Base to a completed Refinery sends newly trained workers to mine gas automatically.
+- Rallying a Command Base to an under-construction Refinery (and to a bare geyser) behaves as decided once specified.
 
 ## Ground units pass through bare gas geysers and can stand inside them
 
@@ -524,3 +523,33 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 **Tests to add:**
 - `InstanceBatchAndPackerSuite`: a worker in `HarvestStage.Gathering` on gas is omitted from packed unit models, and reappears in `HarvestStage.ReturningToDropoff` with cargo.
 - `EconomySuite` / `CombatAndVisionSuite`: a worker inside a Refinery cannot be targeted while extracting, reappears when done or if the Refinery is destroyed, and still counts toward `WorkerSaturation`.
+
+## Constructing workers cannot Shift-queue buildings (Command Card hides build buttons)
+
+**Problem:** While a worker is busy constructing a building, the player cannot Shift-queue another building (or see normal worker commands on the Command Card). Pressing `T` halts construction instead, and the build hotkeys (`Q`/`W`/`E`/`R`/`T`) disappear completely.
+
+**How SC2 does it (Terran SCV):**
+- An SCV constructing a building keeps its full normal Command Card (Move, Patrol, Hold, Attack, Gather, Build Basic/Advanced) plus **Halt** on its own dedicated slot — Halt never replaces the Build buttons.
+- Non-Shift orders are ignored while constructing (only Halt interrupts it), whereas **any Shift-queued order** is appended after the current construction:
+  - `Shift + Right-click` on minerals / a completed Refinery queues returning to harvest as soon as the building finishes.
+  - Entering Build mode and placing with `Shift + LMB` queues constructing a 2nd/3rd building in sequence (and chaining `Shift + Right-click` minerals after the last building).
+  - `Shift + Right-click` ground / `A` / `P` / `H` queues Move, Attack-Move, Patrol, or Hold Position after construction.
+  - `Shift + Right-click` another paused building queues resuming it after the current one finishes.
+- Queued order lines and translucent building ghosts show the full chain starting from the building under construction.
+
+**Cause in BlueSky:**
+- `CommandPhase` and `CommandCard.builderFor(..., queued = true)` already support Shift-queued `MoveTo`, `Gather`, `AttackMove`, `Patrol`, `HoldPosition`, `Construct`, and `PlaceBuilding` on a constructing worker (and `ConstructionPhase.releaseBuilder` pops `Construct` and continues with the queued orders).
+- However, `CommandCard.buttonsFor` replaces the entire Worker Command Card with a single `Halt [T]` button whenever all selected workers satisfy `state.isConstructing(id)`, hiding all build buttons (`Q`/`W`/`E`/`R`/`T`) and colliding `Halt` with the 5th building hotkey (`T`).
+- Additionally, `CommandPayload.ReturnCargo` has no `queued` option (so a constructing worker carrying cargo cannot Shift-queue returning cargo), and clicking to place a building without Shift while only a constructing worker is selected falls through to the misleading `"Select a Worker to build"` message instead of telling the player to hold Shift (or auto-queuing).
+
+**Wanted:**
+- Keep all Worker build buttons (`Q`/`W`/`E`/`R`/`T`) visible on the Command Card while constructing, and place **Halt** on a non-conflicting hotkey/slot (e.g., `X` or `F` / dedicated slot) so players can Shift-queue buildings right after the current construction.
+- Verify in-game that `Shift + Right-click` (minerals, Refinery, ground, paused building) and `Shift + Build` all work cleanly while constructing, with clear queued order lines / building ghosts.
+- If a player places a building with only constructing workers selected and forgot to hold Shift, either auto-queue it after construction or show a clear hint (instead of `"Select a Worker to build"`).
+- Optionally support `queued` on `ReturnCargo` (or automatically return carried cargo if ordered with Shift).
+
+**Where:** `CommandCard.buttonsFor` (constructing-worker branch and Halt hotkey), `GlClient` (`PlaceBuilding` handling when `builderFor` returns `None`), and optionally `CommandPayload.ReturnCargo`.
+
+**Tests to add:**
+- `CommandCardSuite`: selecting a constructing worker still shows all build buttons alongside a non-conflicting Halt button.
+- `ConstructionSuite`: a constructing worker with a Shift-queued `PlaceBuilding` followed by a Shift-queued `Gather` finishes building 1, walks to and constructs building 2, then mines minerals.
