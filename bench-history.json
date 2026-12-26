@@ -2221,5 +2221,44 @@
       "visionGrid": 0.1021,
       "total": 1.6464
     }
+  },
+  {
+    "sha": "82025ceca3f06ebf4328c3707d0a2dbd01984aa1",
+    "shortSha": "82025ce",
+    "date": "2026-12-26T12:48:38+02:00",
+    "message": "refactor(core): remove redundant 0/1 literal aliases in economy and model (#118)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "8795555792861625083",
+    "sequential": {
+      "avgMs": 1.533,
+      "p50Ms": 1.4251,
+      "p95Ms": 2.4913,
+      "p99Ms": 3.9146,
+      "maxMs": 4.2079
+    },
+    "parallel": {
+      "avgMs": 1.6206,
+      "p50Ms": 1.3345,
+      "p95Ms": 3.7047,
+      "p99Ms": 4.5696,
+      "maxMs": 5.0746
+    },
+    "phasesMs": {
+      "command": 0.0218,
+      "economy": 0.0577,
+      "flowFields": 0.1618,
+      "movement": 1.1878,
+      "combat": 0.1193,
+      "resolution": 0.0085,
+      "spatialGrid": 0.0268,
+      "visionGrid": 0.1043,
+      "total": 1.6881
+    }
   }
 ]
