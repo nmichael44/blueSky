@@ -9,21 +9,24 @@ final case class ScreenPoint(x: Double, y: Double, pixelsPerTile: Double)
 /** Immutable tilted RTS camera looking north and down at a focus point on the ground.
   *
   * World space is the simulation's: `x` east, `y` south, plus a render-only height `z` up, all in tiles. The yaw and
-  * pitch are fixed. Zoom is `pixelsPerTile` at the focus point, which sets how far away the eye is. The focus point
-  * appears in the middle of the area below the HUD bar.
+  * pitch are fixed. Zoom is the eye-to-focus `distance` in tiles, so the visible battlefield area is independent of
+  * screen resolution (1080p, 1440p, 4K, or windowed all frame the same world height). The focus point appears in the
+  * middle of the area below the HUD bar.
   */
 final case class Camera(
   focusX: Double,
   focusY: Double,
-  pixelsPerTile: Double,
+  distance: Double,
   viewport: Viewport,
 ):
   import Camera.*
 
   private def focalPx: Double = viewport.height * 0.5 / HalfFovTan
-  private def distance: Double = focalPx / pixelsPerTile
   private def centerX: Double = viewport.width * 0.5
   private def centerY: Double = (viewport.topInsetPx + viewport.height) * 0.5
+
+  /** Screen pixels per world tile at the ground focus point. */
+  def pixelsPerTile: Double = focalPx / distance
 
   /** World position of the viewer. */
   def eye: (Double, Double, Double) = (focusX, focusY + distance * CosPitch, distance * SinPitch)
@@ -76,10 +79,13 @@ final case class Camera(
     copy(focusX = focusX + dxTiles, focusY = focusY + dyTiles)
   end panByTiles
 
-  /** Zooms smoothly while keeping the ground point under `(screenX, screenY)` anchored. */
+  /** Zooms smoothly while keeping the ground point under `(screenX, screenY)` anchored.
+    *
+    * A `factor` greater than `1.0` zooms in (smaller eye-to-focus `distance`); less than `1.0` zooms out.
+    */
   def zoomAt(factor: Double, screenX: Double, screenY: Double): Camera =
     val (anchorX, anchorY) = screenToWorld(screenX, screenY)
-    val zoomed: Camera = copy(pixelsPerTile = Math.clamp(pixelsPerTile * factor, MinPixelsPerTile, MaxPixelsPerTile))
+    val zoomed: Camera = copy(distance = Math.clamp(distance / factor, MinDistance, MaxDistance))
     val (movedX, movedY) = zoomed.screenToWorld(screenX, screenY)
     zoomed.panByTiles(anchorX - movedX, anchorY - movedY)
   end zoomAt
@@ -91,25 +97,28 @@ final case class Camera(
     * slightly past the northern edge, so that the HUD bar does not cover units and buildings standing there.
     */
   def clampedToMap(mapWidth: Int, mapHeight: Int): Camera =
-    val unit: Camera = Camera(0.0, 0.0, 1.0, viewport)
-    val (_, northAtUnitScale) = unit.screenToWorld(centerX, viewport.topInsetPx)
-    val (eastAtUnitScale, southAtUnitScale) = unit.screenToWorld(viewport.width, viewport.height)
-    val minFillScale: Double =
-      math.max(viewport.width / mapWidth.toDouble, (southAtUnitScale - northAtUnitScale) / mapHeight.toDouble)
-    val scale: Double = Math.clamp(math.max(pixelsPerTile, minFillScale), MinPixelsPerTile, MaxPixelsPerTile)
+    if viewport.width <= 0.0 || viewport.height <= viewport.topInsetPx then this
+    else
+      val unit: Camera = Camera(0.0, 0.0, 1.0, viewport)
+      val (_, northPerDist) = unit.screenToWorld(centerX, viewport.topInsetPx)
+      val (eastPerDist, southPerDist) = unit.screenToWorld(viewport.width, viewport.height)
+      val maxWidthDistance: Double = mapWidth.toDouble * focalPx / viewport.width
+      val maxHeightDistance: Double = mapHeight.toDouble / (southPerDist - northPerDist)
+      val maxFitDistance: Double = math.min(maxWidthDistance, maxHeightDistance)
+      val clampedDistance: Double = Math.clamp(math.min(distance, maxFitDistance), MinDistance, MaxDistance)
 
-    val halfWidth: Double = eastAtUnitScale / scale
-    // A body at the northern edge is drawn above its ground point, as if it stood this much further north.
-    val topRaySlope: Double = (centerY - viewport.topInsetPx) / focalPx
-    val headroom: Double =
-      NorthHeadroomTiles * (CosPitch + topRaySlope * SinPitch) / (SinPitch - topRaySlope * CosPitch)
-    val north: Double = -northAtUnitScale / scale - headroom
-    val south: Double = southAtUnitScale / scale
-    copy(
-      focusX = clampOrCenter(focusX, halfWidth, mapWidth.toDouble - halfWidth),
-      focusY = clampOrCenter(focusY, north, mapHeight.toDouble - south),
-      pixelsPerTile = scale,
-    )
+      val halfWidth: Double = eastPerDist * clampedDistance
+      // A body at the northern edge is drawn above its ground point, as if it stood this much further north.
+      val topRaySlope: Double = (centerY - viewport.topInsetPx) / focalPx
+      val headroom: Double =
+        NorthHeadroomTiles * (CosPitch + topRaySlope * SinPitch) / (SinPitch - topRaySlope * CosPitch)
+      val north: Double = -northPerDist * clampedDistance - headroom
+      val south: Double = southPerDist * clampedDistance
+      copy(
+        focusX = clampOrCenter(focusX, halfWidth, mapWidth.toDouble - halfWidth),
+        focusY = clampOrCenter(focusY, north, mapHeight.toDouble - south),
+        distance = clampedDistance,
+      )
   end clampedToMap
 
   /** Column-major OpenGL matrix from world space `(x, y, z, 1)` to clip space; agrees exactly with `project`.
@@ -151,9 +160,9 @@ object Camera:
   /** Height-to-width ratio of a flat ground circle as seen on screen. */
   val GroundForeshortening: Double = math.sin(math.toRadians(PitchDegrees))
 
-  inline val DefaultPixelsPerTile = 44.0
-  inline val MinPixelsPerTile = 10.0
-  inline val MaxPixelsPerTile = 140.0
+  inline val DefaultDistance = 28.0
+  inline val MinDistance = 12.0
+  inline val MaxDistance = 40.0
 
   private inline val PitchDegrees = 56.0
   private inline val VerticalFovDegrees = 35.0
@@ -170,7 +179,7 @@ object Camera:
   private val HalfFovTan: Double = math.tan(math.toRadians(VerticalFovDegrees * 0.5))
 
   private val InitialViewport: Viewport = Viewport(1280.0, 820.0, 0.0)
-  val Initial: Camera = Camera(0.0, 0.0, DefaultPixelsPerTile, InitialViewport)
+  val Initial: Camera = Camera(0.0, 0.0, DefaultDistance, InitialViewport)
 
   private def clampOrCenter(value: Double, low: Double, high: Double): Double =
     if low >= high then (low + high) * 0.5 else Math.clamp(value, low, high)

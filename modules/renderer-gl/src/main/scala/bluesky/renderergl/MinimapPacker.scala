@@ -33,6 +33,12 @@ object MinimapPacker:
     visionOpt: Option[VisionGrid],
   ): Unit =
     batch.clear()
+    val uiScale: Float = math.max(1.0, math.max(rect.mapW, rect.mapH) / Minimap.ReferenceExtent).toFloat
+    val resourceHalfPx: Float = ResourceBlipHalfPx * uiScale
+    val unitHalfPx: Float = UnitBlipHalfPx * uiScale
+    val minBuildingHalfPx: Float = MinBuildingHalfPx * uiScale
+    val viewportStrokePx: Float = ViewportStrokePx * uiScale
+
     // Resource blips
     state.resources.foreach: (rawId, resNode) =>
       state.entities.get(rawId).foreach: base =>
@@ -45,8 +51,8 @@ object MinimapPacker:
         batch.push(
           mx.toFloat,
           my.toFloat,
-          ResourceBlipHalfPx,
-          ResourceBlipHalfPx,
+          resourceHalfPx,
+          resourceHalfPx,
           col.r,
           col.g,
           col.b,
@@ -64,14 +70,14 @@ object MinimapPacker:
         val visible: Boolean =
           !isHostile ||
             visionOpt.forall(_.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
-        if visible then packBlip(batch, rect, base)
+        if visible then packBlip(batch, rect, base, unitHalfPx, minBuildingHalfPx)
 
     // Enemy buildings in the fog of war, as last seen
     if visionOpt.isDefined then
       PlayerKnowledge
         .buildingsInFog(state, controlledPlayer)
         .valuesIterator
-        .foreach(remembered => packBlip(batch, rect, remembered.base))
+        .foreach(remembered => packBlip(batch, rect, remembered.base, unitHalfPx, minBuildingHalfPx))
 
     // White outline of the ground the camera sees: a trapezoid, clipped to the map
     val outline: Vector[(Double, Double)] =
@@ -86,7 +92,7 @@ object MinimapPacker:
         y0.toFloat,
         x1.toFloat,
         y1.toFloat,
-        ViewportStrokePx,
+        viewportStrokePx,
         0.96f,
         0.98f,
         1.0f,
@@ -96,7 +102,13 @@ object MinimapPacker:
       )
   end pack
 
-  private def packBlip(batch: InstanceBatch, rect: MinimapRect, base: EntityBase): Unit =
+  private def packBlip(
+    batch: InstanceBatch,
+    rect: MinimapRect,
+    base: EntityBase,
+    unitHalfPx: Float,
+    minBuildingHalfPx: Float,
+  ): Unit =
     val (mx, my) = Minimap.worldToMinimap(
       base.transform.position.x.toDouble,
       base.transform.position.y.toDouble,
@@ -108,8 +120,8 @@ object MinimapPacker:
       case _ => NeutralColor
     val halfSize: Float =
       if base.spec.isBuilding then
-        math.max(MinBuildingHalfPx, base.spec.footprintTiles.toFloat * rect.pxPerTile.toFloat * 0.5f)
-      else UnitBlipHalfPx
+        math.max(minBuildingHalfPx, base.spec.footprintTiles.toFloat * rect.pxPerTile.toFloat * 0.5f)
+      else unitHalfPx
     batch.push(
       mx.toFloat,
       my.toFloat,

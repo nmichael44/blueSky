@@ -20,14 +20,27 @@ end MinimapRect
 object Minimap:
   inline val PanelMargin = 12.0
   inline val PanelPadding = 6.0
-  inline val MaxInnerWidth = 220.0
-  inline val MaxInnerHeight = 160.0
+  inline val ViewportHeightFraction = 0.25
+  inline val ViewportWidthFraction = 0.26
+  inline val MinInnerExtent = 140.0
+  inline val MaxInnerExtent = 520.0
+  inline val ReferenceExtent = 220.0
+
+  /** Maximum inner width and height (in screen pixels) for the minimap at the given viewport size. */
+  def maxInnerExtent(canvasWidth: Double, canvasHeight: Double): Double =
+    Math.clamp(
+      math.min(canvasHeight * ViewportHeightFraction, canvasWidth * ViewportWidthFraction),
+      MinInnerExtent,
+      MaxInnerExtent,
+    )
+  end maxInnerExtent
 
   /** Computes the bottom-left minimap panel & inner map rectangle preserving the exact aspect ratio of `map`. */
   def layoutFor(canvasWidth: Double, canvasHeight: Double, mapWidth: Int, mapHeight: Int): MinimapRect =
     val safeW: Double = math.max(1.0, mapWidth.toDouble)
     val safeH: Double = math.max(1.0, mapHeight.toDouble)
-    val scale: Double = math.min(MaxInnerWidth / safeW, MaxInnerHeight / safeH)
+    val maxExtent: Double = maxInnerExtent(canvasWidth, canvasHeight)
+    val scale: Double = math.min(maxExtent / safeW, maxExtent / safeH)
     val innerW: Double = safeW * scale
     val innerH: Double = safeH * scale
     val panelW: Double = innerW + PanelPadding * 2.0
