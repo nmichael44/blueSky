@@ -1,5 +1,6 @@
 package bluesky.core.world
 
+import bluesky.core.model.SortedVector
 import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Pure immutable memoization cache of one player's computed `FlowField`s, keyed by packed goal tile index.
@@ -31,7 +32,7 @@ final case class FlowFieldCache(
   def putAll(
     currentTick: Long,
     computed: Vector[FlowField],
-    activeGoalKeys: Vector[Int],
+    activeGoalKeys: SortedVector[Int],
     map: StaticMap,
   ): FlowFieldCache =
     if computed.isEmpty then this
@@ -50,13 +51,12 @@ final case class FlowFieldCache(
   private def evictExcess(
     allFields: IntMap[FlowField],
     allTicks: IntMap[Long],
-    activeGoalKeys: Vector[Int],
+    activeGoalKeys: SortedVector[Int],
   ): FlowFieldCache =
-    val activeSet: BitSet = activeGoalKeys.foldLeft(BitSet.empty)(_ + _)
     val excess: Int = allFields.size - MaxEntries
     val evictCandidates: Vector[Int] =
       allFields.keysIterator
-        .filterNot(activeSet.contains)
+        .filterNot(activeGoalKeys.contains)
         .toVector
         .sortBy(key => (allTicks.getOrElse(key, DefaultTick), key))
         .take(excess)

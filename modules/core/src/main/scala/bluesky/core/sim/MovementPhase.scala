@@ -26,7 +26,8 @@ final case class PlayerRoutes(blocked: BitSet, fields: Map[TileCoord, FlowField]
 final case class RouteGoal(tile: TileCoord, building: Option[Footprint])
 
 /** What it takes to get one player's routes: `cache` holds the flow fields computed so far, `misses` are the goals
-  * without a valid one.
+  * without a valid one. `goals` must be in-bounds tiles sorted in `(y, x)` order (as produced by
+  * `MovementPhase.collectGoals`) so their packed tile indices are ascending.
   */
 final case class RoutePlan(
   rawPlayerId: Int,
@@ -109,7 +110,8 @@ object MovementPhase:
   end collectGoals
 
   /** Looks up each player's goals among the cached flow fields that avoid exactly the tiles the player knows of, and
-    * lead to the building that the player knows of at the goal.
+    * lead to the building that the player knows of at the goal. Each player's `goals` must be in-bounds tiles sorted
+    * in `(y, x)` order (as returned by `collectGoals`).
     */
   def planRoutes(goals: IntMap[Vector[TileCoord]], state: GameState, rules: GameRules): Vector[RoutePlan] =
     val map: StaticMap = rules.map
@@ -144,7 +146,9 @@ object MovementPhase:
     request.rawPlayerId -> FlowField.computeWithMask(rules.map, request.passable, goal.tile, goal.building)
   end computeFlowField
 
-  /** Combines cached and newly `computed` flow fields into routes, with the updated caches if there are any changes. */
+  /** Combines cached and newly `computed` flow fields into routes, with the updated caches if there are any changes.
+    * Each plan's `goals` must be in-bounds tiles sorted in `(y, x)` order so their packed tile indices are ascending.
+    */
   def finishRoutes(
     plans: Vector[RoutePlan],
     computed: Vector[(Int, FlowField)],
@@ -154,9 +158,14 @@ object MovementPhase:
     val map: StaticMap = rules.map
     val computedByPlayer: Map[Int, Vector[FlowField]] = computed.groupMap(_._1)(_._2)
     val caches: Vector[(Int, FlowFieldCache)] = plans.map: plan =>
-      val goalKeys: Vector[Int] = plan.goals.map(goal => map.indexOf(goal.x, goal.y))
       val added: Vector[FlowField] = computedByPlayer.getOrElse(plan.rawPlayerId, Vector.empty)
-      plan.rawPlayerId -> plan.cache.putAll(state.tick.value, added, goalKeys, map)
+      val cache: FlowFieldCache =
+        if added.isEmpty then plan.cache
+        else
+          val goalKeys: SortedVector[Int] =
+            SortedVector.fromSorted(plan.goals.map(goal => map.indexOf(goal.x, goal.y)))
+          plan.cache.putAll(state.tick.value, added, goalKeys, map)
+      plan.rawPlayerId -> cache
     val routes: Vector[(Int, PlayerRoutes)] =
       plans
         .zip(caches)
@@ -168,7 +177,9 @@ object MovementPhase:
     (IntMap.from(routes), Option.when(computed.nonEmpty)(state.flowFieldCaches ++ caches))
   end finishRoutes
 
-  /** Computes the routes of all players on the calling thread, reusing valid cache entries. */
+  /** Computes the routes of all players on the calling thread, reusing valid cache entries. Each player's `goals` must
+    * be in-bounds tiles sorted in `(y, x)` order (as returned by `collectGoals`).
+    */
   def resolveRoutesSequential(
     goals: IntMap[Vector[TileCoord]],
     state: GameState,

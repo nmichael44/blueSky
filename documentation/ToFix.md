@@ -351,3 +351,16 @@ If the site is still not clear about 2 seconds (40 ticks) after the builder arri
   - `CommandPhase.canReachSite` passes a Shift-queued previous order's target (`lastStop`) as `from` to `PlayerKnowledge.nearestSideTile`, which calls `FlowField.compute` with `building = None`. If `lastStop` is inside a 4x4 building whose East and South sides are walled off while North/West is open, lopsided ring seeding could falsely report the site as unreachable.
   - If a production building is walled in more than `MaxSpawnSearchRings = 4` tiles deep, `EconomyPhase.radialFallbackSpawn` spawns without checking `canOccupy` and could place a unit inside a neighboring building or wall.
 
+## `FlowFieldCache` follow-up cleanups
+
+Remaining items from the review of `FlowFieldCache.scala` (after switching `evictExcess` to `SortedVector` in PR #117):
+
+- **Approximate LRU instead of pure FIFO:** `insertedTicks` is only written when a field is first computed, never refreshed on reuse. A long-lived hot goal (such as a Command Base that workers return to all match) keeps its tick-0 timestamp and is evicted first the moment no worker happens to be en route on a cache-miss tick. Inside `putAll` when `computed.nonEmpty` (we are already rebuilding `updatedTicks`), refreshing the tick for active keys present in `updatedFields` keeps hot goals cached while preserving zero allocations on hit-only ticks.
+- **Document soft `MaxEntries` bound (and shrink after oversubscription):** `evictExcess` intentionally never evicts `activeGoalKeys` because `MovementPhase.finishRoutes` reads every current `plan.goals` entry back out of the returned cache. Document in the Scaladoc that `size` can temporarily exceed `MaxEntries` when more than 64 distinct goals are active on one tick. Also decide whether `putAll` should still evict when `computed.isEmpty && fields.size > MaxEntries` (otherwise excess inactive entries stay retained until a future miss tick).
+- **Use `Tick` instead of raw `Long`:** Change `currentTick: Long` and `insertedTicks: IntMap[Long]` to `Tick` (using `Tick.Zero` instead of `DefaultTick = 0L`), removing `.value` unwrapping in `MovementPhase.finishRoutes`.
+- **Enforce `fields`/`insertedTicks` invariant:** Consider making the primary constructor private (with `FlowFieldCache.Empty` and `forBlocked` as the public entry points) so callers cannot construct or `.copy` out-of-sync `fields` and `insertedTicks` maps.
+- **Make key packing symmetric:** `get(goalKey: Int)` and `activeGoalKeys: SortedVector[Int]` take pre-packed keys, while `putAll` also takes `map: StaticMap` solely to call `map.indexOf(field.goal.x, field.goal.y)` (which `MovementPhase` already computes multiple times per goal). Either pass `computed: Vector[(Int, FlowField)]` (decoupling `FlowFieldCache` from `StaticMap`) or key uniformly by `TileCoord` + `StaticMap`.
+- **Additional unit tests in `FlowFieldSuite`:**
+  - Deterministic `(tick, key)` tie-breaking when multiple inactive entries share the same tick (lower `goalKey` evicted first).
+  - Overwriting an existing `goalKey` (e.g., replaced building footprint on the same tile) replaces the `FlowField` and updates its tick without increasing `size`.
+  - Oversubscribed active goals (`> MaxEntries` active on one tick): all active goals stay retrievable on that tick and excess entries are evicted once inactive.
