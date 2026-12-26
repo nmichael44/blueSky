@@ -2260,5 +2260,44 @@
       "visionGrid": 0.1043,
       "total": 1.6881
     }
+  },
+  {
+    "sha": "f663a88406970e783405ebf29cb9629b2c564f54",
+    "shortSha": "f663a88",
+    "date": "2026-12-26T13:01:49+02:00",
+    "message": "fix(core): align FlowField and SpatialGrid hashCode with equals (#119)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 536,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "8795555792861625083",
+    "sequential": {
+      "avgMs": 1.4775,
+      "p50Ms": 1.3696,
+      "p95Ms": 2.2917,
+      "p99Ms": 4.1433,
+      "maxMs": 4.6848
+    },
+    "parallel": {
+      "avgMs": 1.442,
+      "p50Ms": 1.2406,
+      "p95Ms": 3.0065,
+      "p99Ms": 3.7756,
+      "maxMs": 4.0556
+    },
+    "phasesMs": {
+      "command": 0.0197,
+      "economy": 0.0505,
+      "flowFields": 0.1416,
+      "movement": 1.0744,
+      "combat": 0.099,
+      "resolution": 0.0077,
+      "spatialGrid": 0.021,
+      "visionGrid": 0.0937,
+      "total": 1.5076
+    }
   }
 ]
