@@ -24,13 +24,14 @@ trait Scenario:
 end Scenario
 
 object Scenario:
+  inline val DefaultSeed = 2026L
   private inline val HalfDivisor = 2
 end Scenario
 
 /** Pure registry mapping wire `scenarioId` strings to deterministic `Scenario` blueprints. */
 object ScenarioRegistry:
-  val Default: Scenario = Skirmish80x56
-  val All: Vector[Scenario] = Vector(Skirmish80x56)
+  val Default: Scenario = Skirmish160x160
+  val All: Vector[Scenario] = Vector(Skirmish160x160, Skirmish80x56)
 
   private val byId: Map[String, Scenario] = All.iterator.map(s => s.id -> s).toMap
 

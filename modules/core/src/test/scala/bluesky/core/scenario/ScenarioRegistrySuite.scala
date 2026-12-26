@@ -1,19 +1,146 @@
 package bluesky.core.scenario
 
-import bluesky.core.math.Vec2
+import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.{ GameEvent, Placement, Simulation, StateHash }
+import bluesky.core.world.{ FlowField, StaticMap }
 import munit.FunSuite
 
 final class ScenarioRegistrySuite extends FunSuite:
   private inline val SampleSeed = 4242L
   private inline val UnknownPlayerRaw = 99
+  private inline val MinBaseResourceClearance = 3
+  private inline val GeyserHalfTiles = 1
+  private inline val BaseFootprint = 4
 
-  test("ScenarioRegistry resolves default skirmish scenario and rejects unknown ids"):
+  test("ScenarioRegistry resolves default 160x160 and legacy 80x56 scenarios and rejects unknown ids"):
+    assertEquals(ScenarioRegistry.Default, Skirmish160x160)
+    assertEquals(ScenarioRegistry.find(Skirmish160x160.ScenarioId), Some(Skirmish160x160))
     assertEquals(ScenarioRegistry.find(Skirmish80x56.ScenarioId), Some(Skirmish80x56))
-    assertEquals(ScenarioRegistry.Default, Skirmish80x56)
     assertEquals(ScenarioRegistry.find("non-existent-map"), None)
+    assert(ScenarioRegistry.availableIds.contains(Skirmish160x160.ScenarioId))
     assert(ScenarioRegistry.availableIds.contains(Skirmish80x56.ScenarioId))
+
+  test("Skirmish160x160 is deterministic with exact 180-degree rotational symmetry in terrain, units, and resources"):
+    val state1: GameState = Skirmish160x160.buildInitialState(SampleSeed)
+    val state2: GameState = Skirmish160x160.buildInitialState(SampleSeed)
+
+    assertEquals(state1, state2)
+    assertEquals(StateHash.compute(state1), StateHash.compute(state2))
+    assertEquals(Skirmish160x160.rulesHash, StateHash.rulesHash(Skirmish160x160.rules))
+
+    val map: StaticMap = Skirmish160x160.rules.map
+    assertEquals(map.width, Skirmish160x160.ArenaWidth)
+    assertEquals(map.height, Skirmish160x160.ArenaHeight)
+    assert(map.hasElevation)
+    assertEquals(map.elevationAt(16, 140), 1)
+    assertEquals(map.elevationAt(144, 20), 1)
+    assertEquals(map.elevationAt(62, 64), 1)
+    assertEquals(map.elevationAt(97, 95), 1)
+    assertEquals(map.elevationAt(80, 80), 0)
+
+    var y: Int = 0
+    while y < map.height do
+      var x: Int = 0
+      while x < map.width do
+        val mx: Int = map.width - 1 - x
+        val my: Int = map.height - 1 - y
+        assertEquals(map.tileAt(x, y), map.tileAt(mx, my), s"Terrain mismatch at ($x, $y) vs ($mx, $my)")
+        x += 1
+      y += 1
+
+    val mapWFixed: Fixed = Fixed.fromInt(map.width)
+    val mapHFixed: Fixed = Fixed.fromInt(map.height)
+    def mirrored(p: Vec2): Vec2 = Vec2(mapWFixed - p.x, mapHFixed - p.y)
+
+    val p1Units: Set[(UnitKindId, Vec2)] = state1.entities.valuesIterator
+      .collect { case b if b.owner == Skirmish160x160.Player1 => (b.kind, b.transform.position) }
+      .toSet
+    val p2Units: Set[(UnitKindId, Vec2)] = state1.entities.valuesIterator
+      .collect { case b if b.owner == Skirmish160x160.Player2 => (b.kind, b.transform.position) }
+      .toSet
+    assert(p1Units.nonEmpty)
+    assertEquals(p1Units.map((k, p) => (k, mirrored(p))), p2Units)
+
+    val resources: Set[(ResourceKind, Int, Vec2)] = state1.resources.iterator
+      .map((id, node) => (node.kind, node.remaining, state1.entities(id).transform.position))
+      .toSet
+    assertEquals(resources.count(_._1 == ResourceKind.Minerals), 80)
+    assertEquals(resources.count(_._1 == ResourceKind.Gas), 20)
+    assertEquals(resources.map((k, amt, p) => (k, amt, mirrored(p))), resources)
+
+  test("Skirmish160x160 expansion bases, refineries, clearances, and cross-map ground paths are valid"):
+    val initial: GameState = Skirmish160x160.buildInitialState(SampleSeed)
+    val map: StaticMap = Skirmish160x160.rules.map
+    val baseSpec: UnitSpec = Skirmish160x160.rules.specOf(UnitKinds.CommandBase).get
+    val refinerySpec: UnitSpec = Skirmish160x160.rules.specOf(UnitKinds.Refinery).get
+
+    // Every geyser fits a 3x3 Refinery
+    val geysers: Vector[Vec2] = initial.resources.iterator
+      .collect { case (id, node) if node.kind == ResourceKind.Gas => initial.entities(id).transform.position }
+      .toVector
+    assertEquals(geysers.size, 20)
+    geysers.foreach: at =>
+      val anchor: TileCoord = TileCoord(at.x.floorInt - GeyserHalfTiles, at.y.floorInt - GeyserHalfTiles)
+      assert(
+        Placement.canPlace(initial, map, refinerySpec, anchor),
+        s"Refinery blocked at (${at.x.toDouble}, ${at.y.toDouble})",
+      )
+
+    // Every empty expansion fits a 4x4 Command Base
+    assertEquals(Skirmish160x160.ExpansionAnchors.size, 8)
+    Skirmish160x160.ExpansionAnchors.foreach: anchor =>
+      assert(Placement.canPlace(initial, map, baseSpec, anchor), s"Expansion base blocked at $anchor")
+
+    // Every base anchor (both mains + all 8 expansions) keeps >= 3 free tiles clearance from every resource
+    Skirmish160x160.AllBaseAnchors.foreach: anchor =>
+      val bMinX: Int = anchor.x
+      val bMaxX: Int = anchor.x + BaseFootprint - 1
+      val bMinY: Int = anchor.y
+      val bMaxY: Int = anchor.y + BaseFootprint - 1
+      initial.resources.foreach: (id, node) =>
+        val pos: Vec2 = initial.entities(id).transform.position
+        val half: Int = if node.kind == ResourceKind.Gas then GeyserHalfTiles else 0
+        val rMinX: Int = pos.x.floorInt - half
+        val rMaxX: Int = pos.x.floorInt + half
+        val rMinY: Int = pos.y.floorInt - half
+        val rMaxY: Int = pos.y.floorInt + half
+        val gapX: Int = math.max(bMinX - rMaxX - 1, rMinX - bMaxX - 1)
+        val gapY: Int = math.max(bMinY - rMaxY - 1, rMinY - bMaxY - 1)
+        val chebyshevGap: Int = math.max(gapX, gapY)
+        assert(
+          chebyshevGap >= MinBaseResourceClearance,
+          s"Base $anchor too close (gap=$chebyshevGap) to ${node.kind} at (${pos.x.toDouble}, ${pos.y.toDouble})",
+        )
+
+    // Ground pathfinding connects P1 main to P2 main and every expansion base
+    val p1MainGoal: TileCoord = TileCoord(18, 140)
+    val field: FlowField = FlowField.compute(map, initial.dynamicBlocked, p1MainGoal)
+    assert(field.isReachable(TileCoord(140, 20)), "P2 main must be reachable on foot from P1 main")
+    Skirmish160x160.ExpansionAnchors.foreach: anchor =>
+      assert(field.isReachable(anchor), s"Expansion $anchor must be reachable on foot from P1 main")
+
+  test("Skirmish160x160 workers fan out across minerals and both players mine equally"):
+    val initial: GameState = Skirmish160x160.buildInitialState(SampleSeed)
+    val (afterFanOut, _) = Simulation.runScript(initial, Skirmish160x160.rules, Map.empty, 60L)
+    Vector(Skirmish160x160.Player1, Skirmish160x160.Player2).foreach: player =>
+      val distinctTargets: Int = afterFanOut.entities.iterator
+        .collect:
+          case (id, base) if base.owner == player && base.spec.isWorker =>
+            afterFanOut.harvesters(id).resourceId
+        .toSet
+        .size
+      assert(distinctTargets >= 4, s"Player ${player.value} workers did not fan out: $distinctTargets patches")
+
+    val (_, events) = Simulation.runScript(initial, Skirmish160x160.rules, Map.empty, 2400L)
+    def mined(player: PlayerId): Int =
+      events
+        .collect { case GameEvent.ResourcesDeposited(owner, _, amount) if owner == player => amount }
+        .sum
+    end mined
+    val p1Mined: Int = mined(Skirmish160x160.Player1)
+    val p2Mined: Int = mined(Skirmish160x160.Player2)
+    assert(p1Mined > 0 && math.abs(p1Mined - p2Mined) * 100 <= p1Mined, s"P1 mined $p1Mined, P2 mined $p2Mined")
 
   test("Skirmish80x56.buildInitialState is deterministic and symmetric across both players"):
     val state1: GameState = Skirmish80x56.buildInitialState(SampleSeed)
