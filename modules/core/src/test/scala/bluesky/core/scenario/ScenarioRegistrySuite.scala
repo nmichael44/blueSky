@@ -2,7 +2,16 @@ package bluesky.core.scenario
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.sim.{ GameEvent, Placement, Simulation, StateHash }
+import bluesky.core.sim.{
+  CommandPayload,
+  GameEvent,
+  Placement,
+  PlayerCommand,
+  Reducer,
+  Simulation,
+  StateHash,
+  WorldDelta,
+}
 import bluesky.core.world.{ FlowField, StaticMap }
 import munit.FunSuite
 
@@ -219,6 +228,56 @@ final class ScenarioRegistrySuite extends FunSuite:
       assert(
         Placement.canPlace(initial, Skirmish80x56.rules.map, refinery, anchor),
         s"No room at (${at.x.toDouble}, ${at.y.toDouble})",
+      )
+
+  Vector(
+    (Skirmish160x160, Skirmish160x160.Player1, 20),
+    (Skirmish80x56, Skirmish80x56.Player1, 15),
+  ).foreach: (scenario, player, minThirdWorkerGainPct) =>
+    test(s"${scenario.id} gas geyser saturates optimally at 3 workers"):
+      val basePos: Vec2 = scenario.homeBaseFor(player)
+      val initial: GameState = scenario.buildInitialState(SampleSeed)
+      val (geyserId, geyserPos) = initial.resources.iterator
+        .collect:
+          case (id, node) if node.kind == ResourceKind.Gas =>
+            (EntityId(id), initial.entities(id).transform.position)
+        .minBy((_, pos) => pos.distanceSquaredTo(basePos))
+
+      def gasIncome(workerCount: Int): Int =
+        val (withRefinery, _) = Reducer.applyDeltas(
+          initial,
+          Vector(WorldDelta.SpawnEntity(UnitKinds.Refinery, player, geyserPos)),
+          scenario.rules,
+        )
+        val workers: Vector[EntityId] = withRefinery.entities.iterator
+          .collect { case (id, b) if b.owner == player && b.spec.isWorker => EntityId(id) }
+          .toVector
+        val gather: PlayerCommand = PlayerCommand(
+          withRefinery.tick,
+          player,
+          CommandPayload.IssueOrder(workers.take(workerCount), UnitOrder.Gather(geyserId), queued = false),
+        )
+        val (ordered, _) = Simulation.step(withRefinery, Vector(gather), scenario.rules)
+        // Warm up into steady state, then measure 60 seconds (1200 ticks) of gas deposits
+        val (warmed, _) = Simulation.runScript(ordered, scenario.rules, Map.empty, 400L)
+        val (_, events) = Simulation.runScript(warmed, scenario.rules, Map.empty, 1200L)
+        events
+          .collect { case GameEvent.ResourcesDeposited(owner, ResourceKind.Gas, amt) if owner == player => amt }
+          .sum
+      end gasIncome
+
+      val g1: Int = gasIncome(1)
+      val g2: Int = gasIncome(2)
+      val g3: Int = gasIncome(3)
+      val g4: Int = gasIncome(4)
+      assert(g2 > g1, s"Expected 2 workers ($g2) > 1 worker ($g1)")
+      assert(
+        (g3 - g2) * 100 >= g2 * minThirdWorkerGainPct,
+        s"Expected 3rd worker to add >= $minThirdWorkerGainPct% gas: g1=$g1, g2=$g2, g3=$g3, g4=$g4",
+      )
+      assert(
+        g4 <= g3 + 8,
+        s"Expected 3 workers to saturate the geyser (4th adds no throughput): g1=$g1, g2=$g2, g3=$g3, g4=$g4",
       )
 
 end ScenarioRegistrySuite

@@ -449,3 +449,22 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 **Better:** The joining player needs no `--scenario` at all. The server tells the client the map of the room, the client looks it up in `ScenarioRegistry` and only then sends its `rulesHash`. The check itself has to stay, because it finds players with different versions of the game. A map that the client does not know needs its own message.
 
 **Tests to add:** Joining a room on a map that is not the default one works, or for the quick fix, the error names the map. A client with really different rules is still refused.
+
+## Rallying a Command Base to a geyser does not make trained workers mine gas
+
+**Problem:** If a player sets a Command Base's rally point onto a gas geyser (before its Refinery finishes — either a bare geyser or an under-construction Refinery), newly trained workers walk up to the Refinery and stand idle outside it instead of mining gas once the Refinery is ready.
+
+**Cause:**
+- On right-click in `GlClient`, `WorldPicking.findGatherTargetAtScreen` filters with `state.isHarvestableBy(player, geyserId)`, which is `false` for bare geysers and unfinished Refineries. So the Command Base receives a plain `UnitOrder.MoveTo` rally instead of `UnitOrder.Gather(geyserId)` (and only emits a "Build a Refinery" refusal when workers are selected, not when a Command Base is selected).
+- Even if a `UnitOrder.Gather(geyserId)` rally order were stored while a Refinery is still under construction, `Reducer.spawnEntity` puts the newly trained worker straight into `harvesters`, and `EconomyPhase.stepHarvesters` sees `!state.isHarvestableBy` on the next tick and immediately redirects it to a mineral patch via `seekPatch` instead of waiting for the Refinery to finish.
+
+**Wanted:** Rallying a Command Base onto an own under-construction Refinery (or bare geyser, matching SC2) stores a `UnitOrder.Gather(geyserId)` rally (with the blue gather rally line). When a trained worker arrives:
+- If the player's own Refinery is finished, it starts mining gas immediately.
+- If the player's own Refinery is still under construction, it waits outside and starts mining as soon as the Refinery completes (instead of going idle or running off to minerals).
+- If the geyser is still bare (no Refinery started yet), decide whether rallying is allowed (workers wait until a Refinery completes, or redirect to minerals) or refused with a clear message.
+
+**Where:** `WorldPicking.findGatherTargetAtScreen`, `GlClient` right-click handling for buildings, `EconomyPhase.stepHarvesters`, and `Reducer.spawnEntity`.
+
+**Tests to add:**
+- Right-clicking an under-construction Refinery with a Command Base selected sets a `UnitOrder.Gather(geyserId)` rally.
+- A worker trained from a Command Base rallied to an unfinished Refinery starts mining gas once the Refinery completes (and does not stand idle outside it).

@@ -3,7 +3,7 @@ package bluesky.ui
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.world.{ StaticMap, VisionGrid }
-import bluesky.engine.NetworkStatus
+import bluesky.engine.{ NetworkStatus, RenderFrame }
 import munit.FunSuite
 import scala.collection.immutable.IntMap
 
@@ -161,5 +161,82 @@ final class WorldPickingSuite extends FunSuite:
     assertEquals(find(withBuilder(None), owner), Some(EntityId(3)))
     assertEquals(find(withBuilder(Some(EntityId(8))), owner), None)
     assertEquals(find(withBuilder(None), PlayerId(2)), None)
+
+  test("interpolated picking matches the drawn position between previous and current ticks"):
+    val marinePrev: EntityBase = EntityBase(marineSpec, player1, Transform(Vec2.fromInts(4, 4), Fixed.Zero, Fixed.Half))
+    val marineCurr: EntityBase = EntityBase(marineSpec, player1, Transform(Vec2.fromInts(8, 4), Fixed.Zero, Fixed.Half))
+    val enemyPrev: EntityBase = EntityBase(marineSpec, player2, Transform(Vec2.fromInts(10, 4), Fixed.Zero, Fixed.Half))
+    val enemyCurr: EntityBase = EntityBase(marineSpec, player2, Transform(Vec2.fromInts(14, 4), Fixed.Zero, Fixed.Half))
+    val prev: GameState =
+      GameState.initial(1L, Vector.empty).copy(entities = IntMap(1 -> marinePrev, 3 -> enemyPrev))
+    val curr: GameState =
+      GameState.initial(1L, Vector.empty).copy(entities = IntMap(1 -> marineCurr, 3 -> enemyCurr))
+    val frame: RenderFrame = RenderFrame(prev, curr, 0L)
+    val alpha: Double = 0.25 // drawn at x = 5.0 for Marine 1 and x = 11.0 for Enemy 3
+
+    val drawnMarine: ScreenPoint = cam.project(5.0, 4.0, BodyHeight.center(marineCurr))
+    val currMarine: ScreenPoint = cam.project(8.0, 4.0, BodyHeight.center(marineCurr))
+    assertEquals(
+      WorldPicking.selectSingleAt(drawnMarine.x, drawnMarine.y, cam, frame, alpha, player1),
+      Set(EntityId(1)),
+    )
+    assertEquals(WorldPicking.selectSingleAt(currMarine.x, currMarine.y, cam, frame, alpha, player1), Set.empty)
+
+    assertEquals(
+      WorldPicking.selectInBox(
+        drawnMarine.x - 4.0,
+        drawnMarine.y - 4.0,
+        drawnMarine.x + 4.0,
+        drawnMarine.y + 4.0,
+        cam,
+        frame,
+        alpha,
+        player1,
+      ),
+      Set(EntityId(1)),
+    )
+    assertEquals(
+      WorldPicking.selectInBox(
+        currMarine.x - 4.0,
+        currMarine.y - 4.0,
+        currMarine.x + 4.0,
+        currMarine.y + 4.0,
+        cam,
+        frame,
+        alpha,
+        player1,
+      ),
+      Set.empty,
+    )
+
+    val drawnEnemy: ScreenPoint = cam.project(11.0, 4.0, BodyHeight.center(enemyCurr))
+    val currEnemy: ScreenPoint = cam.project(14.0, 4.0, BodyHeight.center(enemyCurr))
+    assertEquals(
+      WorldPicking.findEnemyAtScreen(drawnEnemy.x, drawnEnemy.y, cam, frame, alpha, player1, None),
+      Some(EntityId(3)),
+    )
+    assertEquals(WorldPicking.findEnemyAtScreen(currEnemy.x, currEnemy.y, cam, frame, alpha, player1, None), None)
+
+  test("small units use MinUnitPickRadiusTiles so workers are easier to click"):
+    val workerSpec: UnitSpec = UnitSpec(
+      UnitKinds.Worker,
+      "Worker",
+      Fixed.fromInt(45),
+      Fixed.fromInt(3),
+      Fixed.fromRatio(1L, 3L),
+      1,
+      MovementLayer.Ground,
+      isWorker = true,
+    )
+    val worker: EntityBase =
+      EntityBase(workerSpec, player1, Transform(Vec2.fromInts(9, 5), Fixed.Zero, workerSpec.radius))
+    val state: GameState = GameState.initial(1L, Vector.empty).copy(entities = IntMap(1 -> worker))
+    val center: ScreenPoint = cam.project(9.0, 5.0, BodyHeight.center(worker))
+
+    // 0.65 tiles is outside old radius + padding (0.583) but inside MinUnitPickRadiusTiles (0.75)
+    val withinMin: Double = center.x + 0.65 * center.pixelsPerTile
+    val outsideMin: Double = center.x + 0.85 * center.pixelsPerTile
+    assertEquals(WorldPicking.selectSingleAt(withinMin, center.y, cam, state, player1), Set(EntityId(1)))
+    assertEquals(WorldPicking.selectSingleAt(outsideMin, center.y, cam, state, player1), Set.empty)
 
 end WorldPickingSuite

@@ -14,7 +14,7 @@ object StandardUnits:
   private inline val DepotHp = 250
   private inline val FactoryHp = 420
   private inline val RefineryHp = 300
-  private inline val WorkerSpeed = 4
+  private inline val WorkerSpeed = 3
   private inline val MarineSpeed = 4
   private inline val ScoutSpeed = 6
   private inline val TankSpeed = 3

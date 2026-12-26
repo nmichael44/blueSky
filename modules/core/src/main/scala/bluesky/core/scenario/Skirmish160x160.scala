@@ -119,7 +119,7 @@ object Skirmish160x160 extends Scenario:
     (-4, 7),
     (-2, 8),
   )
-  private val WestGeyserOffsets: Vector[(Int, Int)] = Vector((2, -5), (2, 8))
+  private val WestGeyserOffsets: Vector[(Int, Int)] = Vector((2, -6), (2, 9))
 
   private val SouthMineralOffsets: Vector[(Int, Int)] = Vector(
     (-5, 5),
@@ -131,7 +131,7 @@ object Skirmish160x160 extends Scenario:
     (7, 7),
     (8, 5),
   )
-  private val SouthGeyserOffsets: Vector[(Int, Int)] = Vector((-5, 1), (8, 1))
+  private val SouthGeyserOffsets: Vector[(Int, Int)] = Vector((-6, 1), (9, 1))
 
   private inline val InitialMarines = 10
   private inline val InitialScouts = 4

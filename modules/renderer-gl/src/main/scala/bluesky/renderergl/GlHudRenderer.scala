@@ -32,6 +32,7 @@ final case class HudFrameData(
   fps: Int,
   networkStatus: Option[NetworkStatus],
   showWaitOverlay: Boolean,
+  saturationBadges: Vector[SaturationBadge],
 )
 
 /** Hardware-accelerated NanoVG vector HUD renderer for BlueSky's LWJGL 3 client.
@@ -50,6 +51,7 @@ final class GlHudRenderer private (
     nvgBeginFrame(vg, data.viewportWidth, data.viewportHeight, data.pixelRatio)
     nvgFontFace(vg, FontName)
 
+    drawSaturationBadges(data)
     drawTopBar(data)
     drawMinimapFrameBorder(data.minimapRect)
     drawControlGroupsBar(data)
@@ -91,6 +93,45 @@ final class GlHudRenderer private (
     nvgRoundedRect(vg, x, y, w, h, radius)
     nvgStroke(vg)
   end strokeRoundRect
+
+  private def drawSaturationBadges(data: HudFrameData): Unit =
+    if data.saturationBadges.nonEmpty then
+      val topY: Float = HudBarHeight.toFloat
+      val vw: Float = data.viewportWidth
+      val vh: Float = data.viewportHeight
+      nvgSave(vg)
+      nvgScissor(vg, 0f, topY, vw, math.max(0f, vh - topY))
+      nvgFontSize(vg, BadgeFontSizePx)
+      nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE)
+
+      data.saturationBadges.foreach: badge =>
+        val cx: Float = badge.screenX.toFloat
+        val cy: Float = badge.screenY.toFloat - BadgeOffsetAboveBarPx
+        if cx >= -BadgeCullMarginPx && cx <= vw + BadgeCullMarginPx &&
+          cy >= topY - BadgeCullMarginPx && cy <= vh + BadgeCullMarginPx
+        then
+          val label: String = badge.label
+          val pw: Float = math.max(BadgeMinWidthPx, label.length.toFloat * BadgeCharWidthPx + BadgePadXPx * 2f)
+          val ph: Float = BadgeHeightPx
+          val x: Float = cx - pw * 0.5f
+          val y: Float = cy - ph * 0.5f
+
+          setFill(0.045f, 0.065f, 0.09f, 0.86f)
+          fillRoundRect(x, y, pw, ph, BadgeCornerRadiusPx)
+
+          val (br, bg, bb, tr, tg, tb) = (badge.level.tag: @switch) match
+            case SaturationLevel.UnderTag   => (0.38f, 0.48f, 0.62f, 0.95f, 0.97f, 1.0f)
+            case SaturationLevel.OptimalTag => (0.31f, 0.92f, 0.50f, 0.38f, 0.98f, 0.56f)
+            case SaturationLevel.OverTag    => (1.0f, 0.38f, 0.34f, 1.0f, 0.44f, 0.38f)
+            case other => throw IllegalStateException(s"Unhandled SaturationLevel tag: $other")
+
+          setStroke(br, bg, bb, 0.92f, 1.2f)
+          strokeRoundRect(x, y, pw, ph, BadgeCornerRadiusPx)
+          setFill(tr, tg, tb, 1.0f)
+          nvgText(vg, cx, cy + 0.5f, label)
+
+      nvgRestore(vg)
+  end drawSaturationBadges
 
   private def drawTopBar(data: HudFrameData): Unit =
     val w: Float = data.viewportWidth
@@ -442,6 +483,14 @@ object GlHudRenderer:
   private inline val FontName = "hud"
   private inline val ToastHeight = 28.0f
   private inline val ToastGap = 8.0f
+  private inline val BadgeFontSizePx = 13.0f
+  private inline val BadgeCharWidthPx = 8.2f
+  private inline val BadgePadXPx = 6.5f
+  private inline val BadgeMinWidthPx = 34.0f
+  private inline val BadgeHeightPx = 19.0f
+  private inline val BadgeOffsetAboveBarPx = 16.0f
+  private inline val BadgeCornerRadiusPx = 4.0f
+  private inline val BadgeCullMarginPx = 60.0f
 
   /** End-of-match banner stroke/text colours (RGB) per `BannerTone`. */
   private val VictoryBannerRgb: (Float, Float, Float) = (0.31f, 1.0f, 0.47f)

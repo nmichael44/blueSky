@@ -278,6 +278,8 @@ object GlClient:
       var cursorScreen: (Double, Double) = (InitialWidth * 0.5, InitialHeight * 0.5)
       var dragStartScreen: Option[(Double, Double)] = None
       var dragCurrentScreen: Option[(Double, Double)] = None
+      var pressPicked: Set[EntityId] = Set.empty
+      var pressResourceOpt: Option[EntityId] = None
       var panLastScreen: Option[(Double, Double)] = None
       var tracers: Vector[GlTracer] = Vector.empty
       var splashes: Vector[GlSplash] = Vector.empty
@@ -584,6 +586,7 @@ object GlClient:
           val ctrlDown: Boolean = (mods & GLFW_MOD_CONTROL) != 0
           val frame: RenderFrame = latestFrameRef.get().nn
           val state: GameState = frame.current
+          val alpha: Double = Interpolation.computeAlpha(System.nanoTime(), frame.tickTimeNanos, tickDurationNanos)
           val (vw, vh) = viewportSize()
           val mmRect: MinimapRect = Minimap.layoutFor(vw, vh, rules.map.width, rules.map.height)
           val cx: Double = cursorScreen._1
@@ -677,12 +680,24 @@ object GlClient:
                                 case None if armedTargetOrder.isDefined && selected.nonEmpty =>
                                   val (wx, wy) = camera.screenToWorld(cx, cy)
                                   val enemy: Option[EntityId] =
-                                    WorldPicking
-                                      .findEnemyAtScreen(cx, cy, camera, state, controlledPlayer, activeVision(state))
+                                    WorldPicking.findEnemyAtScreen(
+                                      cx,
+                                      cy,
+                                      camera,
+                                      frame,
+                                      alpha,
+                                      controlledPlayer,
+                                      activeVision(state),
+                                    )
                                   issueArmedTargetOrder(armedTargetOrder.get, state, wx, wy, enemy, shiftDown)
                                 case None =>
                                   dragStartScreen = Some(cursorScreen)
                                   dragCurrentScreen = Some(cursorScreen)
+                                  pressPicked =
+                                    WorldPicking.selectSingleAt(cx, cy, camera, frame, alpha, controlledPlayer)
+                                  pressResourceOpt =
+                                    if pressPicked.nonEmpty then None
+                                    else WorldPicking.findResourceAtScreen(cx, cy, camera, state)
                 case GLFW_MOUSE_BUTTON_MIDDLE =>
                   panLastScreen = Some(cursorScreen)
                 case GLFW_MOUSE_BUTTON_RIGHT =>
@@ -708,7 +723,15 @@ object GlClient:
                       else
                         val (wx, wy) = camera.screenToWorld(cx, cy)
                         val clickedEnemy: Option[EntityId] =
-                          WorldPicking.findEnemyAtScreen(cx, cy, camera, state, controlledPlayer, activeVision(state))
+                          WorldPicking.findEnemyAtScreen(
+                            cx,
+                            cy,
+                            camera,
+                            frame,
+                            alpha,
+                            controlledPlayer,
+                            activeVision(state),
+                          )
                         val gatherTarget: Option[EntityId] =
                           WorldPicking.findGatherTargetAtScreen(cx, cy, camera, state, controlledPlayer)
                         val hasWorkers: Boolean =
@@ -752,18 +775,25 @@ object GlClient:
                       val dy: Double = math.abs(y1 - y0)
                       val isClick: Boolean = dx < DragThresholdPx && dy < DragThresholdPx
                       val picked: Set[EntityId] =
-                        if isClick then WorldPicking.selectSingleAt(x1, y1, camera, state, controlledPlayer)
-                        else WorldPicking.selectInBox(x0, y0, x1, y1, camera, state, controlledPlayer)
+                        if isClick then
+                          val alivePress: Set[EntityId] = pressPicked.filter(id => state.entities.contains(id.value))
+                          if alivePress.nonEmpty then alivePress
+                          else WorldPicking.selectSingleAt(x1, y1, camera, frame, alpha, controlledPlayer)
+                        else WorldPicking.selectInBox(x0, y0, x1, y1, camera, frame, alpha, controlledPlayer)
                       selected = if shiftDown then selected ++ picked else picked
                       if picked.nonEmpty then voices.onSelect(selected, state, System.nanoTime())
                       if selected.nonEmpty then inspectedResourceId = None
                       else if isClick then
-                        inspectedResourceId = WorldPicking.findResourceAtScreen(x1, y1, camera, state)
+                        inspectedResourceId = pressResourceOpt
+                          .filter(id => state.resources.contains(id.value))
+                          .orElse(WorldPicking.findResourceAtScreen(x1, y1, camera, state))
                       else inspectedResourceId = None
                       pendingBuildKind = None
                     case _ => ()
                   dragStartScreen = None
                   dragCurrentScreen = None
+                  pressPicked = Set.empty
+                  pressResourceOpt = None
                 case GLFW_MOUSE_BUTTON_MIDDLE =>
                   panLastScreen = None
                 case _ => ()
@@ -970,6 +1000,8 @@ object GlClient:
         val selRectOpt: Option[SelectionPanelRect] = currentSelectionLayout(vw, vh, mmRect)
         val selView: SelectionView =
           SelectionPanel.viewFor(state, rules, spriteKinds, controlledPlayer, selected, inspectedResourceId)
+        val saturationBadges: Vector[SaturationBadge] =
+          WorkerSaturation.badgesFor(state, controlledPlayer, camera, spriteKinds)
         val pixelRatio: Float = (fbW.toDouble / math.max(1.0, vw)).toFloat
 
         hudRenderer.render(
@@ -994,6 +1026,7 @@ object GlClient:
             fps = smoothedFps.toInt,
             networkStatus = netStatusOpt,
             showWaitOverlay = showWaitOverlay,
+            saturationBadges = saturationBadges,
           ),
         )
 
