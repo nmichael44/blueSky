@@ -13,7 +13,6 @@ import scala.collection.mutable
   * depends on the building's `ConstructionStyle`.
   */
 object ConstructionPhase:
-  private inline val CompleteThreshold = 1
   private inline val DirectionChangeTicks = 40L
 
   // Less than a tile, so a worker cannot build across a wall.
@@ -105,7 +104,7 @@ object ConstructionPhase:
             builders.get(rawId) match
               case Some(builderId) =>
                 advance(buildingId, construction.copy(builderId = Some(builderId)), deltas)
-                if construction.ticksRemaining <= CompleteThreshold then
+                if construction.ticksRemaining <= 1 then
                   releaseBuilder(builderId, buildingId, state, deltas)
               case None =>
                 // The builder was halted or killed, so another worker may take over.
@@ -181,7 +180,7 @@ object ConstructionPhase:
     deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
   ): Unit =
     val next: Option[ConstructionState] =
-      if construction.ticksRemaining <= CompleteThreshold then None
+      if construction.ticksRemaining <= 1 then None
       else Some(construction.copy(ticksRemaining = construction.ticksRemaining - 1))
     deltas += WorldDelta.SetConstructionState(buildingId, next)
   end advance

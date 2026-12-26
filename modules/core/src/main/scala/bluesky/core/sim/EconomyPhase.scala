@@ -7,11 +7,8 @@ import scala.collection.immutable.IntMap
 
 /** Pure economy phase: construction progress, unit production queues, and worker harvesting FSM. */
 object EconomyPhase:
-  private inline val TickDecrement = 1
-  private inline val CompleteThreshold = 1
   private inline val CarryCapacity = 5
   private inline val HarvestDurationTicks = 40
-  private inline val ZeroAmount = 0
   private inline val NoEntityId = -1
   private inline val HarvestReachMarginNum = 3L
   private inline val HarvestReachMarginDen = 4L
@@ -19,7 +16,6 @@ object EconomyPhase:
   private inline val SpawnOffsetMarginDen = 4L
   private inline val MaxSpawnSearchRings = 4
   private inline val DefaultRallyOffsetTiles = 4
-  private inline val TileStep = 1
   private inline val PatchSwitchRadiusTiles = 10
 
   private val HarvestReachMargin: Fixed = Fixed.fromRatio(HarvestReachMarginNum, HarvestReachMarginDen)
@@ -133,8 +129,8 @@ object EconomyPhase:
         state.entities.get(rawId).foreach: building =>
           val buildingId: EntityId = EntityId(rawId)
           val head: ProductionItem = queue.items.head
-          if head.ticksRemaining > CompleteThreshold then
-            val updatedHead: ProductionItem = head.copy(ticksRemaining = head.ticksRemaining - TickDecrement)
+          if head.ticksRemaining > 1 then
+            val updatedHead: ProductionItem = head.copy(ticksRemaining = head.ticksRemaining - 1)
             deltas += WorldDelta.SetProductionQueue(buildingId, queue.copy(items = updatedHead +: queue.items.tail))
           else
             rules.specOf(head.unitKind).foreach: unitSpec =>
@@ -233,10 +229,10 @@ object EconomyPhase:
             val ticksRemaining: Int = harvester.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining
             state.resources.get(harvester.resourceId.value) match
               case Some(resNode) if state.isHarvestableBy(worker.owner, harvester.resourceId) =>
-                if ticksRemaining > CompleteThreshold then
+                if ticksRemaining > 1 then
                   deltas += WorldDelta.SetHarvesterState(
                     workerId,
-                    Some(harvester.copy(stage = HarvestStage.Gathering(ticksRemaining - TickDecrement))),
+                    Some(harvester.copy(stage = HarvestStage.Gathering(ticksRemaining - 1))),
                   )
                 else
                   val taken: Int = math.min(CarryCapacity, resNode.remaining)
@@ -256,8 +252,8 @@ object EconomyPhase:
                 if workerPos.distanceSquaredTo(dropoffBase.transform.position) <= reach.squared then
                   cargo.foreach: carried =>
                     val (m, g) = (carried.kind.tag: @switch) match
-                      case ResourceKind.MineralsTag => (carried.amount, ZeroAmount)
-                      case ResourceKind.GasTag      => (ZeroAmount, carried.amount)
+                      case ResourceKind.MineralsTag => (carried.amount, 0)
+                      case ResourceKind.GasTag      => (0, carried.amount)
                       case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
                     deltas += WorldDelta.AddResources(worker.owner, m, g)
                     deltas += WorldDelta.SetCargo(workerId, None)
@@ -443,7 +439,7 @@ object EconomyPhase:
       Vec2(building.transform.position.x, building.transform.position.y + DefaultRallyOffset),
     )
     if unitSpec.layer == MovementLayer.Ground then
-      val footprint: Int = if building.spec.isBuilding then building.spec.footprintTiles else TileStep
+      val footprint: Int = if building.spec.isBuilding then building.spec.footprintTiles else 1
       val anchor: TileCoord = Reducer.buildingAnchorFromCenter(building.transform.position, footprint)
       findPerimeterSpawn(anchor, footprint, unitSpec.radius, targetPos, state, rules)
         .getOrElse(radialFallbackSpawn(building, unitSpec, targetPos, rules))
@@ -460,13 +456,13 @@ object EconomyPhase:
     state: GameState,
     rules: GameRules,
   ): Option[Vec2] =
-    var ring: Int = TileStep
+    var ring: Int = 1
     var best: Option[Vec2] = None
     while ring <= MaxSpawnSearchRings && best.isEmpty do
       val minTx: Int = anchor.x - ring
-      val maxTx: Int = anchor.x + footprint - TileStep + ring
+      val maxTx: Int = anchor.x + footprint - 1 + ring
       val minTy: Int = anchor.y - ring
-      val maxTy: Int = anchor.y + footprint - TileStep + ring
+      val maxTy: Int = anchor.y + footprint - 1 + ring
       var bestDistSq: Fixed = Fixed.Zero
       var ty: Int = minTy
       while ty <= maxTy do
@@ -480,9 +476,9 @@ object EconomyPhase:
               if best.isEmpty || distSq < bestDistSq then
                 best = Some(candidate)
                 bestDistSq = distSq
-          tx += TileStep
-        ty += TileStep
-      ring += TileStep
+          tx += 1
+        ty += 1
+      ring += 1
     best
   end findPerimeterSpawn
 
