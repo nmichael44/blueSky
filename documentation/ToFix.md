@@ -364,3 +364,39 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
   - Deterministic `(tick, key)` tie-breaking when multiple inactive entries share the same tick (lower `goalKey` evicted first).
   - Overwriting an existing `goalKey` (e.g., replaced building footprint on the same tile) replaces the `FlowField` and updates its tick without increasing `size`.
   - Oversubscribed active goals (`> MaxEntries` active on one tick): all active goals stay retrievable on that tick and excess entries are evicted once inactive.
+
+## Health bars get wider but not thicker on large screens
+
+**Problem:** Health and progress bars look like thin lines at 4K. Since PR #120 the view shows the same part of the map at every resolution, so a tile at the default zoom is about 61 pixels wide at 1080p and 122 at 4K. The width of the bars follows, but their thickness stays the same.
+
+**Cause:** `BattlefieldPacker.packBar` takes the width from `pixelsPerTile`, but the thickness (`BarHalfHeightPx`), the distance between two bars (`BarSpacingPx`) and the 1 pixel border are fixed.
+
+**Wanted:** Bars have the same proportions at 1080p, 1440p and 4K.
+
+- **Suggested:** Scale all three by the height of the window, with 1080p as 1, and never below 1 so that bars stay readable in a small window. Do not scale them by `pixelsPerTile`, or they also get thicker when zooming in.
+- **Test to add:** In `InstanceBatchAndPackerSuite`, the same unit at the same `distance` has a bar twice as wide and twice as thick at 3840x2160 as at 1920x1080.
+
+## The scaling of the minimap markers is not tested
+
+**Missing:** Since PR #120 `MinimapPacker.pack` enlarges the markers and the camera outline together with the minimap (`uiScale`). `MinimapPackerSuite` only uses a window of 1280x820, where `uiScale` is 1, so no test would notice if the scaling broke.
+
+**Tests to add:**
+
+- **Large window:** At 3840x2160 the markers of units and resources, and the thickness of the camera outline, are larger than at 1280x820 by the longer side of the minimap divided by `Minimap.ReferenceExtent` (about 2.4 times).
+- **Small window:** When the minimap is smaller than `Minimap.ReferenceExtent`, the markers keep their normal size.
+- **Buildings:** A building is drawn at the size of its footprint, but never smaller than the scaled minimum (`MinBuildingHalfPx`).
+
+`InstanceBatch.rawFloatAt` gives access to the packed sizes.
+
+## The client keeps rendering while it is minimized
+
+**Problem:** The loop in `GlClient.runGlLoop` draws every frame as usual while the window is minimized. This wastes CPU and GPU time, and nobody sees the result.
+
+**Wanted:** While minimized, the client skips the camera, the drawing and `glfwSwapBuffers`, and waits with `glfwWaitEventsTimeout` instead of `glfwPollEvents`.
+
+- **How to tell:** Ask for `GLFW_ICONIFIED`. Do not compare the sizes with 0: `viewportSize()` and `framebufferSize()` never return less than 1.
+- **Keep the game going:** The simulation and the network run in their own fibers and must not be affected.
+- **Keep handling events:** Drain `vfxEvents` and still call `voices.onEvent`, `onState` and `onNetwork`. Events must not just be thrown away: without `MatchEnded`, `VoiceDirector` would go on making announcements after the end of the match.
+- **Keep the sound queue going:** Still call `SoundPlayer.update(muted = true)`, so that nothing old is said when the window comes back.
+- **Short timeout:** About 50 ms, so that `stopRequested` and new events are still handled quickly.
+- **Check by hand:** Minimize and restore, both in a window and in full screen. The zoom and position of the camera stay the same (`Camera.clampedToMap` takes care of this since PR #120), and a match that ends while minimized shows its result afterwards.
