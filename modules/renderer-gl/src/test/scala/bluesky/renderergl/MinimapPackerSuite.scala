@@ -15,7 +15,7 @@ final class MinimapPackerSuite extends FunSuite:
     val visionOpt: Option[VisionGrid] = state.fogOfWar.get(p1.value)
     val rect: MinimapRect = Minimap.layoutFor(1280.0, 820.0, Skirmish80x56.ArenaWidth, Skirmish80x56.ArenaHeight)
     val cam: Camera =
-      Camera(10.0, 28.0, Camera.DefaultPixelsPerTile, Viewport(1280.0, 820.0, GlHudRenderer.HudBarHeight))
+      Camera(10.0, 28.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, GlHudRenderer.HudBarHeight))
         .clampedToMap(Skirmish80x56.ArenaWidth, Skirmish80x56.ArenaHeight)
 
     val withFog: InstanceBatch = new InstanceBatch()

@@ -22,7 +22,8 @@ final class WorldPickingSuite extends FunSuite:
     MovementLayer.Ground,
     footprintTiles = 3,
   )
-  private val cam: Camera = Camera(focusX = 9.0, focusY = 5.0, pixelsPerTile = 44.0, Viewport(1280.0, 820.0, 40.0))
+  private val cam: Camera =
+    Camera(focusX = 9.0, focusY = 5.0, distance = Camera.DefaultDistance, Viewport(1280.0, 820.0, 40.0))
 
   private def stateWithEntities(): GameState =
     val entities: IntMap[EntityBase] = IntMap(

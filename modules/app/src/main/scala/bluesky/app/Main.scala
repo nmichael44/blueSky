@@ -41,7 +41,7 @@ object Main extends IOApp:
     val focus: Vec2 = scenario.homeBaseFor(playerId)
     val viewport: Viewport =
       Viewport(GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
-    Camera(focus.x.toDouble, focus.y.toDouble, Camera.DefaultPixelsPerTile, viewport)
+    Camera(focus.x.toDouble, focus.y.toDouble, Camera.DefaultDistance, viewport)
       .clampedToMap(scenario.rules.map.width, scenario.rules.map.height)
   end cameraForPlayer
 

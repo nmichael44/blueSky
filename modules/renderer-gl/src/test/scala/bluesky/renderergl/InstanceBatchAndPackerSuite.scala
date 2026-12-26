@@ -80,7 +80,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       ground = ground,
       models = models,
       overlay = overlay,
-      camera = Camera(10.0, 28.0, Camera.DefaultPixelsPerTile, Viewport(1280.0, 820.0, 40.0)),
+      camera = Camera(10.0, 28.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, 40.0)),
       frame = RenderFrame(state, state, 0L),
       rules = Skirmish80x56.rules,
       spriteKinds = SpriteKind.resolveAll(Skirmish80x56.rules, SpriteKind.DefaultCatalog),

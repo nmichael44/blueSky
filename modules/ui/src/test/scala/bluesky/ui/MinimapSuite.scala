@@ -5,13 +5,25 @@ import munit.FunSuite
 final class MinimapSuite extends FunSuite:
   private inline val Tolerance = 1e-6
 
-  test("layoutFor preserves map aspect ratio and anchors at bottom-left"):
+  test("layoutFor preserves map aspect ratio, anchors at bottom-left, and scales with viewport"):
     val rect: MinimapRect = Minimap.layoutFor(1200.0, 820.0, mapWidth = 40, mapHeight = 28)
+    val expectedMax: Double = Minimap.maxInnerExtent(1200.0, 820.0)
     assertEqualsDouble(rect.panelX, Minimap.PanelMargin, Tolerance)
     assertEqualsDouble(rect.panelBottom, 820.0 - Minimap.PanelMargin, Tolerance)
     assertEqualsDouble(rect.mapW / rect.mapH, 40.0 / 28.0, Tolerance)
-    assert(rect.mapW <= Minimap.MaxInnerWidth + Tolerance)
-    assert(rect.mapH <= Minimap.MaxInnerHeight + Tolerance)
+    assertEqualsDouble(rect.mapW, expectedMax, Tolerance)
+    assert(rect.mapH <= expectedMax + Tolerance)
+
+    val hdSquare: MinimapRect = Minimap.layoutFor(1920.0, 1080.0, mapWidth = 160, mapHeight = 160)
+    val qhdSquare: MinimapRect = Minimap.layoutFor(2560.0, 1440.0, mapWidth = 160, mapHeight = 160)
+    val tiny: MinimapRect = Minimap.layoutFor(400.0, 300.0, mapWidth = 160, mapHeight = 160)
+    val huge: MinimapRect = Minimap.layoutFor(5120.0, 2880.0, mapWidth = 160, mapHeight = 160)
+    assertEqualsDouble(hdSquare.mapW, 1080.0 * Minimap.ViewportHeightFraction, Tolerance)
+    assertEqualsDouble(hdSquare.mapH, hdSquare.mapW, Tolerance)
+    assertEqualsDouble(qhdSquare.mapW, 1440.0 * Minimap.ViewportHeightFraction, Tolerance)
+    assert(qhdSquare.mapW > hdSquare.mapW)
+    assertEqualsDouble(tiny.mapW, Minimap.MinInnerExtent, Tolerance)
+    assertEqualsDouble(huge.mapW, Minimap.MaxInnerExtent, Tolerance)
 
   test("worldToMinimap and screenToWorld round-trip and clamp to map bounds"):
     val rect: MinimapRect = Minimap.layoutFor(1200.0, 820.0, mapWidth = 64, mapHeight = 64)
