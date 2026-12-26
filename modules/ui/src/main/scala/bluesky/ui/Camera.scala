@@ -97,26 +97,28 @@ final case class Camera(
     * slightly past the northern edge, so that the HUD bar does not cover units and buildings standing there.
     */
   def clampedToMap(mapWidth: Int, mapHeight: Int): Camera =
-    val unit: Camera = Camera(0.0, 0.0, 1.0, viewport)
-    val (_, northPerDist) = unit.screenToWorld(centerX, viewport.topInsetPx)
-    val (eastPerDist, southPerDist) = unit.screenToWorld(viewport.width, viewport.height)
-    val maxWidthDistance: Double = mapWidth.toDouble * focalPx / viewport.width
-    val maxHeightDistance: Double = mapHeight.toDouble / (southPerDist - northPerDist)
-    val maxFitDistance: Double = math.min(maxWidthDistance, maxHeightDistance)
-    val clampedDistance: Double = Math.clamp(math.min(distance, maxFitDistance), MinDistance, MaxDistance)
+    if viewport.width <= 0.0 || viewport.height <= viewport.topInsetPx then this
+    else
+      val unit: Camera = Camera(0.0, 0.0, 1.0, viewport)
+      val (_, northPerDist) = unit.screenToWorld(centerX, viewport.topInsetPx)
+      val (eastPerDist, southPerDist) = unit.screenToWorld(viewport.width, viewport.height)
+      val maxWidthDistance: Double = mapWidth.toDouble * focalPx / viewport.width
+      val maxHeightDistance: Double = mapHeight.toDouble / (southPerDist - northPerDist)
+      val maxFitDistance: Double = math.min(maxWidthDistance, maxHeightDistance)
+      val clampedDistance: Double = Math.clamp(math.min(distance, maxFitDistance), MinDistance, MaxDistance)
 
-    val halfWidth: Double = eastPerDist * clampedDistance
-    // A body at the northern edge is drawn above its ground point, as if it stood this much further north.
-    val topRaySlope: Double = (centerY - viewport.topInsetPx) / focalPx
-    val headroom: Double =
-      NorthHeadroomTiles * (CosPitch + topRaySlope * SinPitch) / (SinPitch - topRaySlope * CosPitch)
-    val north: Double = -northPerDist * clampedDistance - headroom
-    val south: Double = southPerDist * clampedDistance
-    copy(
-      focusX = clampOrCenter(focusX, halfWidth, mapWidth.toDouble - halfWidth),
-      focusY = clampOrCenter(focusY, north, mapHeight.toDouble - south),
-      distance = clampedDistance,
-    )
+      val halfWidth: Double = eastPerDist * clampedDistance
+      // A body at the northern edge is drawn above its ground point, as if it stood this much further north.
+      val topRaySlope: Double = (centerY - viewport.topInsetPx) / focalPx
+      val headroom: Double =
+        NorthHeadroomTiles * (CosPitch + topRaySlope * SinPitch) / (SinPitch - topRaySlope * CosPitch)
+      val north: Double = -northPerDist * clampedDistance - headroom
+      val south: Double = southPerDist * clampedDistance
+      copy(
+        focusX = clampOrCenter(focusX, halfWidth, mapWidth.toDouble - halfWidth),
+        focusY = clampOrCenter(focusY, north, mapHeight.toDouble - south),
+        distance = clampedDistance,
+      )
   end clampedToMap
 
   /** Column-major OpenGL matrix from world space `(x, y, z, 1)` to clip space; agrees exactly with `project`.

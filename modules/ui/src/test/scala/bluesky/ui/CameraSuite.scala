@@ -105,4 +105,17 @@ final class CameraSuite extends FunSuite:
       Camera(40.0, 28.0, Camera.MaxDistance, Viewport(3840.0, 1080.0, 40.0)).clampedToMap(MapWidth, MapHeight)
     assertEqualsDouble(wide.pixelsPerTile, 3840.0 / MapWidth, Tolerance)
 
+  test("clampedToMap preserves focus and distance on a collapsed/minimized viewport"):
+    val minimized: Camera =
+      Camera(focusX = 22.5, focusY = 19.0, distance = 24.0, viewport = Viewport(1.0, 1.0, 40.0))
+        .clampedToMap(MapWidth, MapHeight)
+    assertEqualsDouble(minimized.focusX, 22.5, Tolerance)
+    assertEqualsDouble(minimized.focusY, 19.0, Tolerance)
+    assertEqualsDouble(minimized.distance, 24.0, Tolerance)
+
+    val restored: Camera = minimized.copy(viewport = viewport).clampedToMap(MapWidth, MapHeight)
+    assertEqualsDouble(restored.focusX, 22.5, Tolerance)
+    assertEqualsDouble(restored.focusY, 19.0, Tolerance)
+    assertEqualsDouble(restored.distance, 24.0, Tolerance)
+
 end CameraSuite
