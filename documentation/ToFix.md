@@ -452,7 +452,7 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 
 ## Rallying a Command Base to a geyser does not make trained workers mine gas
 
-**Problem:** If a player sets a Command Base's rally point onto a gas geyser (before its Refinery finishes — either a bare geyser or an under-construction Refinery), newly trained workers walk up to the Refinery and stand idle outside it instead of mining gas once the Refinery is ready.
+**Problem:** Rallying a Command Base onto a mineral patch automatically sends newly trained workers to mine minerals, but rallying it onto a gas geyser (before its Refinery finishes — either a bare geyser or an under-construction Refinery) does not: trained workers walk up to the Refinery and stand idle outside it instead of mining gas once the Refinery is ready.
 
 **Cause:**
 - On right-click in `GlClient`, `WorldPicking.findGatherTargetAtScreen` filters with `state.isHarvestableBy(player, geyserId)`, which is `false` for bare geysers and unfinished Refineries. So the Command Base receives a plain `UnitOrder.MoveTo` rally instead of `UnitOrder.Gather(geyserId)` (and only emits a "Build a Refinery" refusal when workers are selected, not when a Command Base is selected).
