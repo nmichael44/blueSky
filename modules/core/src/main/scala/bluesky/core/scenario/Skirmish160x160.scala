@@ -102,11 +102,11 @@ object Skirmish160x160 extends Scenario:
   /** All 4x4 Command Base expansion anchors (8 empty expansions, 4 per player). */
   val ExpansionAnchors: Vector[TileCoord] =
     val p1Expansions: Vector[TileCoord] = P1BaseSites.drop(1).map(_.anchor)
-    p1Expansions ++ p1Expansions.map(mirrorAnchor(_, BaseFootprint))
+    VectorConcat.concat(p1Expansions, p1Expansions.map(mirrorAnchor(_, BaseFootprint)))
 
   /** All 10 Command Base anchors (2 starting mains + 8 empty expansions). */
   val AllBaseAnchors: Vector[TileCoord] =
-    Vector(P1MainAnchor, mirrorAnchor(P1MainAnchor, BaseFootprint)) ++ ExpansionAnchors
+    VectorConcat.concat(Vector(P1MainAnchor, mirrorAnchor(P1MainAnchor, BaseFootprint)), ExpansionAnchors)
 
   // 8-patch semicircular mineral offsets relative to a 4x4 Command Base anchor (all >= 3 free tiles clear)
   private val WestMineralOffsets: Vector[(Int, Int)] = Vector(
@@ -269,33 +269,39 @@ object Skirmish160x160 extends Scenario:
       val p1Gas: Vector[TileCoord] = geyserTilesFor(site)
       val p2Mins: Vector[TileCoord] = p1Mins.map(mirrorTile)
       val p2Gas: Vector[TileCoord] = p1Gas.map(mirrorTile)
-      p1Mins.map(spawnResourceTile(ResourceKind.Minerals, _, MineralPatchAmount)) ++
-        p1Gas.map(spawnResourceTile(ResourceKind.Gas, _, GasGeyserAmount)) ++
-        p2Mins.map(spawnResourceTile(ResourceKind.Minerals, _, MineralPatchAmount)) ++
-        p2Gas.map(spawnResourceTile(ResourceKind.Gas, _, GasGeyserAmount))
+      VectorConcat.concat(
+        p1Mins.map(spawnResourceTile(ResourceKind.Minerals, _, MineralPatchAmount)),
+        p1Gas.map(spawnResourceTile(ResourceKind.Gas, _, GasGeyserAmount)),
+        p2Mins.map(spawnResourceTile(ResourceKind.Minerals, _, MineralPatchAmount)),
+        p2Gas.map(spawnResourceTile(ResourceKind.Gas, _, GasGeyserAmount)),
+      )
 
     val p1Spawns: Vector[PlayerCommand] =
-      Vector(
-        spawnUnitAt(Player1, UnitKinds.CommandBase, anchorCenter(P1MainAnchor, BaseFootprint)),
-        spawnUnitAt(Player1, UnitKinds.Barracks, tileCenter(P1BarracksTile)),
-      ) ++
-        P1WorkerTiles.map(t => spawnUnitAt(Player1, UnitKinds.Worker, tileCenter(t))) ++
-        P1MarineTiles.map(t => spawnUnitAt(Player1, UnitKinds.Marine, tileCenter(t))) ++
-        P1ScoutTiles.map(t => spawnUnitAt(Player1, UnitKinds.Scout, tileCenter(t))) ++
-        P1TankTiles.map(t => spawnUnitAt(Player1, UnitKinds.ArtilleryTank, tileCenter(t)))
+      VectorConcat.concat(
+        Vector(
+          spawnUnitAt(Player1, UnitKinds.CommandBase, anchorCenter(P1MainAnchor, BaseFootprint)),
+          spawnUnitAt(Player1, UnitKinds.Barracks, tileCenter(P1BarracksTile)),
+        ),
+        P1WorkerTiles.map(t => spawnUnitAt(Player1, UnitKinds.Worker, tileCenter(t))),
+        P1MarineTiles.map(t => spawnUnitAt(Player1, UnitKinds.Marine, tileCenter(t))),
+        P1ScoutTiles.map(t => spawnUnitAt(Player1, UnitKinds.Scout, tileCenter(t))),
+        P1TankTiles.map(t => spawnUnitAt(Player1, UnitKinds.ArtilleryTank, tileCenter(t))),
+      )
 
     val p2BasePos: Vec2 = anchorCenter(mirrorAnchor(P1MainAnchor, BaseFootprint), BaseFootprint)
     val p2Spawns: Vector[PlayerCommand] =
-      Vector(
-        spawnUnitAt(Player2, UnitKinds.CommandBase, p2BasePos),
-        spawnUnitAt(Player2, UnitKinds.Barracks, tileCenter(mirrorTile(P1BarracksTile))),
-      ) ++
-        P1WorkerTiles.map(t => spawnUnitAt(Player2, UnitKinds.Worker, tileCenter(mirrorTile(t)))) ++
-        P1MarineTiles.map(t => spawnUnitAt(Player2, UnitKinds.Marine, tileCenter(mirrorTile(t)))) ++
-        P1ScoutTiles.map(t => spawnUnitAt(Player2, UnitKinds.Scout, tileCenter(mirrorTile(t)))) ++
-        P1TankTiles.map(t => spawnUnitAt(Player2, UnitKinds.ArtilleryTank, tileCenter(mirrorTile(t))))
+      VectorConcat.concat(
+        Vector(
+          spawnUnitAt(Player2, UnitKinds.CommandBase, p2BasePos),
+          spawnUnitAt(Player2, UnitKinds.Barracks, tileCenter(mirrorTile(P1BarracksTile))),
+        ),
+        P1WorkerTiles.map(t => spawnUnitAt(Player2, UnitKinds.Worker, tileCenter(mirrorTile(t)))),
+        P1MarineTiles.map(t => spawnUnitAt(Player2, UnitKinds.Marine, tileCenter(mirrorTile(t)))),
+        P1ScoutTiles.map(t => spawnUnitAt(Player2, UnitKinds.Scout, tileCenter(mirrorTile(t)))),
+        P1TankTiles.map(t => spawnUnitAt(Player2, UnitKinds.ArtilleryTank, tileCenter(mirrorTile(t)))),
+      )
 
-    resourceSpawns ++ p1Spawns ++ p2Spawns
+    VectorConcat.concat(resourceSpawns, p1Spawns, p2Spawns)
 
   override def buildInitialState(seed: Long): GameState =
     Scenario.buildMatchState(

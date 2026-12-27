@@ -224,7 +224,7 @@ object CommandCard:
                         action = CardAction.CancelProduction(producerId, queuedCount - 1),
                       ),
                     )
-                (s"${bSpec.name} (Train)", trainButtons ++ cancelButtons)
+                (s"${bSpec.name} (Train)", VectorConcat.concat(trainButtons, cancelButtons))
 
               case None if hasWorkers && selectedOwned.forall((id, _, _) => state.isConstructing(id)) =>
                 val haltBtn: CardButton = CardButton(

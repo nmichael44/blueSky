@@ -1,6 +1,6 @@
 package bluesky.engine
 
-import bluesky.core.model.{ GameRules, GameState, PlayerId }
+import bluesky.core.model.{ GameRules, GameState, PlayerId, VectorConcat }
 import bluesky.core.sim.*
 import bluesky.core.world.FlowFieldCache
 import cats.{ Applicative, Parallel }
@@ -56,7 +56,7 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         val (afterCmd, cmdReduceEvents) = Reducer.applyDeltas(state, cmdDeltas, rules)
         val (econDeltas, econEvents) = EconomyPhase.run(afterCmd, rules)
         val (afterEcon, econReduceEvents) = Reducer.applyDeltas(afterCmd, econDeltas, rules)
-        (afterEcon, cmdEvents ++ cmdReduceEvents ++ econEvents ++ econReduceEvents)
+        (afterEcon, VectorConcat.concat(cmdEvents, cmdReduceEvents, econEvents, econReduceEvents))
       (afterEconomy, events1) = preMoveResult
 
       routeResult <- computeRoutesParallel(afterEconomy, rules)
@@ -72,7 +72,7 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
           moveDeltas ++ updatedCachesOpt.map(WorldDelta.SetFlowFieldCaches(_))
         val acquiredTargets: AcquiredTargets = MovementPhase.mergeAcquiredTargets(moveShardResults)
         val (afterMove, moveReduceEvents) = Reducer.applyDeltas(afterEconomy, allMoveDeltas, rules)
-        (afterMove, moveShardResults.flatMap(_.events) ++ moveReduceEvents, acquiredTargets)
+        (afterMove, VectorConcat.concat(moveShardResults.flatMap(_.events), moveReduceEvents), acquiredTargets)
       (afterMove, moveEvents, acquiredTargets) = afterMoveResult
 
       combatEntityIds: Vector[Int] = afterMove.entities.keysIterator.toVector
@@ -83,7 +83,8 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         val combatUnitDeltas: Vector[WorldDelta] = combatShardResults.flatMap(_.deltas)
         val combatUnitEvents: Vector[GameEvent] = combatShardResults.flatMap(_.events)
         val (projDeltas, projEvents) = CombatPhase.stepProjectiles(afterMove)
-        val (afterCombat, combatReduceEvents) = Reducer.applyDeltas(afterMove, combatUnitDeltas ++ projDeltas, rules)
+        val (afterCombat, combatReduceEvents) =
+          Reducer.applyDeltas(afterMove, VectorConcat.concat(combatUnitDeltas, projDeltas), rules)
 
         val (resDeltas, resEvents) = ResolutionPhase.run(afterCombat, rules)
         val (afterRes, resReduceEvents) = Reducer.applyDeltas(afterCombat, resDeltas, rules)
@@ -91,8 +92,15 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         val (spatialDeltas, spatialEvents) = SpatialPhase.run(afterRes, rules)
         val (afterSpatial, spatialReduceEvents) = Reducer.applyDeltas(afterRes, spatialDeltas, rules)
         val midEvents: Vector[GameEvent] =
-          combatUnitEvents ++ projEvents ++ combatReduceEvents ++
-            resEvents ++ resReduceEvents ++ spatialEvents ++ spatialReduceEvents
+          VectorConcat.concat(
+            combatUnitEvents,
+            projEvents,
+            combatReduceEvents,
+            resEvents,
+            resReduceEvents,
+            spatialEvents,
+            spatialReduceEvents,
+          )
         (afterSpatial, midEvents)
       (afterSpatial, midEvents) = afterSpatialResult
 
@@ -102,7 +110,7 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         val (afterVision, visionEvents) =
           Reducer.applyDeltas(afterSpatial, Vector(VisionPhase.merge(visions)), rules)
         val (finalState, tickEvents) = Reducer.applyDeltas(afterVision, Vector(WorldDelta.AdvanceTick), rules)
-        (finalState, events1 ++ moveEvents ++ midEvents ++ visionEvents ++ tickEvents)
+        (finalState, VectorConcat.concat(events1, moveEvents, midEvents, visionEvents, tickEvents))
     yield finalResult
   end step
 

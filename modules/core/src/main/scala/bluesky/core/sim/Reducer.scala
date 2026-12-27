@@ -298,7 +298,10 @@ object Reducer:
             case Some(existing) =>
               val updated: ProductionQueue =
                 if d.queued then
-                  existing.withRally(existing.rallyPoint.orElse(d.rallyPoint), existing.rallyOrders ++ d.orders)
+                  existing.withRally(
+                    existing.rallyPoint.orElse(d.rallyPoint),
+                    VectorConcat.concat(existing.rallyOrders, d.orders),
+                  )
                 else
                   existing.withRally(d.rallyPoint, d.orders)
               producers = producers.updated(d.buildingId.value, updated)

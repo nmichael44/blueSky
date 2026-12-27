@@ -56,7 +56,7 @@ object WorkerSaturation:
       commandBaseBadges(state, player, camera, spriteKinds, workersByNode)
     val refineryBadges: Vector[SaturationBadge] =
       gasRefineryBadges(state, player, camera, spriteKinds, workersByNode)
-    baseBadges ++ refineryBadges
+    VectorConcat.concat(baseBadges, refineryBadges)
   end badgesFor
 
   private def countWorkersByNode(state: GameState, player: PlayerId): IntMap[Int] =
