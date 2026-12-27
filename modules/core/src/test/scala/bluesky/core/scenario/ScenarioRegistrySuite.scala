@@ -259,10 +259,40 @@ final class ScenarioRegistrySuite extends FunSuite:
     assertEquals(StateHash.compute(state1), StateHash.compute(state2))
     assertEquals(Skirmish80x56.rulesHash, StateHash.rulesHash(Skirmish80x56.rules))
 
-    val p1Count: Int = state1.entities.valuesIterator.count(_.owner == Skirmish80x56.Player1)
-    val p2Count: Int = state1.entities.valuesIterator.count(_.owner == Skirmish80x56.Player2)
-    assert(p1Count > 0)
-    assertEquals(p1Count, p2Count)
+    val map: StaticMap = Skirmish80x56.rules.map
+    assertEquals(map.width, Skirmish80x56.ArenaWidth)
+    assertEquals(map.height, Skirmish80x56.ArenaHeight)
+    var y: Int = 0
+    while y < map.height do
+      var x: Int = 0
+      while x < map.width do
+        val mx: Int = map.width - 1 - x
+        assertEquals(map.tileAt(x, y), map.tileAt(mx, y), s"Terrain mismatch at ($x, $y) vs ($mx, $y)")
+        x += 1
+      y += 1
+
+    val mapWFixed: Fixed = Fixed.fromInt(map.width)
+    def mirrored(p: Vec2): Vec2 = Vec2(mapWFixed - p.x, p.y)
+
+    val p1Entities: Vector[(UnitKindId, Vec2)] = state1.entities.valuesIterator
+      .collect { case b if b.owner == Skirmish80x56.Player1 => (b.kind, b.transform.position) }
+      .toVector
+    val p2Entities: Vector[(UnitKindId, Vec2)] = state1.entities.valuesIterator
+      .collect { case b if b.owner == Skirmish80x56.Player2 => (b.kind, b.transform.position) }
+      .toVector
+    assert(p1Entities.nonEmpty)
+    assertEquals(p1Entities.size, p2Entities.size)
+    assertEquals(p1Entities.toSet.size, p1Entities.size)
+    assertEquals(p1Entities.map((k, p) => (k, mirrored(p))).toSet, p2Entities.toSet)
+
+    val resources: Vector[(ResourceKind, Int, Vec2)] = state1.resources.iterator
+      .map((id, node) => (node.kind, node.remaining, state1.entities(id).transform.position))
+      .toVector
+    assertEquals(resources.count(_._1 == ResourceKind.Minerals), 30)
+    assertEquals(resources.count(_._1 == ResourceKind.Gas), 8)
+    assertEquals(resources.toSet.size, resources.size)
+    assertEquals(resources.map((k, amt, p) => (k, amt, mirrored(p))).toSet, resources.toSet)
+
     assertEquals(
       state1.playerOf(Skirmish80x56.Player1).map(_.minerals),
       state1.playerOf(Skirmish80x56.Player2).map(_.minerals),
@@ -274,10 +304,10 @@ final class ScenarioRegistrySuite extends FunSuite:
     assert(!state1.spatialGrid.isEmpty)
     assert(state1.fogOfWar.contains(Skirmish80x56.Player1.value))
     assert(state1.fogOfWar.contains(Skirmish80x56.Player2.value))
-    assert(Skirmish80x56.rules.map.hasElevation)
-    assertEquals(Skirmish80x56.rules.map.elevationAt(10, 28), 1)
-    assertEquals(Skirmish80x56.rules.map.elevationAt(70, 28), 1)
-    assertEquals(Skirmish80x56.rules.map.elevationAt(40, 28), 0)
+    assert(map.hasElevation)
+    assertEquals(map.elevationAt(10, 28), 1)
+    assertEquals(map.elevationAt(70, 28), 1)
+    assertEquals(map.elevationAt(40, 28), 0)
 
   test("homeBaseFor returns player base anchor and falls back to map center for unknown player"):
     val p1Home: Vec2 = Skirmish80x56.homeBaseFor(Skirmish80x56.Player1)
@@ -290,19 +320,20 @@ final class ScenarioRegistrySuite extends FunSuite:
 
   test("Skirmish80x56 workers start on the middle mineral patch and fan out from there"):
     val initial: GameState = Skirmish80x56.buildInitialState(SampleSeed)
-    Vector((Skirmish80x56.Player1, Vec2.fromInts(4, 28)), (Skirmish80x56.Player2, Vec2.fromInts(76, 28))).foreach:
-      (player, middlePatch) =>
-        def targets(state: GameState): Vector[Vec2] =
-          state.entities.iterator
-            .collect:
-              case (id, base) if base.owner == player && base.spec.isWorker =>
-                state.entities(state.harvesters(id).resourceId.value).transform.position
-            .toVector
-        end targets
+    val p1Middle: Vec2 = Vec2(Fixed.fromInt(4) + Fixed.Half, Fixed.fromInt(28) + Fixed.Half)
+    val p2Middle: Vec2 = Vec2(Fixed.fromInt(75) + Fixed.Half, Fixed.fromInt(28) + Fixed.Half)
+    Vector((Skirmish80x56.Player1, p1Middle), (Skirmish80x56.Player2, p2Middle)).foreach: (player, middlePatch) =>
+      def targets(state: GameState): Vector[Vec2] =
+        state.entities.iterator
+          .collect:
+            case (id, base) if base.owner == player && base.spec.isWorker =>
+              state.entities(state.harvesters(id).resourceId.value).transform.position
+          .toVector
+      end targets
 
-        assertEquals(targets(initial), Vector.fill(4)(middlePatch))
-        val (later, _) = Simulation.runScript(initial, Skirmish80x56.rules, Map.empty, 40L)
-        assert(targets(later).distinct.size > 1, s"Workers did not fan out: ${targets(later)}")
+      assertEquals(targets(initial), Vector.fill(4)(middlePatch))
+      val (later, _) = Simulation.runScript(initial, Skirmish80x56.rules, Map.empty, 40L)
+      assert(targets(later).distinct.size > 1, s"Workers did not fan out: ${targets(later)}")
 
   test("both Skirmish80x56 players mine about the same amount, although their minerals are on opposite sides"):
     val initial: GameState = Skirmish80x56.buildInitialState(SampleSeed)
@@ -314,7 +345,7 @@ final class ScenarioRegistrySuite extends FunSuite:
     end mined
     val west: Int = mined(Skirmish80x56.Player1)
     val east: Int = mined(Skirmish80x56.Player2)
-    assert(west > 0 && math.abs(west - east) * 20 <= west, s"Player 1 mined $west, player 2 mined $east")
+    assert(west > 0 && math.abs(west - east) * 100 <= west, s"Player 1 mined $west, player 2 mined $east")
 
   test("a refinery fits on every Skirmish80x56 geyser"):
     val initial: GameState = Skirmish80x56.buildInitialState(SampleSeed)
