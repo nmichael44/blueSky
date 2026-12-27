@@ -365,7 +365,7 @@ object MovementPhase:
               val tile: TileCoord = rules.map.worldToTile(base.transform.position)
               field.distanceAt(tile) == 0 ||
               !isHarvesting && field.isReachable(tile) &&
-              parkedCrowds.hasJoined(rawId, base, field.tilesToGoal(tile).squared): member =>
+              parkedCrowds.hasJoined(rawId, base, target, field.tilesToGoal(tile).squared): member =>
                 field.distanceAt(rules.map.worldToTile(member.transform.position)) == 0
         else if isHarvesting then false
         else
@@ -374,7 +374,7 @@ object MovementPhase:
           val slack: Fixed = if fitsAt(base, target) then Fixed.Zero else radius * CrampedSlackScale
           (!slack.isZero && toTargetDistSq <= (radius + slack).squared) ||
           parkedCrowds.isCovered(base.owner, base.spec.layer, target, slack) &&
-          parkedCrowds.hasJoined(rawId, base, toTargetDistSq): member =>
+          parkedCrowds.hasJoined(rawId, base, target, toTargetDistSq): member =>
             member.transform.position.distanceSquaredTo(target) <= (member.transform.radius + slack).squared
     end hasArrived
 

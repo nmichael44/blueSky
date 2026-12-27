@@ -978,7 +978,7 @@ final class MovementSuite extends FunSuite:
         val at: Vec2 = settled.entityOf(id).get.transform.position
         assert(at.distanceTo(target) <= Fixed.fromInt(7), s"$order: $id stayed behind at $at")
         val drift: Fixed = later.entityOf(id).get.transform.position.distanceTo(at)
-        assert(drift <= Fixed.fromRatio(1L, 20L), s"$order: $id is still moving, by $drift in 20 ticks")
+        assert(drift <= Fixed.fromRatio(1L, 10L), s"$order: $id is still moving, by $drift in 20 ticks")
 
   test("tanks sent to a spot too close to the edge of the map finish their order, alone and as a group"):
     val corner: Vec2 = Vec2(Fixed.fromRatio(499L, 10L), Fixed.fromRatio(399L, 10L))

@@ -31,17 +31,28 @@ private[sim] final class ParkedCrowds(state: GameState):
   end isCovered
 
   /** True when `unit` touches a crowd that has a member at the goal, and is as close to the goal as can be expected
-    * with a crowd of that size: `goalDistSq` is its squared distance to the goal.
+    * with a crowd of that size. A unit that hardly gets any closer to `target` may be further away.
+    *
+    * `goalDistSq` is the squared distance to the goal, which is not `target` itself if that is in a wall or water.
     */
-  def hasJoined(rawId: Int, unit: EntityBase, goalDistSq: Fixed)(isAtGoal: EntityBase => Boolean): Boolean =
+  def hasJoined(rawId: Int, unit: EntityBase, target: Vec2, goalDistSq: Fixed)(
+    isAtGoal: EntityBase => Boolean,
+  ): Boolean =
+    val spreadSq: Fixed = if isStuck(rawId, unit, target) then StuckSpreadSq else CrowdSpreadSq
     var joined: Boolean = false
     foreachTouching(unit): (otherId, other) =>
       if !joined && otherId != rawId && isParked(otherId, other, unit.owner, unit.spec.layer) then
         val crowd: Crowd = crowdOf.getOrElse(otherId, findCrowd(otherId, other))
-        val maxDistSq: Fixed = (crowd.radiusSqSum + unit.transform.radius.squared) * CrowdSpreadSq
+        val maxDistSq: Fixed = (crowd.radiusSqSum + unit.transform.radius.squared) * spreadSq
         joined = goalDistSq <= maxDistSq && crowd.members.exists(isAtGoal)
     joined
   end hasJoined
+
+  /** Whether the last step of a unit brought it hardly any closer to `target`. */
+  private def isStuck(rawId: Int, unit: EntityBase, target: Vec2): Boolean =
+    val lastStep: Vec2 = state.velocities.getOrElse(rawId, Vec2.Zero)
+    lastStep.dot((target - unit.transform.position).normalized) < unit.spec.maxStepPerTick * StuckProgress
+  end isStuck
 
   private def findCrowd(startId: Int, start: EntityBase): Crowd =
     val seen: mutable.HashSet[Int] = mutable.HashSet(startId)
@@ -77,12 +88,18 @@ end ParkedCrowds
 private[sim] object ParkedCrowds:
   private inline val TouchMarginNum = 1L
   private inline val TouchMarginDen = 8L
-  // A round, tightly packed crowd reaches out to about 1.1 times the root of `radiusSqSum`. A group that comes from one
-  // side or stands between walls reaches much further, and with a lower limit it keeps pushing until it is packed.
-  private inline val CrowdSpread = 4
+  // How far a crowd may reach out from the goal, as a multiple of the root of `radiusSqSum`. It is about 1.1 for a
+  // round, tightly packed crowd. One that came from one side or stands between walls reaches further, but units only
+  // settle for that when they are stuck. Otherwise the last ones would stop at the far end of a long queue.
+  private inline val CrowdSpread = 2
+  private inline val StuckSpread = 4
+  private inline val StuckProgressNum = 1L
+  private inline val StuckProgressDen = 2L
 
   private val TouchMargin: Fixed = Fixed.fromRatio(TouchMarginNum, TouchMarginDen)
   private val CrowdSpreadSq: Fixed = Fixed.fromInt(CrowdSpread * CrowdSpread)
+  private val StuckSpreadSq: Fixed = Fixed.fromInt(StuckSpread * StuckSpread)
+  private val StuckProgress: Fixed = Fixed.fromRatio(StuckProgressNum, StuckProgressDen)
 
   /** `radiusSqSum` adds up the squared radius of all members, as a measure of the ground they cover. */
   private final case class Crowd(members: Vector[EntityBase], radiusSqSum: Fixed)
