@@ -75,8 +75,10 @@ object ProjectileArcCache:
   private inline val ArcBoostPerTile = 0.14
   private inline val MaxArcBoost = 1.6
   private inline val MaxExtraArcBoost = 3.5
-  private inline val ArcClearanceMargin = 0.05
-  private inline val PathSampleStep = 0.125
+  // Steepest 1.5-tile cliff sub-cell rises <= 6.0 tiles/tile (1.5 over 0.25 tiles);
+  // half a 0.025-tile scan step (0.0125) can miss at most 0.075 tiles, covered by the 0.08 margin.
+  private inline val PathSampleStep = 0.025
+  private inline val ArcClearanceMargin = 0.08
   private inline val MinPathSamples = 16
   private inline val MinLoftFactor = 0.1
   private inline val TargetMoveThreshold = 0.25
