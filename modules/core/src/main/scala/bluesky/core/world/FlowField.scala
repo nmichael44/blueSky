@@ -30,6 +30,14 @@ final class FlowField private (
     if inBounds(coord) then distances(indexOf(coord)) else UnreachableCost
   end distanceAt
 
+  /** Length of the way from `coord` in tiles. It is 0 where the way ends: at the goal, or on the free tiles nearest to
+    * a blocked one. Only for reachable tiles.
+    */
+  def tilesToGoal(coord: TileCoord): Fixed =
+    require(isReachable(coord), s"No way from $coord to $goal")
+    Fixed.fromRatio(distanceAt(coord).toLong, OrthogonalCost.toLong)
+  end tilesToGoal
+
   def directionAt(coord: TileCoord): Vec2 =
     if inBounds(coord) then NeighborVec(dirIndices(indexOf(coord))) else Vec2.Zero
   end directionAt

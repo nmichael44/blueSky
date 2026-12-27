@@ -61,6 +61,8 @@ object MovementPhase:
   private inline val SeparationMarginDen = 8L
   private inline val ClearanceMarginNum = 1L
   private inline val ClearanceMarginDen = 16L
+  private inline val CrampedSlackScaleNum = 1L
+  private inline val CrampedSlackScaleDen = 2L
   private inline val ParityBitY = 2
 
   private val ArrivalThreshold: Fixed = Fixed.fromRatio(ArrivalThresholdNum, ArrivalThresholdDen)
@@ -70,6 +72,7 @@ object MovementPhase:
   private val WorkSpeedScale: Fixed = Fixed.fromRatio(WorkSpeedScaleNum, WorkSpeedScaleDen)
   private val SeparationMargin: Fixed = Fixed.fromRatio(SeparationMarginNum, SeparationMarginDen)
   private val ClearanceMargin: Fixed = Fixed.fromRatio(ClearanceMarginNum, ClearanceMarginDen)
+  private val CrampedSlackScale: Fixed = Fixed.fromRatio(CrampedSlackScaleNum, CrampedSlackScaleDen)
   private val OverlapNudgeSouthEast: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
   private val OverlapNudgeNorthEast: Vec2 = Vec2(OverlapNudgeSouthEast.x, -OverlapNudgeSouthEast.y)
   private val OverlapNudgeNorthWest: Vec2 = -OverlapNudgeSouthEast
@@ -219,6 +222,7 @@ object MovementPhase:
     private val events: mutable.Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
     private val acquiredAttackers: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
     private val acquiredEnemyIds: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
+    private val parkedCrowds: ParkedCrowds = ParkedCrowds(state)
 
     def stepEntity(rawId: Int): Unit =
       state.entities.get(rawId) match
@@ -301,7 +305,7 @@ object MovementPhase:
           engageOrChase(rawId, base, enemyBase)
         case None =>
           val toTargetDistSq: Fixed = base.transform.position.distanceSquaredTo(patrol.target)
-          if toTargetDistSq <= ArrivalThresholdSq || arrivedAtBlockedGoal(base, patrol.target) then
+          if hasArrived(rawId, base, patrol.target, toTargetDistSq) then
             if origin.distanceSquaredTo(patrol.target) > ArrivalThresholdSq then
               val reversed: UnitOrder.Patrol = UnitOrder.Patrol(origin, Some(patrol.target))
               orderUpdates += (rawId -> workingQueue.replaceHead(reversed))
@@ -336,26 +340,51 @@ object MovementPhase:
 
     private def stepToWaypoint(rawId: Int, base: EntityBase, target: Vec2, queue: OrderQueue): Unit =
       val toTargetDistSq: Fixed = base.transform.position.distanceSquaredTo(target)
-      if toTargetDistSq <= ArrivalThresholdSq || arrivedAtBlockedGoal(base, target) then
+      if hasArrived(rawId, base, target, toTargetDistSq) then
         orderUpdates += (rawId -> queue.pop)
         velocityUpdates += (rawId -> Vec2.Zero)
       else
         moveToward(rawId, base, target, toTargetDistSq)
     end stepToWaypoint
 
-    /** True when a ground unit ordered into a statically blocked tile (wall/water) has reached a nearest seed tile. */
-    private def arrivedAtBlockedGoal(base: EntityBase, target: Vec2): Boolean =
-      if base.spec.layer != MovementLayer.Ground then false
+    /** True when a unit is at `target`, or as close to it as it gets: the target may be in a wall or water, too close
+      * to a wall for a unit of this size, or taken by a crowd of the player's own units.
+      */
+    private def hasArrived(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Boolean =
+      if toTargetDistSq <= ArrivalThresholdSq then true
       else
         val goalTile: TileCoord = rules.map.worldToTile(target)
-        if rules.map.isWalkable(goalTile) then false
-        else
-          val currentTile: TileCoord = rules.map.worldToTile(base.transform.position)
+        val isGround: Boolean = base.spec.layer == MovementLayer.Ground
+        // `EconomyPhase` decides when a harvesting worker has arrived.
+        val isHarvesting: Boolean = state.harvesters.contains(rawId)
+        if isGround && !rules.map.isWalkable(goalTile) then
           routes
             .get(base.owner.value)
             .flatMap(_.fields.get(goalTile))
-            .exists(_.distanceAt(currentTile) == 0)
-    end arrivedAtBlockedGoal
+            .exists: field =>
+              val tile: TileCoord = rules.map.worldToTile(base.transform.position)
+              field.distanceAt(tile) == 0 ||
+              !isHarvesting && field.isReachable(tile) &&
+              parkedCrowds.hasJoined(rawId, base, field.tilesToGoal(tile).squared): member =>
+                field.distanceAt(rules.map.worldToTile(member.transform.position)) == 0
+        else if isHarvesting then false
+        else
+          val radius: Fixed = base.transform.radius
+          // Without room at the target, units end up next to it. In the corner of two walls that is sqrt(2) * radius.
+          val slack: Fixed = if fitsAt(base, target) then Fixed.Zero else radius * CrampedSlackScale
+          (!slack.isZero && toTargetDistSq <= (radius + slack).squared) ||
+          parkedCrowds.isCovered(base.owner, base.spec.layer, target, slack) &&
+          parkedCrowds.hasJoined(rawId, base, toTargetDistSq): member =>
+            member.transform.position.distanceSquaredTo(target) <= (member.transform.radius + slack).squared
+    end hasArrived
+
+    /** Whether a unit has room at `target`, as far as its player knows. */
+    private def fitsAt(base: EntityBase, target: Vec2): Boolean =
+      val radius: Fixed = base.transform.radius
+      rules.map.clampToBounds(target, radius) == target &&
+      (base.spec.layer != MovementLayer.Ground ||
+        canOccupy(target, radius, rules.map, routes.get(base.owner.value).fold(BitSet.empty)(_.blocked)))
+    end fitsAt
 
     private def moveToward(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Unit =
       val spec: UnitSpec = base.spec

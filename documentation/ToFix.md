@@ -519,19 +519,6 @@ Measured with a single unit in simulation:
 - `MovementSuite`: the five orders above finish. A tank takes the longer way around when the shortest one is too narrow, while a marine still takes the shortest.
 - `ScenarioRegistrySuite`: on every map, a tank finishes a fixed set of random trips between open tiles.
 
-## Tanks ordered to the same spot at a wall or water can block each other forever
-
-**Problem:** When several tanks are ordered onto a wall or water tile, some of them can keep pushing forever without finishing the order. Four tanks at (22,24) to (25,24) in the main base of Emerald Atoll, ordered to the rim tile (37,10), still had two unfinished orders after 2000 ticks. When another order was queued behind that one, all four finished. Groups of 12 and 30 marines also finished.
-
-**Cause:** Since #130, an order onto a blocked tile is finished once the unit stands on a tile where its route ends (`MovementPhase.arrivedAtBlockedGoal`). On the inner side of that rim there is only one such tile, (36,11), in a corner of the wall. The first tank stops there and has no room to be pushed away, so the others cannot get onto it.
-
-**Wanted:** Also finish the order when a unit cannot get any closer because units that have already arrived are in its way, for example when it touches an idle unit of the same player that stands at the end of the route.
-
-**Where:** `MovementPhase.arrivedAtBlockedGoal`, `stepToWaypoint` and `stepPatrol`.
-
-**Tests to add:**
-- `MovementSuite`: the four tanks above all finish their order, and so does a group of tanks ordered into a corner of a small test map. A unit that only passes an idle unit on its way does not finish early.
-
 ## Players cannot attack their own units or buildings
 
 **Problem:** There is no way to order an attack on something you own. Pressing `A` and clicking an own unit or building gives an attack-move to that spot instead, so the units walk there and nobody shoots. In SC2 the same clicks attack the target. Players use this to destroy a building that blocks their way, to deny a unit to the enemy, or to get rid of units they no longer want.

@@ -918,4 +918,112 @@ final class MovementSuite extends FunSuite:
       s"Idle unit was not pushed out of depot footprint: $pos",
     )
 
+  /** Spawns tanks of `StandardUnits` and gives them all the same order on the next tick. */
+  private def orderTanks(start: GameState, rules: GameRules, spots: Vector[Vec2], order: UnitOrder): GameState =
+    val spawns: Vector[PlayerCommand] =
+      spots.map(at => PlayerCommand(start.tick, player1, CommandPayload.SpawnUnit(UnitKinds.ArtilleryTank, at)))
+    val (spawned, _) = Simulation.step(start, spawns, rules)
+    val tanks: Vector[EntityId] = tankIds(spawned)
+    val command: PlayerCommand =
+      PlayerCommand(spawned.tick, player1, CommandPayload.IssueOrder(tanks, order, queued = false))
+    Simulation.step(spawned, Vector(command), rules)._1
+  end orderTanks
+
+  private def tankIds(state: GameState): Vector[EntityId] =
+    state.entities.iterator
+      .collect { case (rawId, base) if base.kind == UnitKinds.ArtilleryTank => EntityId(rawId) }
+      .toVector
+  end tankIds
+
+  private def idleCount(state: GameState, ids: Vector[EntityId]): Int =
+    ids.count(id => state.orders.get(id.value).forall(_.isEmpty))
+  end idleCount
+
+  /** Steps until at least `count` of `ids` have no order left, for at most `maxTicks`. */
+  private def runUntilIdle(
+    start: GameState,
+    rules: GameRules,
+    ids: Vector[EntityId],
+    count: Int,
+    maxTicks: Int,
+  ): GameState =
+    var current: GameState = start
+    var ticks: Int = 0
+    while idleCount(current, ids) < count do
+      assert(ticks < maxTicks, s"Only ${idleCount(current, ids)} of $count units have arrived after $maxTicks ticks")
+      current = Simulation.step(current, Vector.empty, rules)._1
+      ticks += 1
+    current
+  end runUntilIdle
+
+  private val openTankRules: GameRules =
+    GameRules.fromSpecs(StandardUnits.Specs, StaticMap.fromBuilder(50, 40)((_, _) => Tile.Open))
+
+  // Three columns of four tanks that do not touch each other
+  private val tankBlock: Vector[Vec2] =
+    Vector.tabulate(12): i =>
+      Vec2(Fixed.fromRatio(20L + (i / 4) * 17L, 10L), Fixed.fromRatio(170L + (i % 4) * 17L, 10L))
+
+  test("a group of tanks sent to one spot comes to rest soon after the first one gets there"):
+    val target: Vec2 = Vec2.fromInts(20, 20)
+    for order <- Vector(UnitOrder.MoveTo(target), UnitOrder.AttackMove(target)) do
+      val start: GameState = orderTanks(freshState, openTankRules, tankBlock, order)
+      val tanks: Vector[EntityId] = tankIds(start)
+      val firstArrived: GameState = runUntilIdle(start, openTankRules, tanks, 1, 200)
+      val allArrived: GameState = runUntilIdle(firstArrived, openTankRules, tanks, tanks.size, 10)
+      val (settled, _) = Simulation.runScript(allArrived, openTankRules, Map.empty, 60L)
+      val (later, _) = Simulation.runScript(settled, openTankRules, Map.empty, 20L)
+
+      tanks.foreach: id =>
+        val at: Vec2 = settled.entityOf(id).get.transform.position
+        assert(at.distanceTo(target) <= Fixed.fromInt(7), s"$order: $id stayed behind at $at")
+        val drift: Fixed = later.entityOf(id).get.transform.position.distanceTo(at)
+        assert(drift <= Fixed.fromRatio(1L, 20L), s"$order: $id is still moving, by $drift in 20 ticks")
+
+  test("tanks sent to a spot too close to the edge of the map finish their order, alone and as a group"):
+    val corner: Vec2 = Vec2(Fixed.fromRatio(499L, 10L), Fixed.fromRatio(399L, 10L))
+    for spots <- Vector(tankBlock.take(1), tankBlock) do
+      val start: GameState = orderTanks(freshState, openTankRules, spots, UnitOrder.MoveTo(corner))
+      runUntilIdle(start, openTankRules, tankIds(start), spots.size, 500)
+
+  test("four tanks sent to the rim of the main base all finish their order"):
+    val atollRules: GameRules = bluesky.core.scenario.EmeraldAtoll.rules
+    val atoll: GameState = bluesky.core.scenario.EmeraldAtoll.buildInitialState(0L)
+    val spots: Vector[Vec2] = Vector.tabulate(4)(i => Vec2.fromInts(22 + i, 24))
+    val start: GameState = orderTanks(atoll, atollRules, spots, UnitOrder.MoveTo(Vec2.fromInts(37, 10)))
+    runUntilIdle(start, atollRules, tankIds(start), spots.size, 400)
+
+  test("tanks sent to where another one holds its position stop around it"):
+    val target: Vec2 = Vec2.fromInts(20, 20)
+    val holder: EntityId = EntityId.First
+
+    val spawnHolder: PlayerCommand =
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(UnitKinds.ArtilleryTank, target))
+    val (holding, _) = Simulation.step(freshState, Vector(spawnHolder), openTankRules)
+    val moving: GameState = orderTanks(holding, openTankRules, tankBlock.take(4), UnitOrder.MoveTo(target))
+    val hold: PlayerCommand = PlayerCommand(
+      moving.tick,
+      player1,
+      CommandPayload.IssueOrder(Vector(holder), UnitOrder.HoldPosition, queued = false),
+    )
+    val (start, _) = Simulation.step(moving, Vector(hold), openTankRules)
+    val others: Vector[EntityId] = tankIds(start).filterNot(_ == holder)
+    val arrived: GameState = runUntilIdle(start, openTankRules, others, others.size, 200)
+    assertEquals(arrived.entityOf(holder).get.transform.position, target)
+
+  test("a unit that only passes parked units on its way does not finish early"):
+    val target: Vec2 = Vec2.fromInts(20, 20)
+    // The first tank gets the order. The others are parked right in its way, the last one just short of the target.
+    val spots: Vector[Vec2] = Vector(4, 10, 12, 18).map(x => Vec2.fromInts(x, 20))
+    val spawns: Vector[PlayerCommand] =
+      spots.map(at => PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(UnitKinds.ArtilleryTank, at)))
+    val (spawned, _) = Simulation.step(freshState, spawns, openTankRules)
+    val mover: Vector[EntityId] = Vector(EntityId.First)
+    val move: PlayerCommand =
+      PlayerCommand(spawned.tick, player1, CommandPayload.IssueOrder(mover, UnitOrder.MoveTo(target), queued = false))
+    val (start, _) = Simulation.step(spawned, Vector(move), openTankRules)
+    val arrived: GameState = runUntilIdle(start, openTankRules, mover, 1, 400)
+    val at: Vec2 = arrived.entityOf(EntityId.First).get.transform.position
+    assert(at.distanceTo(target) <= Fixed.Half, s"Stopped early at $at")
+
 end MovementSuite
