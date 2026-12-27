@@ -23,6 +23,8 @@ object GlShaders:
   private inline val ModelVertPath = "/shaders/model.vert"
   private inline val ModelFragPath = "/shaders/model.frag"
   private inline val ModelShadowFragPath = "/shaders/model_shadow.frag"
+  private inline val DoodadVertPath = "/shaders/doodad.vert"
+  private inline val DoodadFragPath = "/shaders/doodad.frag"
   private val IncludeLine: Regex = """(?m)^#include "([^"]+)"$""".r
 
   val TerrainVert: String = loadResource(TerrainVertPath)
@@ -42,6 +44,8 @@ object GlShaders:
   val ModelVert: String = loadResource(ModelVertPath)
   val ModelFrag: String = loadResource(ModelFragPath)
   val ModelShadowFrag: String = loadResource(ModelShadowFragPath)
+  val DoodadVert: String = loadResource(DoodadVertPath)
+  val DoodadFrag: String = loadResource(DoodadFragPath)
 
   /** Compiles vertex + fragment sources into a linked OpenGL 4.6 program, failing fast on shader errors. */
   def compileProgram(vertexSrc: String, fragmentSrc: String, label: String): Int =

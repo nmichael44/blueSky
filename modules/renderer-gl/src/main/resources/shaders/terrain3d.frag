@@ -1,8 +1,9 @@
 #version 460 core
 in vec3 vWorldPos;
 in vec3 vNormal;
-in vec4 vWeights; // lowGround, highGround, ramp, cliff
-in vec4 vMeta;    // talus, ao, shore|propKind, citadel|propTint
+in vec4 vWeights; // low ground, high ground and its cliffs, ramp, natural ridge
+in vec4 vEdges;   // distances to cliff foot, water, ramp border and main base (see TerrainMesh)
+in vec4 vCover;   // ambient occlusion, main base mask, vegetation, paving
 
 layout(binding = 0) uniform sampler2D uFogTex;
 layout(binding = 1) uniform sampler2DShadow uShadowMap;
@@ -18,500 +19,477 @@ out vec4 FragColor;
 
 #include "fog_sample.glsl"
 #include "shadow_sample.glsl"
+#include "sunlight.glsl"
+#include "noise.glsl"
 
-const vec3 SunColor = vec3(1.0, 0.94, 0.84) * 1.38;
-const vec3 SkyColor = vec3(0.50, 0.64, 0.86) * 0.44;
-const vec3 GroundColor = vec3(0.24, 0.21, 0.17) * 0.45;
+const float CliffHeight = 1.5;
 
-// --- Fast deterministic procedural noise & hex pattern ---
+// Linear colors of one kind of map
+struct Palette {
+  vec3 turfDark, turfMid, turfLight; // plants, ash or snow
+  vec3 soilDark, soilLight;
+  vec3 stoneDark, stoneLight;        // flagstones
+  vec3 rockDark, rockLight;          // cliffs
+  vec3 shore;                        // sand, scorched crust or ice next to the water
+  vec3 bed;                          // under water
+  vec3 panelDark, panelLight;        // armored main bases
+  vec3 trim;                         // border stones and frames
+  vec3 accent;                       // lights set into the bases
+};
 
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+const Palette Palettes[4] = Palette[4](
+  Palette(
+    vec3(0.036, 0.046, 0.016), vec3(0.076, 0.082, 0.028), vec3(0.138, 0.122, 0.050),
+    vec3(0.092, 0.054, 0.030), vec3(0.182, 0.116, 0.066),
+    vec3(0.105, 0.084, 0.060), vec3(0.212, 0.170, 0.120),
+    vec3(0.120, 0.074, 0.046), vec3(0.310, 0.195, 0.115),
+    vec3(0.340, 0.250, 0.150), vec3(0.120, 0.130, 0.100),
+    vec3(0.130, 0.125, 0.120), vec3(0.230, 0.215, 0.195),
+    vec3(0.260, 0.205, 0.140), vec3(1.00, 0.62, 0.22)
+  ),
+  Palette(
+    vec3(0.018, 0.043, 0.012), vec3(0.042, 0.086, 0.019), vec3(0.096, 0.138, 0.034),
+    vec3(0.072, 0.050, 0.030), vec3(0.150, 0.110, 0.066),
+    vec3(0.088, 0.088, 0.075), vec3(0.200, 0.188, 0.152),
+    vec3(0.088, 0.082, 0.070), vec3(0.245, 0.220, 0.172),
+    vec3(0.460, 0.385, 0.245), vec3(0.180, 0.215, 0.165),
+    vec3(0.060, 0.074, 0.088), vec3(0.128, 0.148, 0.165),
+    vec3(0.285, 0.275, 0.235), vec3(0.12, 0.72, 1.00)
+  ),
+  Palette(
+    vec3(0.034, 0.030, 0.032), vec3(0.066, 0.056, 0.055), vec3(0.112, 0.090, 0.082),
+    vec3(0.062, 0.034, 0.024), vec3(0.122, 0.068, 0.043),
+    vec3(0.070, 0.063, 0.064), vec3(0.148, 0.126, 0.120),
+    vec3(0.036, 0.031, 0.034), vec3(0.128, 0.096, 0.084),
+    vec3(0.030, 0.024, 0.025), vec3(0.030, 0.018, 0.016),
+    vec3(0.062, 0.056, 0.061), vec3(0.142, 0.122, 0.118),
+    vec3(0.200, 0.138, 0.092), vec3(1.00, 0.30, 0.05)
+  ),
+  Palette(
+    vec3(0.350, 0.430, 0.550), vec3(0.540, 0.615, 0.710), vec3(0.720, 0.775, 0.840),
+    vec3(0.088, 0.100, 0.118), vec3(0.185, 0.202, 0.225),
+    vec3(0.140, 0.158, 0.185), vec3(0.275, 0.300, 0.338),
+    vec3(0.068, 0.076, 0.094), vec3(0.200, 0.215, 0.242),
+    vec3(0.300, 0.420, 0.510), vec3(0.060, 0.125, 0.165),
+    vec3(0.078, 0.092, 0.112), vec3(0.160, 0.180, 0.208),
+    vec3(0.330, 0.360, 0.400), vec3(0.25, 0.80, 1.00)
+  )
+);
+
+// One layer of ground: `slope` is how its surface leans within its own plane, `height` decides which layer shows
+struct Surf {
+  vec3 albedo;
+  float rough;
+  float metal;
+  vec2 slope;
+  float height;
+  vec3 glow;
+};
+
+float pixelTiles; // size of a pixel on the ground
+float detail;     // 1 close up, 0 where fine structure would only flicker
+
+// Crisp transition: where `amount` is halfway, the higher of the two layers covers the other
+Surf blend(Surf a, Surf b, float amount) {
+  float t = smoothstep(0.42, 0.58, amount + (b.height - a.height) * 0.45 * amount * (1.0 - amount) * 4.0);
+  return Surf(mix(a.albedo, b.albedo, t), mix(a.rough, b.rough, t), mix(a.metal, b.metal, t),
+    mix(a.slope, b.slope, t), mix(a.height, b.height, t), mix(a.glow, b.glow, t));
 }
 
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+// Share of a line of half width `w` at distance `d` from its middle, never thinner than a pixel
+float lineMask(float d, float w) {
+  float soft = max(pixelTiles, w * 0.35);
+  return (1.0 - smoothstep(w, w + soft, abs(d))) * min(1.0, w * 2.0 / soft + 0.35);
 }
 
-float fbm4(vec2 p) {
-  float value = 0.0;
-  float amp = 0.5;
-  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-  for (int i = 0; i < 4; i++) {
-    value += amp * vnoise(p);
-    p = rot * p * 2.04 + vec2(17.1, 31.7);
-    amp *= 0.5;
+// Grass, ash or snow
+Surf turf(vec2 p, Palette pal) {
+  vec3 broad = fbmd(p * 0.55 + 7.3);
+  vec3 tufts = fbmd(p * 2.6 + 3.1);
+  vec3 blades = noised(p * (uTheme == 2 ? vec2(14.0) : vec2(11.0, 6.5)) + tufts.x * 3.0);
+  float tone = broad.x * 0.55 + tufts.x * 0.45;
+  vec3 col = mix(pal.turfDark, pal.turfMid, smoothstep(0.28, 0.52, tone));
+  col = mix(col, pal.turfLight, smoothstep(0.50, 0.74, tone));
+  bool snow = uTheme == 3;
+  col *= snow ? 0.96 + 0.08 * blades.x : 1.0 + (blades.x - 0.5) * 0.62 * detail;
+  vec2 slope = snow ? broad.yz * 0.34 + tufts.yz * 0.20 : tufts.yz * 0.34 + blades.yz * 0.9 * detail;
+  if (uTheme == 2) {
+    // Dried ash: cracked into thin sheets
+    vec4 sheet = cells(p * 1.5 + (broad.yz) * 0.10);
+    float open = smoothstep(0.30, 0.62, broad.x);
+    col *= 1.0 - 0.55 * open * (1.0 - smoothstep(0.010, 0.050, sheet.x));
+    col *= 0.88 + 0.24 * sheet.w * open;
+    slope = tufts.yz * 0.30 + blades.yz * 0.14 * detail + sheet.yz * open * smoothstep(0.10, 0.02, sheet.x) * 0.9;
   }
-  return value;
+  return Surf(col, snow ? 0.62 : 0.92, 0.0, slope * (snow ? 0.7 : 0.45), 0.35 + tufts.x * 0.5, vec3(0.0));
 }
 
-float ridgedNoise(vec2 p) {
-  mat2 rotA = mat2(0.80, -0.60, 0.60, 0.80);
-  mat2 rotB = mat2(-0.48, 0.88, -0.88, -0.48);
-  vec2 warp = vec2(vnoise(p * 0.55 + vec2(3.1, 7.4)), vnoise(p * 0.55 + vec2(17.2, 5.8))) - 0.5;
-  vec2 q = rotA * p + warp * 0.85;
-  float n1 = 1.0 - abs(vnoise(q) * 2.0 - 1.0);
-  float n2 = 1.0 - abs(vnoise(rotB * q * 2.13 + vec2(19.7, 43.1)) * 2.0 - 1.0);
-  float r = n1 * 0.68 + n2 * 0.32;
-  return pow(clamp(r, 0.0, 1.0), 4.0);
+// Bare earth with embedded pebbles
+Surf soil(vec2 p, Palette pal, float rubble) {
+  vec3 broad = fbmd(p * 0.8 + 21.7);
+  mat2 turned = OctaveTurn * 7.0;
+  vec3 grain = fbmd(turned * p);
+  grain.yz = grain.yz * turned / 7.0;
+  vec3 col = mix(pal.soilDark, pal.soilLight, smoothstep(0.25, 0.75, broad.x)) * (0.86 + 0.28 * grain.x);
+  vec2 slope = broad.yz * 0.28 + grain.yz * 0.22 * detail;
+  float height = broad.x * 0.5;
+  vec4 stoneCell = cells(p * 3.4);
+  float present = step(1.0 - 0.16 - rubble * 0.55, stoneCell.w);
+  float body = smoothstep(0.10, 0.22, stoneCell.x) * present;
+  vec3 pebble = mix(pal.rockDark, pal.stoneLight, fract(stoneCell.w * 17.3)) * (0.85 + 0.3 * grain.x);
+  float shadowRing = smoothstep(0.02, 0.10, stoneCell.x) * (1.0 - body) * present;
+  col = mix(col * (1.0 - shadowRing * 0.45), pebble, body);
+  slope += stoneCell.yz * smoothstep(0.34, 0.12, stoneCell.x) * body * 0.9;
+  return Surf(col, 0.94, 0.0, slope, height + body * 0.5, vec3(0.0));
 }
 
-// Distance to nearest hexagonal panel seam (returns x = edge distance [0..0.5], y = per-cell hash [0..1])
-vec2 hexPattern(vec2 p) {
-  vec2 r = vec2(1.0, 1.7320508);
-  vec2 h = r * 0.5;
-  vec2 a = mod(p, r) - h;
-  vec2 b = mod(p - h, r) - h;
-  vec2 gv = (dot(a, a) < dot(b, b)) ? a : b;
-  vec2 id = p - gv;
-  vec2 ag = abs(gv);
-  float d = max(dot(ag, normalize(vec2(1.0, 1.7320508))), ag.x);
-  return vec2(0.5 - d, hash21(floor(id * 2.0 + 0.5)));
+// Old irregular flagstones, their seams filled with `filler`
+Surf flagstones(vec2 p, Palette pal, Surf filler, float wear) {
+  vec2 warp = (vec2(vnoise(p * 1.7), vnoise(p * 1.7 + 31.0)) - 0.5) * 0.14;
+  vec4 c = cells(p * 1.12 + warp);
+  float edge = c.x / 1.12;
+  float seam = 0.045 + 0.10 * wear * vnoise(p * 1.3 + 9.0);
+  vec3 grain = fbmd(p * 4.5);
+  seam += 0.30 * smoothstep(0.56, 0.74, fbm(p * 0.9 + 17.0) + (grain.x - 0.5) * 0.35) * wear;
+  float stone = smoothstep(seam, seam + max(0.035, pixelTiles * 1.2), edge) * step(0.14 * wear, c.w);
+  vec3 col = mix(pal.stoneDark, pal.stoneLight, clamp(c.w * 0.75 + (grain.x - 0.5) * 0.7 + 0.12, 0.0, 1.0));
+  col *= 0.82 + 0.36 * vnoise(p * 0.45 + 70.0);
+  col *= 0.80 + 0.20 * smoothstep(seam, seam + 0.12, edge);
+  vec2 lean = (vec2(fract(c.w * 31.7), fract(c.w * 57.3)) - 0.5) * 0.16;
+  vec2 bevel = c.yz * (1.0 - smoothstep(seam, seam + 0.10, edge)) * 0.95;
+  Surf s = Surf(col, 0.80, 0.0, lean + bevel + grain.yz * 0.10 * detail, 0.8, vec3(0.0));
+  Surf gap = filler;
+  gap.albedo *= 0.62;
+  return Surf(mix(gap.albedo, s.albedo, stone), mix(gap.rough, s.rough, stone), 0.0, mix(gap.slope, s.slope, stone),
+    mix(0.3, 0.8, stone), gap.glow * (1.0 - stone));
 }
 
-vec3 perturbNormal(vec3 N, vec3 pos, float height) {
-  vec3 dPosX = dFdx(pos);
-  vec3 dPosY = dFdy(pos);
-  vec3 r1 = cross(dPosY, N);
-  vec3 r2 = cross(N, dPosX);
-  float det = dot(dPosX, r1);
-  if (abs(det) < 1e-8) return N;
-  float dHdx = dFdx(height);
-  float dHdy = dFdy(height);
-  vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2);
-  return normalize(abs(det) * N - surfGrad);
+// Machined floor of a main base: big framed plates, each divided its own way, with a few lights in the frames
+Surf panels(vec2 p, Palette pal) {
+  const float Size = 6.0;
+  const float Frame = 0.24;
+  vec2 q = p / Size;
+  vec2 id = floor(q);
+  vec2 f = (q - id) * Size;
+  vec2 fromEdge = min(f, Size - f);
+  float edge = min(fromEdge.x, fromEdge.y);
+  vec2 edgeDir = (fromEdge.x < fromEdge.y) ? vec2(f.x < Size * 0.5 ? -1.0 : 1.0, 0.0)
+    : vec2(0.0, f.y < Size * 0.5 ? -1.0 : 1.0);
+  float r = hash21(id);
+  float kind = r < 0.34 ? 0.0 : r < 0.56 ? 1.0 : r < 0.78 ? 2.0 : r < 0.90 ? 3.0 : 4.0;
+
+  // Smaller plates inside the frame
+  vec2 inner = f - Frame;
+  float innerSize = Size - 2.0 * Frame;
+  vec2 split = (kind < 1.0) ? vec2(2.0) : (kind < 2.0) ? vec2(1.0, 3.0) : (kind < 3.0) ? vec2(3.0, 1.0)
+    : (kind < 4.0) ? vec2(4.0) : vec2(1.0);
+  vec2 cellSize = innerSize / split;
+  vec2 sub = floor(clamp(inner / cellSize, vec2(0.0), split - 1.0));
+  vec2 g = inner - sub * cellSize;
+  vec2 toSide = min(g, cellSize - g);
+  float subEdge = min(toSide.x, toSide.y);
+  vec2 subDir = (toSide.x < toSide.y) ? vec2(g.x < cellSize.x * 0.5 ? -1.0 : 1.0, 0.0)
+    : vec2(0.0, g.y < cellSize.y * 0.5 ? -1.0 : 1.0);
+  float shade = hash21(id * 7.0 + sub + 13.0);
+
+  vec3 wear = fbmd(p * 1.1 + 5.0);
+  float scratches = vnoise(p * vec2(3.0, 23.0)) * 0.5 + vnoise(p * vec2(27.0, 4.0)) * 0.5;
+  bool frame = edge < Frame;
+  vec3 col = frame ? mix(pal.panelLight, pal.trim, 0.12) : mix(pal.panelDark, pal.panelLight, 0.30 + shade * 0.40);
+  float metal = frame ? 0.30 : 0.38;
+  float rough = 0.50 + 0.20 * wear.x;
+  vec2 slope = vec2(0.0);
+
+  float plateSeam = lineMask(edge, 0.030);
+  float frameSeam = lineMask(edge - Frame, 0.020);
+  float subSeam = frame ? 0.0 : lineMask(subEdge, 0.020);
+  slope += edgeDir * (1.0 - smoothstep(0.030, 0.085, edge)) * 0.9;
+  if (!frame) {
+    slope += subDir * (1.0 - smoothstep(0.02, 0.075, subEdge)) * 0.8;
+    if (kind >= 4.0) {
+      // A round hatch in the middle of undivided plates
+      vec2 c = f - Size * 0.5;
+      float d = length(c);
+      float ring = lineMask(d - 1.0, 0.030) + lineMask(d - 0.62, 0.018);
+      float spokes = d > 0.62 && d < 1.0 ? lineMask(sin(atan(c.y, c.x) * 4.0) * d * 0.25, 0.012) : 0.0;
+      col = mix(col, pal.trim * 0.75, smoothstep(1.03, 1.0, d) * smoothstep(0.62, 0.65, d) * 0.35);
+      col *= 1.0 - 0.65 * clamp(ring + spokes, 0.0, 1.0);
+    } else if (kind >= 3.0 && shade > 0.72) {
+      // Vents
+      float slat = fract(g.y * 7.0);
+      col *= mix(1.0, 0.45, smoothstep(0.45, 0.55, slat) * detail * step(0.09, subEdge));
+    }
+  }
+  // Bolts in the corners of the frame
+  vec2 bolt = fromEdge - Frame * 0.5;
+  float boltMask = 1.0 - smoothstep(0.040, 0.040 + pixelTiles, length(bolt));
+  col = mix(col, pal.trim * 0.9, boltMask * 0.7);
+
+  col *= 1.0 - clamp(0.70 * plateSeam + 0.55 * frameSeam + 0.50 * subSeam, 0.0, 0.8);
+  col *= 0.74 + 0.42 * wear.x + (scratches - 0.5) * 0.16 * detail;
+  col *= 0.70 + 0.60 * fbm(p * 0.13 + 40.0);
+  // Dirt from the surroundings settles on it
+  float drift = fbm(p * 0.42 + 23.0) + (wear.x - 0.5) * 0.45;
+  if (uTheme == 3) col = mix(col, pal.turfMid, smoothstep(0.66, 0.74, drift) * 0.85);
+  else col = mix(col, pal.soilDark, smoothstep(0.52, 0.80, drift) * 0.55);
+
+  // Light strips along the middle of some frames
+  float strip = lineMask(edge - Frame * 0.5, 0.022) * step(0.80, fract(r * 13.0));
+  vec2 alongFrame = (fromEdge.x < fromEdge.y) ? f.yy : f.xx;
+  strip *= smoothstep(2.35, 2.40, alongFrame.x) * smoothstep(3.65, 3.60, alongFrame.x);
+  return Surf(mix(col, pal.accent * 0.5, strip), rough, metal, slope + wear.yz * 0.05, 0.7, pal.accent * strip * 0.9);
 }
 
-vec3 tonemap(vec3 c) {
-  return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+// Border of cut blocks; `across` runs over its width (0..1) and `along` follows it in tiles
+Surf border(float across, float along, vec2 outward, Palette pal, bool armored) {
+  float lengthwise = armored ? 1.6 : 0.85;
+  float joint = abs(fract(along / lengthwise) - 0.5) * lengthwise;
+  float jointMask = lineMask(lengthwise * 0.5 - joint, 0.022);
+  float side = min(across, 1.0 - across);
+  float shade = hash21(vec2(floor(along / lengthwise), 3.0));
+  float grain = fbm(vWorldPos.xy * 5.0);
+  vec3 col = pal.trim * (0.72 + 0.22 * shade + 0.30 * grain);
+  if (armored) col = mix(col, pal.panelLight * 1.25, 0.45);
+  col *= 1.0 - 0.60 * max(jointMask, 1.0 - smoothstep(0.02, 0.10, side));
+  vec2 slope = outward * ((across > 0.5 ? -1.0 : 1.0) * (1.0 - smoothstep(0.05, 0.22, side))) * 0.7;
+  return Surf(col, armored ? 0.46 : 0.78, armored ? 0.35 : 0.0, slope, 1.0, vec3(0.0));
+}
+
+// Broken rock seen in one plane: big tilted facets, split again by smaller ones
+Surf rockFace(vec2 p, Palette pal) {
+  vec2 warp = (vec2(vnoise(p * 1.3 + 3.0), vnoise(p * 1.3 + 47.0)) - 0.5) * 0.5;
+  vec4 big = cells(p * vec2(1.25, 0.80) + warp);
+  vec4 small = cells(p * vec2(3.3, 2.3) + warp * 2.0 + big.w * 9.0);
+  vec2 lean = (vec2(fract(big.w * 37.1), fract(big.w * 91.7)) - 0.5) * 1.15;
+  lean += (vec2(fract(small.w * 37.1), fract(small.w * 91.7)) - 0.5) * 0.65;
+  float cracks = smoothstep(0.015, 0.085, big.x) * mix(1.0, smoothstep(0.0, 0.07, small.x), 0.55);
+  float grain = fbm(p * 5.5);
+  float tone = big.w * 0.45 + small.w * 0.25 + grain * 0.45 - 0.08;
+  vec3 col = mix(pal.rockDark, pal.rockLight, clamp(tone, 0.0, 1.0));
+  col *= mix(0.30, 1.0, cracks) * (0.90 + 0.20 * grain);
+  return Surf(col, 0.90, 0.0, lean, 0.6, vec3(0.0));
+}
+
+// Outer wall of an armored base; `p` is (along the wall, height)
+Surf wallFace(vec2 p, Palette pal) {
+  float level = p.y / CliffHeight;
+  float along = p.x / 2.0;
+  float id = floor(along);
+  float x = abs(fract(along) - 0.5) * 2.0;
+  float r = hash21(vec2(id, 11.0));
+  vec3 col = mix(pal.panelDark, pal.panelLight, 0.25 + 0.5 * r);
+  bool base = level < 0.20;
+  bool cap = level > 0.80;
+  if (base) col = pal.panelDark * 0.62;
+  if (cap) col = mix(pal.panelLight, pal.trim, 0.55);
+  float seams = max(lineMask(1.0 - x, 0.030), max(lineMask(p.y - 0.20 * CliffHeight, 0.030),
+    lineMask(p.y - 0.80 * CliffHeight, 0.030)));
+  float inset = (!base && !cap) ? smoothstep(0.72, 0.66, x) * smoothstep(0.30, 0.33, level) * smoothstep(0.70, 0.67, level)
+    : 0.0;
+  col *= mix(1.0, 0.58, inset);
+  col *= (1.0 - 0.65 * seams) * (0.76 + 0.40 * fbm(p * vec2(1.6, 0.7) + 3.0));
+  float light = (r > 0.55) ? lineMask(level - 0.50, 0.035) * step(x, 0.42) : 0.0;
+  return Surf(mix(col, pal.accent * 0.5, light), 0.48, 0.40, vec2(0.0), 0.6, pal.accent * light * 1.7);
+}
+
+// Follows straight and diagonal edges, giving a coordinate along them that does not swing with small bends
+vec2 snappedEdgeDirection(vec2 toward) {
+  float angle = atan(toward.y, toward.x);
+  float snapped = round(angle / 0.78539816) * 0.78539816;
+  return vec2(cos(snapped), sin(snapped));
 }
 
 void main() {
+  Palette pal = Palettes[uTheme];
   vec3 geomN = normalize(vNormal);
   vec2 xy = vWorldPos.xy;
   float z = vWorldPos.z;
-  float talus = clamp(vMeta.x, 0.0, 1.0);
-  float bakedAo = clamp(vMeta.y, 0.35, 1.0);
+  float rise = vEdges.x;
+  float shore = vEdges.y;
+  float onRamp = vEdges.z;
+  float ao = vCover.x;
+  float baseMask = vCover.y;
 
-  bool isProp = (vWeights.w > 0.99 && vMeta.z >= 0.9);
-  float shore = (!isProp) ? clamp(vMeta.z, 0.0, 1.0) : 0.0;
-  float citadel = (!isProp) ? clamp(vMeta.w, 0.0, 1.0) : 0.0;
+  // Direction in which the cliff rises, from screen derivatives of the smoothed distance
+  vec2 dx = dFdx(xy);
+  vec2 dy = dFdy(xy);
+  float area = dx.x * dy.y - dx.y * dy.x;
+  vec2 riseDir = vec2(1.0, 0.0);
+  vec2 rampDir = vec2(1.0, 0.0);
+  if (abs(area) > 1e-9) {
+    vec2 a = vec2(dFdx(rise), dFdy(rise));
+    vec2 b = vec2(dFdx(onRamp), dFdy(onRamp));
+    riseDir = vec2(dy.y * a.x - dx.y * a.y, dx.x * a.y - dy.x * a.x) / area;
+    rampDir = vec2(dy.y * b.x - dx.y * b.y, dx.x * b.y - dy.x * b.x) / area;
+  }
+  pixelTiles = clamp(max(length(dx), length(dy)), 0.004, 0.5);
+  detail = smoothstep(0.10, 0.028, pixelTiles);
 
-  float pixelFootprint = max(length(fwidth(xy)), 0.002);
-  float detailFade = smoothstep(0.32, 0.025, pixelFootprint);
+  vec4 w = max(vWeights, vec4(0.0));
+  w /= max(w.x + w.y + w.z + w.w, 1e-4);
+  // Cliffs cut across tile corners; what is left level at their foot looks like the ground in front of them
+  float leftOver = smoothstep(0.16, 0.06, z) * (1.0 - w.z);
+  w.x += (w.y + w.w) * leftOver;
+  w.yw *= 1.0 - leftOver;
+  bool armored = baseMask > 0.5 && leftOver < 0.5;
+  float overgrown = (uTheme == 1 || uTheme == 3) ? mix(vCover.z, 1.0, w.w * 0.85) : vCover.z;
+  float ragged = (fbm(xy * 1.4 + 11.0) - 0.5) * 0.9;
 
-  float macroA = fbm4(xy * 0.048 + vec2(3.7, 9.2));
-  float macroB = fbm4(xy * 0.098 + vec2(41.3, 19.8));
-  float medNoise = fbm4(xy * 0.36 + vec2(7.1, 13.4));
-  float tuftNoise = fbm4(xy * 1.15 + vec2(23.6, 5.9));
-  float fineGrain = vnoise(xy * 3.1) * 0.60 + vnoise(xy * 7.8) * 0.40;
-  float microCracks = ridgedNoise(xy * 0.85 + vec2(12.3, 6.7));
+  // --- What lies on flat ground
+  float foot = (w.z > 0.05) ? 0.0 : smoothstep(-1.25, -0.10, rise + ragged * 0.5) * smoothstep(0.6, 0.1, z);
+  Surf turfLayer = turf(xy, pal);
+  Surf ground = blend(soil(xy, pal, foot), turfLayer, clamp(overgrown + ragged * 0.55 - foot * 0.9, 0.0, 1.0));
+  float paving = clamp(vCover.w + w.y * 0.80 + ragged * 0.6 - foot * 0.5 - smoothstep(1.6, 0.4, shore), 0.0, 1.0);
+  paving *= 1.0 - w.w;
+  if (paving > 0.02 && !armored) {
+    ground = blend(ground, flagstones(xy, pal, turfLayer, 0.4 + 0.6 * overgrown), paving);
+  }
+  if (uTheme == 3 && w.x > 0.3) {
+    // Frozen puddles
+    float ice = smoothstep(0.60, 0.68, fbm(xy * 0.21 + 91.0) + ragged * 0.05) * (1.0 - foot);
+    vec4 sheet = cells(xy * 0.55 + 3.0);
+    vec3 iceColor = mix(vec3(0.050, 0.135, 0.205), vec3(0.200, 0.340, 0.430), smoothstep(0.25, 0.75, fbm(xy * 0.8)));
+    float veins = lineMask(sheet.x, 0.010) * smoothstep(0.35, 0.65, vnoise(xy * 0.8 + 5.0));
+    iceColor = mix(iceColor, vec3(0.55, 0.68, 0.76), veins * 0.55);
+    ground = blend(ground, Surf(iceColor, 0.20, 0.0, vec2(0.0), 0.4, vec3(0.0)), ice);
+  }
 
-  vec3 albedo = vec3(0.12);
-  float roughness = 0.90;
-  float metallic = 0.0;
-  float bumpH = 0.0;
-  vec3 emission = vec3(0.0);
-
-  if (isProp) {
-    int propKind = int(vMeta.z + 0.5);
-    float propTint = vMeta.w;
-    if (propKind == 3) {
-      // Tree trunk: dark weathered bark
-      vec3 barkA = vec3(0.068, 0.044, 0.028);
-      vec3 barkB = vec3(0.045, 0.032, 0.022);
-      albedo = mix(barkA, barkB, fineGrain);
-      roughness = 0.94;
-      bumpH = fineGrain * 0.06 * detailFade;
-    } else if (propKind == 4) {
-      // 3D Tree canopies (lush emerald woodland on Emerald, snow-dusted Nordic evergreens on Alpine)
-      float t = clamp(propTint * 0.5 + 0.5, 0.0, 1.0);
-      if (uTheme == 3) {
-        vec3 deepPine = vec3(0.018, 0.058, 0.044);
-        vec3 bluePine = vec3(0.032, 0.088, 0.068);
-        vec3 pine = mix(deepPine, bluePine, t);
-        float snowCap = smoothstep(0.42, 0.78, geomN.z + (fineGrain - 0.5) * 0.25);
-        albedo = mix(pine, vec3(0.42, 0.48, 0.54), snowCap * 0.82);
-        roughness = mix(0.86, 0.72, snowCap);
-      } else {
-        vec3 forestDeep = vec3(0.022, 0.068, 0.018);
-        vec3 emeraldSun = vec3(0.072, 0.165, 0.032);
-        vec3 warmOlive = vec3(0.095, 0.145, 0.030);
-        albedo = mix(forestDeep, emeraldSun, smoothstep(0.05, 0.88, geomN.z * 0.65 + fineGrain * 0.35));
-        albedo = mix(albedo, warmOlive, t * 0.42);
-        albedo *= 0.85 + 0.30 * fineGrain;
-        roughness = 0.85;
-      }
-      bumpH = fineGrain * 0.07 * detailFade;
-    } else if (propKind == 5) {
-      // Decorative scenic landmarks (OutpostDome, Monolith, WatchBeacon)
-      if (propTint > 2.5) {
-        // WatchBeacon glowing cyan sensor prism
-        albedo = vec3(0.18, 0.82, 0.98);
-        emission = vec3(0.22, 0.92, 1.0) * 2.1;
-        roughness = 0.20;
-      } else if (propTint > 1.5) {
-        // Volcanic Monolith glowing ember rune band
-        albedo = vec3(0.95, 0.42, 0.08);
-        emission = vec3(1.0, 0.38, 0.06) * 2.4;
-        roughness = 0.25;
-      } else if (propTint > 0.5) {
-        // OutpostDome glowing blue geodesic sanctuary dome
-        albedo = vec3(0.06, 0.32, 0.78);
-        emission = vec3(0.05, 0.28, 0.72) * (0.65 + 0.35 * geomN.z);
-        metallic = 0.15;
-        roughness = 0.22;
-      } else {
-        // Landmark stone/steel plinth & spire armor
-        albedo = (uTheme == 2) ? vec3(0.055, 0.052, 0.058) : vec3(0.16, 0.18, 0.21);
-        albedo *= 0.90 + 0.20 * fineGrain;
-        metallic = 0.35;
-        roughness = 0.52;
-      }
-    } else {
-      // Boulders (1) and jagged Rock Spires (2)
-      float t = clamp(propTint * 0.5 + 0.5, 0.0, 1.0);
-      float topCap = smoothstep(0.55, 0.88, geomN.z);
-      if (uTheme == 2) {
-        // Volcanic jet-black obsidian & rust veins
-        albedo = mix(vec3(0.025, 0.024, 0.028), vec3(0.078, 0.052, 0.042), t * 0.7 + medNoise * 0.3);
-        albedo = mix(albedo, vec3(0.14, 0.068, 0.036), smoothstep(0.70, 0.92, microCracks) * 0.65);
-        roughness = mix(0.68, 0.88, topCap);
-      } else if (uTheme == 3) {
-        // Dark alpine slate granite with snow frosting on upward facets
-        albedo = mix(vec3(0.058, 0.066, 0.078), vec3(0.118, 0.128, 0.142), t);
-        albedo = mix(albedo, vec3(0.44, 0.49, 0.55), topCap * 0.72);
-        roughness = mix(0.88, 0.70, topCap);
-      } else if (uTheme == 1) {
-        // Coastal mossy limestone/granite boulders
-        albedo = mix(vec3(0.068, 0.072, 0.068), vec3(0.148, 0.142, 0.125), t);
-        albedo = mix(albedo, vec3(0.055, 0.115, 0.038), topCap * 0.55);
-        roughness = 0.90;
-      } else {
-        vec3 basaltBoulder = vec3(0.052, 0.050, 0.052);
-        vec3 sandstoneBoulder = vec3(0.145, 0.112, 0.082);
-        albedo = mix(basaltBoulder, sandstoneBoulder, t);
-        albedo = mix(albedo, vec3(0.135, 0.118, 0.092), topCap * 0.35);
-        roughness = 0.91;
-      }
-      albedo *= 0.85 + 0.28 * fineGrain;
-      bumpH = (fineGrain * 0.5 - microCracks * 0.45) * 0.06 * detailFade;
+  // --- Shore and the bed under water
+  if (shore < 2.6 && w.x > 0.02) {
+    vec3 ripple = noised(xy * vec2(2.0, 5.5) + fbm(xy * 0.7) * 5.0);
+    vec3 grain = noised(xy * 16.0);
+    vec3 beach = pal.shore * (0.84 + 0.20 * ripple.x + 0.16 * grain.x * detail);
+    beach *= mix(0.52, 1.0, smoothstep(-0.05, 0.75, shore + ragged * 0.3)); // wet close to the water
+    float beachRough = mix(0.42, 0.93, smoothstep(0.0, 0.7, shore));
+    Surf beachLayer = Surf(beach, beachRough, 0.0, ripple.yz * 0.05 * detail, 0.45, vec3(0.0));
+    if (uTheme == 2) {
+      // Crust that cracks open over the lava
+      vec4 plate = cells(xy * 0.95 + (vec2(vnoise(xy * 1.9), vnoise(xy * 1.9 + 40.0)) - 0.5) * 0.45);
+      float heat = smoothstep(1.3, -0.1, shore + ragged * 1.6);
+      beachLayer.albedo = pal.shore * (0.7 + plate.w * 0.9);
+      beachLayer.slope = plate.yz * smoothstep(0.16, 0.02, plate.x) * 0.8;
+      beachLayer.glow = vec3(1.0, 0.24, 0.025) * smoothstep(0.070 * heat + 0.004, 0.0, plate.x) * heat * 1.1;
     }
-  } else {
-    // --- Compute theme-specific Low Ground, High Ground, Ramp, and Cliff materials ---
-    vec3 lowAlbedo;
-    float lowRoughness = 0.90;
-    float lowBump = 0.0;
+    ground = blend(ground, beachLayer, smoothstep(2.3, 0.7, shore + ragged * 1.3));
+    vec3 bed = pal.bed * (0.75 + 0.5 * fbm(xy * 1.6));
+    ground.albedo = mix(ground.albedo, bed, smoothstep(-0.12, -0.75, z));
+  }
 
-    vec3 highAlbedo;
-    float highRoughness = 0.86;
-    float highMetallic = 0.0;
-    float highBump = 0.0;
+  // --- Armored floors, with a ring around the command center
+  if (armored) {
+    Surf floorLayer = panels(xy, pal);
+    float d = vEdges.w;
+    float pad = lineMask(d - 5.2, 0.17);
+    float padLight = lineMask(d - 5.2, 0.030) * step(0.35, fract((xy.x + xy.y) * 0.5));
+    floorLayer.albedo = mix(floorLayer.albedo, pal.trim * (0.7 + 0.3 * fbm(xy * 4.0)), pad * 0.85);
+    floorLayer.glow = floorLayer.glow * (1.0 - pad) + pal.accent * padLight * 0.9;
+    if (d < 5.0) floorLayer.albedo *= 0.86;
+    ground = floorLayer;
+  }
 
-    vec3 cliffAlbedo;
-    float cliffRoughness = 0.90;
-    float cliffBump = 0.0;
-
-    float strataWarp = fbm4(xy * 0.36 + vec2(11.4, 5.2)) * 1.25;
-    float strataCoord = z * 3.8 + strataWarp;
-    float strataBandA = sin(strataCoord * 3.14159) * 0.5 + 0.5;
-    float strataBandB = vnoise(vec2(strataCoord * 2.1, macroB * 4.5));
-    float absNx = abs(geomN.x);
-    float absNy = abs(geomN.y);
-    float sideBlend = smoothstep(0.32, 0.68, absNx / max(absNx + absNy, 1e-4));
-    float topMask = smoothstep(0.66, 0.92, geomN.z);
-    float fracX = ridgedNoise(vec2(xy.y, z * 1.35) * 1.55 + vec2(strataWarp * 0.35));
-    float fracY = ridgedNoise(vec2(xy.x, z * 1.35) * 1.55 + vec2(strataWarp * 0.35));
-    float fracTop = ridgedNoise(xy * 1.25 + vec2(3.1, 8.7));
-    float fracture = mix(mix(fracY, fracX, sideBlend), fracTop, topMask);
-
-    if (uTheme == 1) {
-      // === THEME 1: EMERALD ARCHIPELAGO (Vibrant SC2 island: lush emerald meadows, pale sand lanes, hex citadels) ===
-      vec3 deepEmerald = vec3(0.044, 0.125, 0.024);
-      vec3 midEmerald = vec3(0.088, 0.188, 0.036);
-      vec3 sunlitMeadow = vec3(0.128, 0.212, 0.048);
-      vec3 emeraldGrass = mix(deepEmerald, midEmerald, tuftNoise);
-      emeraldGrass = mix(emeraldGrass, sunlitMeadow, smoothstep(0.42, 0.78, medNoise) * 0.55);
-      vec3 paleSandLane = mix(vec3(0.195, 0.212, 0.172), vec3(0.258, 0.256, 0.212), medNoise);
-      vec3 beachSand = mix(vec3(0.255, 0.242, 0.182), vec3(0.325, 0.295, 0.218), fineGrain);
-      vec3 seabedSand = mix(vec3(0.115, 0.185, 0.175), vec3(0.215, 0.228, 0.180), smoothstep(-0.9, -0.2, z));
-
-      // ~65% lush emerald grass meadows framing sweeping pale-sand tactical lanes and warm beaches
-      float meadowField = macroA * 0.72 + macroB * 0.42 + (medNoise - 0.5) * 0.26;
-      float grassZone = smoothstep(0.39, 0.56, meadowField) * (1.0 - smoothstep(0.20, 0.85, shore));
-      lowAlbedo = mix(paleSandLane, emeraldGrass, grassZone);
-      lowAlbedo = mix(lowAlbedo, beachSand, smoothstep(0.12, 0.85, shore) * 0.85);
-      lowAlbedo = mix(lowAlbedo, seabedSand, smoothstep(-0.02, -0.35, z));
-      vec3 coastalScree = mix(vec3(0.072, 0.080, 0.070), vec3(0.138, 0.136, 0.116), fineGrain);
-      lowAlbedo = mix(lowAlbedo, coastalScree, talus * 0.52 * smoothstep(-0.1, 0.05, z));
-      lowAlbedo *= 0.88 + 0.24 * fineGrain;
-      lowRoughness = mix(0.88, 0.94, grassZone);
-      lowBump = (tuftNoise * 0.55 + fineGrain * 0.35 + talus * 0.52) * 0.072;
-
-      // Natural watchplateau emerald turf vs. Dark Armored Hex Citadel on main bases!
-      vec3 watchGrass = mix(vec3(0.068, 0.168, 0.034), vec3(0.145, 0.195, 0.088), smoothstep(0.42, 0.76, macroB));
-      watchGrass *= 0.88 + 0.24 * fineGrain;
-
-      vec2 hex = hexPattern(xy * 0.48);
-      float seamW = max(0.028, pixelFootprint * 0.65);
-      float hexSeam = 1.0 - smoothstep(0.0, seamW, hex.x);
-      float hexBevel = smoothstep(seamW, seamW * 3.2, hex.x);
-      vec3 armorPlate = vec3(0.076, 0.088, 0.102) + vec3((hex.y - 0.5) * 0.020);
-      armorPlate *= 0.93 + 0.09 * hexBevel;
-      armorPlate = mix(armorPlate, vec3(0.030, 0.036, 0.044), hexSeam * 0.88);
-      vec3 rimArmor = vec3(0.142, 0.155, 0.166) * (0.90 + 0.18 * fineGrain);
-      armorPlate = mix(armorPlate, rimArmor, smoothstep(0.28, 0.78, talus) * 0.72);
-      armorPlate *= 0.92 + 0.16 * fineGrain;
-
-      highAlbedo = mix(watchGrass, armorPlate, citadel);
-      highRoughness = mix(0.90, 0.54, citadel);
-      highMetallic = mix(0.0, 0.30, citadel);
-      highBump = mix(tuftNoise * 0.06, (-hexSeam * 0.55 + fineGrain * 0.18) * 0.052, citadel);
-
-      // Coastal dark mountain rock cliffs with emerald moss caps
-      vec3 darkSlate = vec3(0.052, 0.058, 0.058);
-      vec3 warmStone = vec3(0.145, 0.132, 0.105);
-      cliffAlbedo = mix(darkSlate, warmStone, smoothstep(0.20, 0.80, strataBandA));
-      cliffAlbedo = mix(cliffAlbedo, vec3(0.092, 0.095, 0.088), strataBandB * 0.50);
-      cliffAlbedo *= mix(1.0, 0.36, fracture);
-      vec3 mossCap = mix(vec3(0.058, 0.142, 0.030), vec3(0.115, 0.152, 0.058), medNoise);
-      cliffAlbedo = mix(cliffAlbedo, mossCap, topMask * 0.74);
-      cliffAlbedo += vec3(0.025, 0.026, 0.022) * smoothstep(0.85, 1.50, z) * (1.0 - topMask * 0.65);
-      cliffAlbedo *= 0.86 + 0.28 * fineGrain;
-      cliffRoughness = 0.90;
-      cliffBump = (strataBandA * 0.50 - fracture * 1.05 + fineGrain * 0.35) * 0.13;
-
-    } else if (uTheme == 2) {
-      // === THEME 2: VOLCANIC CALDERA (Dark basalt ash, rust-iron plains, glowing ember fissures, iron citadels) ===
-      vec3 darkAsh = mix(vec3(0.046, 0.043, 0.046), vec3(0.086, 0.078, 0.075), medNoise);
-      vec3 rustEarth = mix(vec3(0.138, 0.078, 0.044), vec3(0.185, 0.105, 0.054), tuftNoise);
-      vec3 scorchedCrust = vec3(0.028, 0.025, 0.028);
-
-      float rustLane = smoothstep(0.42, 0.68, macroA + (medNoise - 0.5) * 0.28) * (1.0 - shore * 0.75);
-      lowAlbedo = mix(darkAsh, rustEarth, rustLane);
-      lowAlbedo = mix(lowAlbedo, scorchedCrust, shore * 0.82);
-      lowAlbedo *= mix(1.0, 0.52, microCracks * 0.72);
-      // Glowing ember veins along molten lava shorelines
-      float bankGlow = smoothstep(0.35, 0.92, shore) * smoothstep(0.32, 0.82, microCracks);
-      emission += vec3(1.05, 0.28, 0.03) * bankGlow * 0.95;
-      lowAlbedo *= 0.86 + 0.28 * fineGrain;
-      lowRoughness = mix(0.86, 0.72, shore);
-      lowBump = (tuftNoise * 0.36 - microCracks * 0.55 + fineGrain * 0.32) * 0.082;
-
-      // Volcanic scorched charcoal/bronze mesas vs. Forged Dark Iron Main Citadels
-      vec3 mesaCharcoal = mix(vec3(0.085, 0.072, 0.068), vec3(0.145, 0.098, 0.068), smoothstep(0.32, 0.72, macroB));
-      mesaCharcoal *= mix(1.0, 0.55, microCracks * 0.65) * (0.88 + 0.24 * fineGrain);
-
-      vec2 hex = hexPattern(xy * 0.48);
-      float seamW = max(0.028, pixelFootprint * 0.65);
-      float hexSeam = 1.0 - smoothstep(0.0, seamW, hex.x);
-      float hexBevel = smoothstep(seamW, seamW * 3.2, hex.x);
-      vec3 ironPlate = vec3(0.068, 0.066, 0.072) + vec3((hex.y - 0.5) * 0.018);
-      ironPlate *= 0.92 + 0.10 * hexBevel;
-      ironPlate = mix(ironPlate, vec3(0.026, 0.024, 0.028), hexSeam * 0.88);
-      ironPlate = mix(ironPlate, vec3(0.165, 0.098, 0.056), smoothstep(0.32, 0.80, talus) * 0.55);
-      ironPlate *= 0.90 + 0.20 * fineGrain;
-
-      highAlbedo = mix(mesaCharcoal, ironPlate, citadel);
-      highRoughness = mix(0.84, 0.48, citadel);
-      highMetallic = mix(0.06, 0.44, citadel);
-      highBump = mix(-microCracks * 0.065, (-hexSeam * 0.55 + fineGrain * 0.18) * 0.052, citadel);
-
-      // Jet-black obsidian basalt cliffs with burnt-rust mineral bands
-      vec3 obsidian = vec3(0.024, 0.023, 0.028);
-      vec3 rustVein = vec3(0.155, 0.072, 0.035);
-      cliffAlbedo = mix(obsidian, rustVein, smoothstep(0.32, 0.85, strataBandA) * 0.72);
-      cliffAlbedo = mix(cliffAlbedo, vec3(0.068, 0.058, 0.055), strataBandB * 0.45);
-      cliffAlbedo *= mix(1.0, 0.30, fracture);
-      cliffAlbedo *= 0.86 + 0.28 * fineGrain;
-      cliffRoughness = 0.78;
-      cliffBump = (strataBandA * 0.55 - fracture * 1.15 + fineGrain * 0.35) * 0.14;
-
-    } else if (uTheme == 3) {
-      // === THEME 3: ALPINE FJORD (Windswept snowfields, glacial ice lanes, dark slate outcrops, steel bases) ===
-      vec2 windUv = vec2(xy.x * 0.32 + xy.y * 0.18, -xy.x * 0.09 + xy.y * 0.16);
-      float snowDrift = fbm4(windUv * 1.45);
-      vec3 freshSnow = mix(vec3(0.34, 0.40, 0.48), vec3(0.48, 0.54, 0.61), snowDrift);
-      vec3 glacierIce = mix(vec3(0.14, 0.26, 0.36), vec3(0.24, 0.36, 0.46), tuftNoise);
-      vec3 frozenGravel = mix(vec3(0.088, 0.102, 0.118), vec3(0.142, 0.154, 0.168), fineGrain);
-      vec3 fjordBed = vec3(0.055, 0.118, 0.162);
-
-      float iceLane = smoothstep(0.42, 0.68, macroA + (medNoise - 0.5) * 0.28) * (1.0 - talus * 0.55);
-      float gravelPatch = smoothstep(0.54, 0.76, macroB) * 0.52;
-      lowAlbedo = mix(freshSnow, glacierIce, iceLane * 0.82);
-      lowAlbedo = mix(lowAlbedo, frozenGravel, gravelPatch + talus * 0.62);
-      lowAlbedo = mix(lowAlbedo, vec3(0.22, 0.34, 0.44), smoothstep(0.15, 0.85, shore) * 0.58);
-      lowAlbedo = mix(lowAlbedo, fjordBed, smoothstep(-0.02, -0.35, z));
-      lowAlbedo *= 0.92 + 0.16 * fineGrain;
-      lowRoughness = mix(0.74, 0.32, iceLane * 0.82);
-      lowBump = (snowDrift * 0.48 + fineGrain * 0.24 + talus * 0.55) * 0.060;
-
-      // Snow-capped alpine ridges vs. Brushed Steel Alpine Citadels
-      vec3 ridgeSnow = mix(vec3(0.40, 0.46, 0.54), vec3(0.19, 0.25, 0.31), smoothstep(0.46, 0.78, macroB));
-      ridgeSnow *= 0.92 + 0.16 * fineGrain;
-
-      vec2 hex = hexPattern(xy * 0.48);
-      float seamW = max(0.028, pixelFootprint * 0.65);
-      float hexSeam = 1.0 - smoothstep(0.0, seamW, hex.x);
-      float hexBevel = smoothstep(seamW, seamW * 3.2, hex.x);
-      vec3 steelPlate = vec3(0.118, 0.138, 0.162) + vec3((hex.y - 0.5) * 0.022);
-      steelPlate *= 0.93 + 0.09 * hexBevel;
-      steelPlate = mix(steelPlate, vec3(0.048, 0.058, 0.072), hexSeam * 0.85);
-      steelPlate = mix(steelPlate, vec3(0.26, 0.32, 0.38), smoothstep(0.32, 0.80, talus) * 0.52);
-      steelPlate *= 0.92 + 0.16 * fineGrain;
-
-      highAlbedo = mix(ridgeSnow, steelPlate, citadel);
-      highRoughness = mix(0.72, 0.46, citadel);
-      highMetallic = mix(0.0, 0.40, citadel);
-      highBump = mix(snowDrift * 0.048, (-hexSeam * 0.55 + fineGrain * 0.16) * 0.050, citadel);
-
-      // Dramatic dark blue-grey alpine granite cliffs with bright white snow ledges
-      vec3 darkGranite = vec3(0.046, 0.054, 0.068);
-      vec3 coldSlate = vec3(0.118, 0.128, 0.144);
-      cliffAlbedo = mix(darkGranite, coldSlate, smoothstep(0.20, 0.82, strataBandA));
-      cliffAlbedo *= mix(1.0, 0.34, fracture);
-      cliffAlbedo = mix(cliffAlbedo, vec3(0.44, 0.50, 0.57), topMask * 0.82);
-      cliffAlbedo *= 0.88 + 0.24 * fineGrain;
-      cliffRoughness = mix(0.88, 0.70, topMask);
-      cliffBump = (strataBandA * 0.52 - fracture * 1.10 + fineGrain * 0.32) * 0.13;
-
-    } else {
-      // === THEME 0: FRONTIER CANYON (Default classic desert-meadow/sandstone look for Skirmish160x160 & 80x56) ===
-      vec3 siennaDirt = mix(vec3(0.108, 0.078, 0.048), vec3(0.158, 0.114, 0.070), medNoise);
-      vec3 meadowGrass = mix(vec3(0.044, 0.082, 0.032), vec3(0.082, 0.122, 0.048), tuftNoise);
-      vec3 slateBedrock = mix(vec3(0.064, 0.066, 0.070), vec3(0.102, 0.098, 0.094), fineGrain);
-      float grassField = smoothstep(0.38, 0.64, macroA + (medNoise - 0.5) * 0.32) * (1.0 - talus * 0.82);
-      float bedrockField = smoothstep(0.54, 0.74, macroB + (tuftNoise - 0.5) * 0.22) * 0.75;
-      lowAlbedo = mix(siennaDirt, meadowGrass, grassField);
-      lowAlbedo = mix(lowAlbedo, slateBedrock, bedrockField);
-      lowAlbedo *= mix(1.0, 0.78, microCracks * (1.0 - grassField) * 0.55);
-      vec3 talusRock = mix(vec3(0.054, 0.050, 0.046), vec3(0.118, 0.100, 0.080), smoothstep(0.32, 0.74, fineGrain));
-      lowAlbedo = mix(lowAlbedo, talusRock, talus * (0.52 + 0.38 * medNoise));
-      lowAlbedo *= 0.86 + 0.28 * fineGrain;
-      lowRoughness = mix(0.94, 0.84, bedrockField);
-      lowBump = (tuftNoise * 0.48 + fineGrain * 0.38 - microCracks * 0.28 + talus * 0.60) * 0.075;
-
-      vec3 plateauSandstone = mix(vec3(0.132, 0.112, 0.084), vec3(0.188, 0.156, 0.114), medNoise);
-      vec3 weatheredLimestone = mix(vec3(0.152, 0.146, 0.132), vec3(0.114, 0.115, 0.112), tuftNoise);
-      float limestonePatch = smoothstep(0.38, 0.66, macroB + (medNoise - 0.5) * 0.28);
-      highAlbedo = mix(plateauSandstone, weatheredLimestone, limestonePatch * 0.68);
-      highAlbedo *= mix(1.0, 0.72, microCracks * 0.45);
-      highAlbedo = mix(highAlbedo, vec3(0.195, 0.158, 0.110), talus * 0.42);
-      highAlbedo *= 0.86 + 0.28 * fineGrain;
-      highRoughness = 0.89;
-      highBump = (-microCracks * 0.42 + tuftNoise * 0.36 + fineGrain * 0.34) * 0.068;
-
-      vec3 darkBasalt = vec3(0.042, 0.040, 0.043);
-      vec3 rustSandstone = vec3(0.148, 0.100, 0.064);
-      cliffAlbedo = mix(darkBasalt, rustSandstone, smoothstep(0.18, 0.80, strataBandA));
-      cliffAlbedo = mix(cliffAlbedo, vec3(0.088, 0.078, 0.068), strataBandB * 0.58);
-      cliffAlbedo *= mix(1.0, 0.34, fracture);
-      vec3 ledgeEarth = mix(vec3(0.132, 0.110, 0.082), vec3(0.058, 0.088, 0.038), smoothstep(0.42, 0.68, macroA));
-      cliffAlbedo = mix(cliffAlbedo, ledgeEarth, topMask * (0.42 + 0.34 * medNoise));
-      cliffAlbedo *= 0.86 + 0.28 * fineGrain;
-      cliffRoughness = mix(0.93, 0.84, topMask);
-      cliffBump = (strataBandA * 0.52 - fracture * 1.05 + fineGrain * 0.36) * 0.13;
-    }
-
-    // --- Ramps (contour-aligned ribbed decking via exact elevation z — immune to curved/diagonal ramp moire) ---
-    vec3 rampAlbedo;
-    float rampRoughness = 0.74;
-    float rampMetallic = 0.0;
-    float rampBump = 0.0;
-    vec3 rampBaseTint = (uTheme == 2) ? vec3(0.088, 0.082, 0.080)
-      : (uTheme == 3) ? vec3(0.128, 0.148, 0.172)
-      : (uTheme == 1) ? vec3(0.118, 0.126, 0.124)
-      : vec3(0.145, 0.142, 0.128);
-    float rampSlope = length(geomN.xy);
-    if (rampSlope > 0.10) {
-      float ribMask = smoothstep(0.22, 0.58, vWeights.z) * smoothstep(0.10, 0.28, rampSlope);
-      float ribPhase = fract(z * 4.8);
-      float ribProfile = smoothstep(0.12, 0.30, ribPhase) * (1.0 - smoothstep(0.70, 0.88, ribPhase));
-      float groove = (1.0 - ribProfile) * ribMask;
-      vec3 ribbed = mix(rampBaseTint * 0.48, mix(rampBaseTint, rampBaseTint * 1.30, ribProfile), 0.35 + 0.65 * ribProfile);
-      rampAlbedo = mix(rampBaseTint, ribbed, ribMask);
-      rampAlbedo *= 0.90 + 0.20 * fineGrain;
-      rampRoughness = mix(0.58, 0.86, groove * 0.65);
-      rampMetallic = (uTheme == 0) ? 0.0 : 0.24 * ribMask;
-      rampBump = (ribProfile * 0.85 * ribMask + fineGrain * 0.18) * 0.075;
-    } else {
-      float crack = ridgedNoise(xy * 1.35 + vec2(5.2, 11.8));
-      rampAlbedo = rampBaseTint * (0.86 + 0.26 * fineGrain) * mix(1.0, 0.54, crack);
-      rampRoughness = 0.88;
-      rampBump = (-crack * 0.58 + fineGrain * 0.28) * 0.065;
-    }
-
-    // --- Crisp material blending ---
-    vec4 w = max(vWeights, vec4(0.0));
-    // Keep sunken water beds out of cliff-rock steepness detection so sandy beaches slope smoothly into water
-    float aboveWater = smoothstep(-0.08, 0.05, z);
-    float slopeRock = smoothstep(0.86, 0.62, geomN.z) * (1.0 - clamp(w.z * 1.35, 0.0, 1.0)) * aboveWater;
-    float cliffW = max(smoothstep(0.22, 0.58, w.w), slopeRock);
-    float rem = max(1.0 - cliffW, 0.0);
-    float nonCliffSum = max(w.x + w.y + w.z, 1e-4);
-    float wLow = (w.x / nonCliffSum) * rem;
-    float wHigh = (w.y / nonCliffSum) * rem;
-    float wRamp = (w.z / nonCliffSum) * rem;
-
-    albedo = lowAlbedo * wLow + highAlbedo * wHigh + rampAlbedo * wRamp + cliffAlbedo * cliffW;
-    roughness = lowRoughness * wLow + highRoughness * wHigh + rampRoughness * wRamp + cliffRoughness * cliffW;
-    metallic = highMetallic * wHigh + rampMetallic * wRamp;
-    bumpH = (lowBump * wLow + highBump * wHigh + rampBump * wRamp + cliffBump * cliffW) * detailFade;
-
-    float buildableMask = wLow + wHigh;
-    if (uGridStrength > 0.001 && buildableMask > 0.05) {
-      vec2 f = fract(xy);
-      vec2 gridDist = min(f, 1.0 - f);
-      vec2 fw = max(fwidth(xy), vec2(0.001));
-      vec2 gridLine = 1.0 - smoothstep(vec2(0.0), fw * 1.25, gridDist);
-      float gridAlpha = max(gridLine.x, gridLine.y) * uGridStrength * buildableMask;
-      albedo = mix(albedo, vec3(0.40, 0.56, 0.58), gridAlpha);
+  // --- Border stones along the rim of raised ground
+  if (w.y > 0.4 && onRamp < 0.05) {
+    float width = armored ? 0.62 : 0.42;
+    float across = (rise - 0.44) / width;
+    if (across > 0.0 && across < 1.0) {
+      vec2 dir = snappedEdgeDirection(riseDir);
+      float worn = armored ? 1.0 : smoothstep(0.30, 0.44, vnoise(xy * 0.9 + 60.0) + 0.12);
+      ground = blend(ground, border(across, dot(xy, vec2(-dir.y, dir.x)), dir, pal, armored), worn);
     }
   }
 
-  // --- Linear PBR Sun + Hemisphere Ambient + 5x5 PCF Shadow Map ---
-  vec3 N = perturbNormal(geomN, vWorldPos, bumpH);
+  // --- Ramps: broad steps between two curbs
+  if (w.z > 0.02) {
+    float slope = length(geomN.xy);
+    vec2 dir = slope > 0.05 ? geomN.xy / slope : vec2(1.0, 0.0);
+    float steps = 6.0;
+    float phase = fract(z / CliffHeight * steps);
+    float tread = smoothstep(0.0, 0.16, phase) * (1.0 - smoothstep(0.86, 1.0, phase) * 0.5);
+    float grain = fbm(xy * 4.0);
+    vec3 col = armored ? mix(pal.panelDark, pal.panelLight, 0.62) : mix(pal.stoneDark, pal.stoneLight, 0.55);
+    col *= (0.74 + 0.42 * grain) * (slope > 0.08 ? mix(0.66, 1.0, tread) : 1.0);
+    vec2 lean = slope > 0.08 ? -dir * (1.0 - smoothstep(0.0, 0.22, phase)) * 0.35 + dir * 0.12 : vec2(0.0);
+    Surf rampLayer = Surf(col, armored ? 0.50 : 0.82, armored ? 0.30 : 0.0, lean, 0.7, vec3(0.0));
+    if (slope <= 0.08 && !armored) rampLayer = flagstones(xy, pal, turfLayer, 0.6);
+    // Curbs only at the sides, not across the way up and down
+    float sideways = 1.0 - abs(dot(normalize(rampDir + 1e-5), dir));
+    float curb = (1.0 - smoothstep(0.24, 0.30, onRamp)) * smoothstep(0.45, 0.70, sideways) * step(0.08, slope);
+    vec3 curbColor = pal.trim * (0.78 + 0.34 * grain) * (1.0 - 0.55 * lineMask(onRamp - 0.27, 0.03));
+    rampLayer.albedo = mix(rampLayer.albedo, curbColor, curb);
+    rampLayer.slope *= 1.0 - curb;
+    if (uTheme == 3) rampLayer.albedo = mix(rampLayer.albedo, pal.turfMid, smoothstep(0.55, 0.75, grain) * 0.5);
+    ground = blend(ground, rampLayer, smoothstep(0.10, 0.80, w.z + smoothstep(-0.1, 0.1, onRamp) * 0.5));
+  }
+
+  // --- Cliff faces, projected from the side they look to
+  vec3 lean3 = vec3(ground.slope, 0.0);
+  float aboveWater = smoothstep(-0.05, 0.10, z);
+  float steepness = 1.0 - geomN.z + (armored ? 0.0 : ragged * 0.16);
+  float cliff = smoothstep(0.22, 0.34, steepness) * smoothstep(0.55, 0.20, w.z) * aboveWater;
+  if (cliff > 0.01) {
+    vec2 side = pow(abs(geomN.xy), vec2(6.0));
+    float sideX = side.x / max(side.x + side.y, 1e-6);
+    vec3 faceColor = vec3(0.0);
+    vec3 faceLean = vec3(0.0);
+    vec3 faceGlow = vec3(0.0);
+    float faceRough = 0.0;
+    float faceMetal = 0.0;
+    if (sideX > 0.04) {
+      vec2 p = vec2(xy.y, z);
+      Surf s = armored ? wallFace(p, pal) : rockFace(p, pal);
+      faceColor += s.albedo * sideX;
+      faceLean += vec3(0.0, s.slope) * sideX;
+      faceGlow += s.glow * sideX;
+      faceRough += s.rough * sideX;
+      faceMetal += s.metal * sideX;
+    }
+    if (sideX < 0.96) {
+      vec2 p = vec2(xy.x, z);
+      Surf s = armored ? wallFace(p, pal) : rockFace(p + 57.0, pal);
+      float sideY = 1.0 - sideX;
+      faceColor += s.albedo * sideY;
+      faceLean += vec3(s.slope.x, 0.0, s.slope.y) * sideY;
+      faceGlow += s.glow * sideY;
+      faceRough += s.rough * sideY;
+      faceMetal += s.metal * sideY;
+    }
+    if (!armored) {
+      // Plants or snow hang over the upper edge, and dirt collects at the foot
+      float hang = smoothstep(0.62, 1.0, z / CliffHeight + ragged * 0.55) * (uTheme == 2 ? 0.0 : 0.85);
+      faceColor = mix(faceColor, turfLayer.albedo * 0.85, hang * smoothstep(0.75, 0.40, steepness));
+      faceColor = mix(faceColor, pal.soilDark * 0.8, smoothstep(0.30, 0.0, z + ragged * 0.25) * 0.55);
+    }
+    ground.albedo = mix(ground.albedo, faceColor, cliff);
+    ground.glow = mix(ground.glow, faceGlow, cliff);
+    ground.rough = mix(ground.rough, faceRough, cliff);
+    ground.metal = mix(ground.metal, faceMetal, cliff);
+    lean3 = mix(lean3, faceLean, cliff);
+  }
+
+  // Build grid
+  float flatGround = (w.x + w.y) * (1.0 - cliff);
+  if (uGridStrength > 0.001 && flatGround > 0.05) {
+    vec2 toLine = abs(fract(xy + 0.5) - 0.5);
+    float grid = 1.0 - smoothstep(0.0, pixelTiles * 1.25, min(toLine.x, toLine.y));
+    ground.albedo = mix(ground.albedo, vec3(0.40, 0.56, 0.58), grid * uGridStrength * flatGround);
+  }
+
+  // --- Light
+  vec3 along = lean3 - geomN * dot(lean3, geomN);
+  vec3 N = normalize(geomN - along);
   vec3 V = normalize(uEye - vWorldPos);
   vec3 L = uTowardSun;
-  vec3 H = normalize(L + V);
-  float NdotL = max(dot(N, L), 0.0);
-  float NdotV = max(dot(N, V), 1e-3);
-  float NdotH = max(dot(N, H), 0.0);
-
-  vec3 F0 = mix(vec3(0.035), albedo, metallic);
-  vec3 diffuse = albedo * (1.0 - metallic);
-  float a2 = pow(max(roughness, 0.16), 4.0);
-  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
-  float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-  float visibility = 0.25 / ((NdotL * (1.0 - k) + k) * (NdotV * (1.0 - k) + k));
-  vec3 fresnel = F0 + (1.0 - F0) * pow(1.0 - max(dot(V, H), 0.0), 5.0);
-  vec3 specular = fresnel * (a2 / (denom * denom)) * visibility;
-
-  float shadowBias = mix(0.035, 0.115, 1.0 - NdotL);
-  float sun = (NdotL > 0.0)
+  float facing = dot(geomN, L);
+  float shadowBias = mix(0.030, 0.110, 1.0 - max(facing, 0.0));
+  float sun = (facing > 0.0)
     ? sunVisibility(uShadowMap, uLightViewProj * vec4(vWorldPos + geomN * shadowBias, 1.0))
     : 0.0;
-  vec3 ambient = mix(GroundColor, SkyColor, N.z * 0.5 + 0.5) * bakedAo;
-  vec3 bounce = vec3(0.055, 0.048, 0.040) * max(dot(N, vec3(-L.x, -L.y, 0.25)), 0.0) * bakedAo;
+  vec3 color = litSurface(ground.albedo, ground.rough, ground.metal, N, V, L, sun, ao, uTheme) + ground.glow;
 
-  vec3 linearColor = (diffuse + specular) * SunColor * NdotL * sun + diffuse * (ambient + bounce) + emission;
+  vec2 toBorder = min(xy, uMapSize - xy);
+  color *= mix(0.55, 1.0, smoothstep(0.0, 1.5, min(toBorder.x, toBorder.y)));
 
-  vec2 edgeDist = min(xy, uMapSize - xy);
-  float borderFade = smoothstep(0.0, 1.2, min(edgeDist.x, edgeDist.y));
-  linearColor *= mix(0.64, 1.0, borderFade);
-
-  vec3 shown = pow(tonemap(linearColor), vec3(1.0 / 2.2));
-  if (uFogEnabled == 1) {
-    shown = applyFog(shown, uFogTex, xy, uMapSize);
-  }
+  vec3 shown = pow(tonemap(color), vec3(1.0 / 2.2));
+  if (uFogEnabled == 1) shown = applyFog(shown, uFogTex, xy, uMapSize);
   FragColor = vec4(shown, 1.0);
 }

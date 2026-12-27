@@ -23,6 +23,8 @@ final class GlShadersSuite extends FunSuite:
       GlShaders.ModelVert,
       GlShaders.ModelFrag,
       GlShaders.ModelShadowFrag,
+      GlShaders.DoodadVert,
+      GlShaders.DoodadFrag,
     )
     shaders.foreach: src =>
       assert(src.startsWith("#version 460 core"))
@@ -38,6 +40,9 @@ final class GlShadersSuite extends FunSuite:
     assert(GlShaders.Terrain3dFrag.contains("layout(location = 2) uniform mat4 uLightViewProj"))
     assert(GlShaders.Terrain3dFrag.contains("layout(location = 7) uniform float uGridStrength"))
     assert(GlShaders.Terrain3dFrag.contains("layout(location = 8) uniform int uTheme"))
+    assert(GlShaders.DoodadVert.contains("layout(location = 3) uniform vec3 uShape"))
+    assert(GlShaders.DoodadVert.contains("layout(location = 7) uniform float uTime"))
+    assert(GlShaders.DoodadFrag.contains("layout(location = 8) uniform int uTheme"))
     assert(GlShaders.WaterVert.contains("layout(location = 3) uniform float uWaterLevel"))
     assert(GlShaders.WaterFrag.contains("layout(binding = 2) uniform sampler2D uHeightTex"))
     assert(GlShaders.WaterFrag.contains("layout(location = 8) uniform int uTheme"))

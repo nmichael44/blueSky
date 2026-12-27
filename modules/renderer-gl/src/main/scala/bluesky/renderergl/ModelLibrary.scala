@@ -61,7 +61,8 @@ object ModelLibrary:
 
   def loadAll(): Vector[ModelMesh] = FileNames.toVector.map(load)
 
-  private def load(name: String): ModelMesh =
+  /** Loads one model by the name of its `.glb` file. */
+  private[renderergl] def load(name: String): ModelMesh =
     val path: String = s"/models/$name.glb"
     val stream: InputStream | Null = getClass.getResourceAsStream(path)
     if stream eq null then throw IllegalStateException(s"Missing model resource: $path")
