@@ -724,3 +724,13 @@ Measured with a single unit in simulation:
 
 **Tests to add:**
 - `InstanceBatchAndPackerSuite`: the preview building is marked invalid on blocked ground, on resources, partly outside the map, and for a Refinery away from a geyser. It is not marked on a valid location, on a building hidden in the fog of war, or for planned buildings.
+
+## Top HUD banner text (minerals, gas, supply, status, hints) is too small
+
+**Problem:** All text on the top HUD banner — especially the minerals, gas, and supply counters that need to be read at a glance during a match — is too small, and becomes even harder to read on higher-resolution displays (1440p / 4K).
+
+**Cause:** `GlHudRenderer.drawTopBar` uses fixed pixel sizes regardless of window height: `HudBarHeight = 40.0`, `15.5f` for the player tag, resources (`MIN`, `GAS`, `SUP`), status, and network badge, and `12.5f` for the right-aligned hotkey hints.
+
+**Wanted:** Increase the font sizes across the top banner (with minerals, gas, and supply prominent and easy to scan at a glance), grow or scale the bar height to fit comfortably (scaling with viewport height / DPI on 1440p and 4K, with a readable minimum in smaller windows), and make sure `Viewport.topInsetPx` stays in sync with the bar height so the camera clamp, saturation-badge scissor, and picking stay aligned. Also check that the right-aligned hints do not collide with the status text at narrower widths once the font is larger.
+
+**Where:** `GlHudRenderer` (`HudBarHeight`, `drawTopBar`) and `GlClient` (where `HudBarHeight` is passed into `Viewport.topInsetPx`).
