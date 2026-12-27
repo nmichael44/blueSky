@@ -125,6 +125,84 @@ final class TerrainHeightSuite extends FunSuite:
     cache.prune(Skirmish80x56.buildInitialState(Scenario.DefaultSeed))
     assertEquals(cache.trackedCount, 0)
 
+  test("ProjectileArcCache clears a two-tile wall smoothly at 6 and 8 tiles without safety-net lift"):
+    val map: StaticMap = StaticMap.fromBuilder(16, 6): (x, _) =>
+      if x == 7 || x == 8 then Tile.Wall else Tile.Open
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+    val stepTiles: Double = 0.05
+    val maxStepDelta: Double = 0.12
+
+    val cases: Vector[(String, Double, Double)] = Vector(
+      ("6-tile centered", 5.0, 11.0),
+      ("8-tile centered", 4.0, 12.0),
+      ("6-tile beside wall", 6.5, 12.5),
+      ("8-tile beside wall", 6.5, 14.5),
+    )
+
+    cases.zipWithIndex.foreach:
+      case ((label, startX, targetX), idx) =>
+        val cache: ProjectileArcCache = new ProjectileArcCache()
+        val count: Int = math.round((targetX - startX) / stepTiles).toInt
+        val samples: Vector[Double] = (0 to count).toVector.map: i =>
+          val sx: Double = startX + i * stepTiles
+          val (zNow, _, _, _) = cache.sampleArc(rawId = 200 + idx, sx = sx, sy = 3.0, tx = targetX, ty = 3.0, terrain)
+          val safetyFloor: Double = terrain.airFloorAt(sx, 3.0) + ProjectileArcCache.MinTerrainClearance
+          assert(
+            zNow > safetyFloor,
+            s"$label: safety net lifted shell at x=$sx (zNow=$zNow <= floor=$safetyFloor)",
+          )
+          zNow
+
+        samples.sliding(2).zipWithIndex.foreach:
+          case (pair, stepIdx) =>
+            val delta: Double = math.abs(pair(1) - pair(0))
+            assert(
+              delta < maxStepDelta,
+              s"$label: abrupt height change $delta at step $stepIdx (x=${startX + stepIdx * stepTiles})",
+            )
+
+    // Open-ground shots still follow the standard sine arc without extra loft
+    val flatCache: ProjectileArcCache = new ProjectileArcCache()
+    val (midZ, _, _, _) = flatCache.sampleArc(rawId = 300, sx = 2.0, sy = 3.0, tx = 8.0, ty = 3.0, TerrainHeight.Flat)
+    assertEqualsDouble(midZ, ProjectileArcCache.BaseFlightHeight, StrictTol)
+    val (peakZ, _, _, _) = flatCache.sampleArc(rawId = 300, sx = 5.0, sy = 3.0, tx = 8.0, ty = 3.0, TerrainHeight.Flat)
+    assertEqualsDouble(peakZ, ProjectileArcCache.BaseFlightHeight + 6.0 * 0.14, StrictTol)
+
+  test("ProjectileArcCache recomputes smoothly when a target moves noticeably without jumping"):
+    val map: StaticMap = StaticMap.fromBuilder(16, 6): (x, _) =>
+      if x == 7 || x == 8 then Tile.Wall else Tile.Open
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+    val stepTiles: Double = 0.05
+    val maxStepDelta: Double = 0.12
+
+    // Continuously moving target across the wall (triggers repeated arc recomputations)
+    val movingCache: ProjectileArcCache = new ProjectileArcCache()
+    val movingSamples: Vector[Double] = (0 to 150).toVector.map: i =>
+      val sx: Double = 5.0 + i * stepTiles
+      val tx: Double = 10.5 + i * 0.015
+      val (zNow, _, _, _) = movingCache.sampleArc(rawId = 401, sx = sx, sy = 3.0, tx = tx, ty = 3.0, terrain)
+      val safetyFloor: Double = terrain.airFloorAt(sx, 3.0) + ProjectileArcCache.MinTerrainClearance
+      assert(zNow > safetyFloor, s"Moving target: safety net lifted shell at x=$sx (zNow=$zNow <= $safetyFloor)")
+      zNow
+    movingSamples.sliding(2).zipWithIndex.foreach:
+      case (pair, stepIdx) =>
+        val delta: Double = math.abs(pair(1) - pair(0))
+        assert(delta < maxStepDelta, s"Moving target: height jump $delta at step $stepIdx")
+
+    // Target relocates from in front of the wall to behind the wall mid-flight
+    val relocateCache: ProjectileArcCache = new ProjectileArcCache()
+    val relocateSamples: Vector[Double] = (0 to 130).toVector.map: i =>
+      val sx: Double = 5.0 + i * stepTiles
+      val tx: Double = if i < 20 then 6.5 else 11.5
+      val (zNow, _, _, _) = relocateCache.sampleArc(rawId = 402, sx = sx, sy = 3.0, tx = tx, ty = 3.0, terrain)
+      val safetyFloor: Double = terrain.airFloorAt(sx, 3.0) + ProjectileArcCache.MinTerrainClearance
+      assert(zNow > safetyFloor, s"Relocated target: safety net lifted shell at x=$sx (zNow=$zNow <= $safetyFloor)")
+      zNow
+    relocateSamples.sliding(2).zipWithIndex.foreach:
+      case (pair, stepIdx) =>
+        val delta: Double = math.abs(pair(1) - pair(0))
+        assert(delta < maxStepDelta, s"Relocated target: height jump $delta at step $stepIdx")
+
   test("TerrainHeight sinks Tile.Water below WaterLevel while keeping adjacent land flat"):
     val map: StaticMap = StaticMap.fromBuilder(8, 8): (x, y) =>
       if x >= 2 && x <= 5 && y >= 2 && y <= 5 then Tile.Water else Tile.Open

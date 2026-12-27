@@ -725,9 +725,10 @@ object BattlefieldPacker:
 
     frame.current.projectiles.foreach: (rawId, proj) =>
       val (sx, sy) = Interpolation.interpolatedProjectilePosition(rawId, proj, frame, alpha)
+      val tx: Double = proj.targetPos.x.toDouble
+      val ty: Double = proj.targetPos.y.toDouble
+      projectileArcs.recordLaunch(rawId, sx, sy, tx, ty, terrain)
       if FogFilter.isPointVisible(visionOpt, sx, sy) then
-        val tx: Double = proj.targetPos.x.toDouble
-        val ty: Double = proj.targetPos.y.toDouble
         val (zNow, nx, ny, zNext) = projectileArcs.sampleArc(rawId, sx, sy, tx, ty, terrain)
         val at: ScreenPoint = camera.project(sx, sy, zNow)
         val ahead: ScreenPoint = camera.project(nx, ny, zNext)
