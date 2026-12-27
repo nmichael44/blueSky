@@ -3,6 +3,7 @@ package bluesky.ai
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.{ CommandPayload, PlayerCommand }
+import bluesky.core.world.VisionGrid
 import bluesky.engine.{ LocalCommandQueue, SimulationEngine }
 import cats.effect.Temporal
 import cats.syntax.flatMap.*
@@ -62,7 +63,8 @@ final class SkirmishBot[F[_]: { Temporal as temporal }](
 end SkirmishBot
 
 object SkirmishBot:
-  private inline val BaseDefenseRadiusTiles = 12
+  private inline val BaseDefenseRadiusTiles = 16
+  private inline val NoThreatIndex = -1
 
   private val BaseDefenseRadiusSq: Fixed = Fixed.fromInt(BaseDefenseRadiusTiles).squared
 
@@ -140,11 +142,8 @@ object SkirmishBot:
             projectedSupplyUsed += unitSpec.supplyCost
             cmds += PlayerCommand(tick, playerId, CommandPayload.TrainUnit(id, unitSpec.kind))
 
-    // 3. Defend base or launch coordinated AttackMove wave
-    val homeBasePosOpt: Option[Vec2] =
-      friendlyUnits.find((_, _, spec) => spec.isDropoff).map((_, base, _) => base.transform.position)
-
-    val visibleEnemies: Vector[(EntityId, EntityBase)] =
+    // 3. Defend any own building or launch coordinated AttackMove wave
+    val knownEnemies: Vector[(EntityId, EntityBase)] =
       view.entities.iterator
         .collect:
           case (rawId, base)
@@ -163,11 +162,12 @@ object SkirmishBot:
 
     if idleCombatIds.nonEmpty then
       val baseThreatOpt: Option[Vec2] =
-        homeBasePosOpt.flatMap: homePos =>
-          visibleEnemies
-            .filter((_, enemyBase) => enemyBase.transform.position.distanceSquaredTo(homePos) <= BaseDefenseRadiusSq)
-            .minByOption((_, enemyBase) => enemyBase.transform.position.distanceSquaredTo(homePos))
-            .map((_, enemyBase) => enemyBase.transform.position)
+        if knownEnemies.isEmpty then None
+        else
+          val friendlyBuildingPositions: Vector[Vec2] =
+            friendlyUnits.collect:
+              case (_, base, spec) if spec.isBuilding => base.transform.position
+          nearestBaseThreat(friendlyBuildingPositions, knownEnemies, view.fogOfWar.get(playerId.value))
 
       baseThreatOpt match
         case Some(threatPos) =>
@@ -178,7 +178,7 @@ object SkirmishBot:
           )
         case None if idleCombatIds.size >= config.attackWaveSize =>
           val attackPos: Vec2 =
-            visibleEnemies.headOption.map(_._2.transform.position).getOrElse(config.attackTargetFallback)
+            knownEnemies.headOption.map(_._2.transform.position).getOrElse(config.attackTargetFallback)
           cmds += PlayerCommand(
             tick,
             playerId,
@@ -188,5 +188,38 @@ object SkirmishBot:
 
     cmds.result()
   end decide
+
+  private def nearestBaseThreat(
+    buildingPositions: Vector[Vec2],
+    enemies: Vector[(EntityId, EntityBase)],
+    visionOpt: Option[VisionGrid],
+  ): Option[Vec2] =
+    if buildingPositions.isEmpty || enemies.isEmpty then None
+    else
+      var bestIndex: Int = NoThreatIndex
+      var bestDistSq: Fixed = BaseDefenseRadiusSq
+      var bestId: Int = Int.MaxValue
+      var e: Int = 0
+      while e < enemies.length do
+        val (enemyId, enemyBase) = enemies(e)
+        val enemyPos: Vec2 = enemyBase.transform.position
+        if visionOpt.forall(_.isPositionVisible(enemyPos)) then
+          var b: Int = 0
+          while b < buildingPositions.length do
+            val distSq: Fixed = enemyPos.distanceSquaredTo(buildingPositions(b))
+            if distSq <= BaseDefenseRadiusSq then
+              val isBetter: Boolean =
+                bestIndex == NoThreatIndex ||
+                  distSq < bestDistSq ||
+                  (distSq == bestDistSq && enemyId.value < bestId)
+              if isBetter then
+                bestIndex = e
+                bestDistSq = distSq
+                bestId = enemyId.value
+            b += 1
+        e += 1
+      if bestIndex != NoThreatIndex then Some(enemies(bestIndex)._2.transform.position)
+      else None
+  end nearestBaseThreat
 
 end SkirmishBot

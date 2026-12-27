@@ -74,6 +74,8 @@ object MovementPhase:
   private val OverlapNudgeNorthEast: Vec2 = Vec2(OverlapNudgeSouthEast.x, -OverlapNudgeSouthEast.y)
   private val OverlapNudgeNorthWest: Vec2 = -OverlapNudgeSouthEast
   private val OverlapNudgeSouthWest: Vec2 = -OverlapNudgeNorthEast
+  private val NegUnitX: Vec2 = -Vec2.UnitX
+  private val NegUnitY: Vec2 = -Vec2.UnitY
 
   /** Collects the distinct destination tiles of each player's moving ground units, in deterministic `(y, x)` order. */
   def collectGoals(state: GameState, rules: GameRules): IntMap[Vector[TileCoord]] =
@@ -357,16 +359,25 @@ object MovementPhase:
 
     private def moveToward(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Unit =
       val spec: UnitSpec = base.spec
-      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
+      val pos: Vec2 = base.transform.position
+      val currentTile: TileCoord = rules.map.worldToTile(pos)
+      val isInsideBuilding: Boolean =
+        spec.layer == MovementLayer.Ground &&
+          state.dynamicBlocked.contains(rules.map.indexOf(currentTile.x, currentTile.y))
+      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state, ignoreBuildings = isInsideBuilding)
       val desiredDir: Vec2 =
-        computeMoveDirection(
-          base.transform.position,
-          target,
-          base.transform.radius,
-          spec.layer,
-          rules.map,
-          routes.get(base.owner.value),
-        )
+        if isInsideBuilding then
+          nearestBuildingExit(pos, currentTile, rules.map, state.dynamicBlocked).getOrElse((target - pos).normalized)
+        else
+          computeMoveDirection(
+            pos,
+            currentTile,
+            target,
+            base.transform.radius,
+            spec.layer,
+            rules.map,
+            routes.get(base.owner.value),
+          )
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
         else (desiredDir + (sepForce * SeparationWeight)).normalized
@@ -408,7 +419,7 @@ object MovementPhase:
 
     private def idleSeparate(rawId: Int, base: EntityBase): Unit =
       val spec: UnitSpec = base.spec
-      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
+      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state, ignoreBuildings = false)
       if sepForce.isZero then
         clearVelocity(rawId)
       else
@@ -489,6 +500,7 @@ object MovementPhase:
 
   private def computeMoveDirection(
     pos: Vec2,
+    currentTile: TileCoord,
     target: Vec2,
     radius: Fixed,
     layer: MovementLayer,
@@ -499,7 +511,6 @@ object MovementPhase:
       case MovementLayer.AirTag =>
         (target - pos).normalized
       case MovementLayer.GroundTag =>
-        val currentTile: TileCoord = map.worldToTile(pos)
         val goalTile: TileCoord = map.worldToTile(target)
         if currentTile == goalTile then (target - pos).normalized
         else
@@ -513,6 +524,58 @@ object MovementPhase:
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end computeMoveDirection
+
+  /** Cardinal unit direction toward the nearest open tile outside the building(s) covering `tile`, or `None` if all
+    * four cardinal directions hit static walls or map borders before an open tile.
+    */
+  private def nearestBuildingExit(
+    pos: Vec2,
+    tile: TileCoord,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Option[Vec2] =
+    val distWest: Fixed = exitDistance(pos.x, tile.x, tile.y, -1, 0, map, dynamicBlocked)
+    val distEast: Fixed = exitDistance(pos.x, tile.x, tile.y, 1, 0, map, dynamicBlocked)
+    val distNorth: Fixed = exitDistance(pos.y, tile.x, tile.y, 0, -1, map, dynamicBlocked)
+    val distSouth: Fixed = exitDistance(pos.y, tile.x, tile.y, 0, 1, map, dynamicBlocked)
+
+    var bestDist: Fixed = Fixed.MaxValue
+    var bestDir: Vec2 = Vec2.Zero
+    if distWest < bestDist then
+      bestDist = distWest
+      bestDir = NegUnitX
+    if distEast < bestDist then
+      bestDist = distEast
+      bestDir = Vec2.UnitX
+    if distNorth < bestDist then
+      bestDist = distNorth
+      bestDir = NegUnitY
+    if distSouth < bestDist then
+      bestDist = distSouth
+      bestDir = Vec2.UnitY
+    if bestDir.isZero then None else Some(bestDir)
+  end nearestBuildingExit
+
+  private def exitDistance(
+    coord: Fixed,
+    startX: Int,
+    startY: Int,
+    dx: Int,
+    dy: Int,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Fixed =
+    var tx: Int = startX + dx
+    var ty: Int = startY + dy
+    while map.isWalkable(tx, ty) && dynamicBlocked.contains(map.indexOf(tx, ty)) do
+      tx += dx
+      ty += dy
+    if !map.isWalkable(tx, ty) then Fixed.MaxValue
+    else if dx < 0 then coord - Fixed.fromInt(tx + 1)
+    else if dx > 0 then Fixed.fromInt(tx) - coord
+    else if dy < 0 then coord - Fixed.fromInt(ty + 1)
+    else Fixed.fromInt(ty) - coord
+  end exitDistance
 
   /** Shifts a flow-field tile center away from adjacent walls/buildings for wide units (`radius > 0.5`).
     *
@@ -550,6 +613,7 @@ object MovementPhase:
     selfBase: EntityBase,
     selfLayer: MovementLayer,
     state: GameState,
+    ignoreBuildings: Boolean,
   ): Vec2 =
     val selfPos: Vec2 = selfBase.transform.position
     val selfRadius: Fixed = selfBase.transform.radius
@@ -562,7 +626,10 @@ object MovementPhase:
       if otherId != selfId then
         val minDist: Fixed = selfRadius + otherBase.transform.radius
         if distSq < minDist.squared then
-          val sameLayer: Boolean = !otherBase.spec.isResource && otherBase.spec.layer == selfLayer
+          val sameLayer: Boolean =
+            !otherBase.spec.isResource &&
+              !(ignoreBuildings && otherBase.spec.isBuilding) &&
+              otherBase.spec.layer == selfLayer
           if sameLayer then
             if distSq.isZero then
               // Also true for units up to 255 raw units apart on each axis, whose squared distance rounds to 0.
