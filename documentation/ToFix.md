@@ -315,17 +315,6 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
   - Overwriting an existing `goalKey` (e.g., replaced building footprint on the same tile) replaces the `FlowField` and updates its tick without increasing `size`.
   - Oversubscribed active goals (`> MaxEntries` active on one tick): all active goals stay retrievable on that tick and excess entries are evicted once inactive.
 
-## Health bars get wider but not thicker on large screens
-
-**Problem:** Health and progress bars look like thin lines at 4K. Since PR #120 the view shows the same part of the map at every resolution, so a tile at the default zoom is about 61 pixels wide at 1080p and 122 at 4K. The width of the bars follows, but their thickness stays the same.
-
-**Cause:** `BattlefieldPacker.packBar` takes the width from `pixelsPerTile`, but the thickness (`BarHalfHeightPx`), the distance between two bars (`BarSpacingPx`) and the 1 pixel border are fixed.
-
-**Wanted:** Bars have the same proportions at 1080p, 1440p and 4K.
-
-- **Suggested:** Scale all three by the height of the window, with 1080p as 1, and never below 1 so that bars stay readable in a small window. Do not scale them by `pixelsPerTile`, or they also get thicker when zooming in.
-- **Test to add:** In `InstanceBatchAndPackerSuite`, the same unit at the same `distance` has a bar twice as wide and twice as thick at 3840x2160 as at 1920x1080.
-
 ## The client keeps rendering while it is minimized
 
 **Problem:** The loop in `GlClient.runGlLoop` draws every frame as usual while the window is minimized. This wastes CPU and GPU time, and nobody sees the result.
