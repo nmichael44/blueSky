@@ -34,6 +34,7 @@ object BattlefieldPacker:
   private inline val UnitBarWidthPerRadius = 2.1f
   private inline val BuildingBarWidthShare = 0.8f
   private inline val OrderLineThickness = 0.08f
+  private inline val MaxOrderSegmentTiles = 1.5f
   private inline val WaypointRadiusTiles = 0.14f
   private inline val TracerThicknessTiles = 0.09f
   private inline val ProjectileRadiusTiles = 0.24f
@@ -90,6 +91,7 @@ object BattlefieldPacker:
     tracers: Vector[GlTracer],
     splashes: Vector[GlSplash],
     headings: HeadingCache,
+    terrain: TerrainHeight = TerrainHeight.Flat,
   ): Unit =
     ground.clear()
     models.clear()
@@ -97,7 +99,7 @@ object BattlefieldPacker:
     val inFog: IntMap[RememberedBuilding] =
       if visionOpt.isDefined then PlayerKnowledge.buildingsInFog(state, controlledPlayer) else IntMap.empty
 
-    packResources(models, state, controlledPlayer, visionOpt, inFog)
+    packResources(models, state, controlledPlayer, visionOpt, inFog, terrain)
     packBuildings(
       ground,
       models,
@@ -109,11 +111,22 @@ object BattlefieldPacker:
       visionOpt,
       selected,
       timeSeconds,
+      terrain,
     )
-    packRememberedBuildings(models, spriteKinds, inFog)
-    packPlacementPreview(ground, models, state, rules, spriteKinds, controlledPlayer, pendingBuildKind, cursorWorld)
-    packPlannedBuildings(models, state, rules, spriteKinds, controlledPlayer)
-    packOrderLines(ground, frame, rules, controlledPlayer, visionOpt, alpha, selected, timeSeconds)
+    packRememberedBuildings(models, spriteKinds, inFog, terrain)
+    packPlacementPreview(
+      ground,
+      models,
+      state,
+      rules,
+      spriteKinds,
+      controlledPlayer,
+      pendingBuildKind,
+      cursorWorld,
+      terrain,
+    )
+    packPlannedBuildings(models, state, rules, spriteKinds, controlledPlayer, terrain)
+    packOrderLines(ground, frame, rules, controlledPlayer, visionOpt, alpha, selected, timeSeconds, terrain)
     packUnits(
       ground,
       models,
@@ -126,8 +139,9 @@ object BattlefieldPacker:
       selected,
       alpha,
       headings,
+      terrain,
     )
-    packCombatVfx(ground, overlay, camera, frame, visionOpt, alpha, tracers, splashes, nowNanos, timeSeconds)
+    packCombatVfx(ground, overlay, camera, frame, visionOpt, alpha, tracers, splashes, nowNanos, timeSeconds, terrain)
   end pack
 
   private def isVisibleTo(base: EntityBase, controlledPlayer: PlayerId, visionOpt: Option[VisionGrid]): Boolean =
@@ -162,6 +176,7 @@ object BattlefieldPacker:
     controlledPlayer: PlayerId,
     visionOpt: Option[VisionGrid],
     inFog: IntMap[RememberedBuilding],
+    terrain: TerrainHeight,
   ): Unit =
     // A finished refinery replaces the geyser under it, but one in the fog of war only as the player remembers it.
     def isCovered(node: ResourceNode, geyser: EntityBase): Boolean =
@@ -173,12 +188,14 @@ object BattlefieldPacker:
 
     state.resources.foreach: (rawId, resNode) =>
       state.entities.get(rawId).filterNot(isCovered(resNode, _)).foreach: base =>
+        val wx: Double = base.transform.position.x.toDouble
+        val wy: Double = base.transform.position.y.toDouble
         val ratio: Float = Math.clamp(resNode.remaining.toFloat / MaxResourceAmount, 0.0f, 1.0f)
         models.push(
           model = ModelLibrary.modelForResource(resNode.kind, rawId),
-          x = base.transform.position.x.toFloat,
-          y = base.transform.position.y.toFloat,
-          z = 0.0f,
+          x = wx.toFloat,
+          y = wy.toFloat,
+          z = terrain.heightAt(wx, wy).toFloat,
           scale = MinResourceScale + (1.0f - MinResourceScale) * ratio,
           team = NeutralTeam,
           opacity = 1.0f,
@@ -199,19 +216,30 @@ object BattlefieldPacker:
     visionOpt: Option[VisionGrid],
     selected: Set[EntityId],
     timeSeconds: Float,
+    terrain: TerrainHeight,
   ): Unit =
     // Shared by all buildings; only models with a turning part (the command base's radar) react to it
     val radarYaw: Rotation = Rotation.ofAngle(timeSeconds * RadarRadPerSec)
     state.entities.foreach: (rawId, base) =>
       val spec: UnitSpec = base.spec
       if !spec.isResource && spec.isBuilding && isVisibleTo(base, controlledPlayer, visionOpt) then
-        val wx: Float = base.transform.position.x.toFloat
-        val wy: Float = base.transform.position.y.toFloat
+        val wxD: Double = base.transform.position.x.toDouble
+        val wyD: Double = base.transform.position.y.toDouble
+        val wx: Float = wxD.toFloat
+        val wy: Float = wyD.toFloat
+        val groundZ: Double = terrain.heightAt(wxD, wyD)
         val kind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
         val halfSide: Float = spec.footprintTiles.toFloat * 0.5f
         val isSelected: Boolean = selected.contains(EntityId(rawId))
         val built: Float = builtShare(state.underConstruction.get(rawId))
-        packBuildingModel(models, kind, base, built, if built < FullyBuilt then Rotation.Unturned else radarYaw)
+        packBuildingModel(
+          models,
+          kind,
+          base,
+          built,
+          if built < FullyBuilt then Rotation.Unturned else radarYaw,
+          groundZ.toFloat,
+        )
 
         if isSelected then
           val pad: Float = halfSide + SelectionExpandTiles
@@ -231,7 +259,7 @@ object BattlefieldPacker:
           )
 
         val barWidth: Float = spec.footprintTiles.toFloat * BuildingBarWidthShare
-        val barAt: ScreenPoint = camera.project(wx.toDouble, wy.toDouble, BodyHeight.top(base, kind))
+        val barAt: ScreenPoint = camera.project(wxD, wyD, groundZ + BodyHeight.top(base, kind))
         state.vitals.get(rawId).foreach: vitals =>
           if vitals.hp < vitals.maxHp || isSelected then
             packBar(overlay, barAt, 0, barWidth, hpRatio(vitals), HealthColor)
@@ -249,10 +277,14 @@ object BattlefieldPacker:
     models: ModelBatches,
     spriteKinds: IntMap[SpriteKind],
     inFog: IntMap[RememberedBuilding],
+    terrain: TerrainHeight,
   ): Unit =
     inFog.valuesIterator.foreach: remembered =>
       val kind: SpriteKind = SpriteKind.require(spriteKinds, remembered.base.kind)
-      packBuildingModel(models, kind, remembered.base, builtShare(remembered.construction), Rotation.Unturned)
+      val wz: Float = terrain
+        .heightAt(remembered.base.transform.position.x.toDouble, remembered.base.transform.position.y.toDouble)
+        .toFloat
+      packBuildingModel(models, kind, remembered.base, builtShare(remembered.construction), Rotation.Unturned, wz)
   end packRememberedBuildings
 
   private def packBuildingModel(
@@ -261,12 +293,13 @@ object BattlefieldPacker:
     base: EntityBase,
     built: Float,
     partYaw: Rotation,
+    groundZ: Float,
   ): Unit =
     models.push(
       model = ModelLibrary.modelFor(kind),
       x = base.transform.position.x.toFloat,
       y = base.transform.position.y.toFloat,
-      z = 0.0f,
+      z = groundZ,
       scale = 1.0f,
       team = teamColor(base.owner),
       opacity = 1.0f,
@@ -291,6 +324,7 @@ object BattlefieldPacker:
     controlledPlayer: PlayerId,
     pendingBuildKind: Option[UnitKindId],
     cursorWorld: (Double, Double),
+    terrain: TerrainHeight,
   ): Unit =
     pendingBuildKind.flatMap(rules.specOf).foreach: bSpec =>
       val anchor: TileCoord = CommandCard.placementAnchor(state, bSpec, cursorWorld._1, cursorWorld._2)
@@ -328,7 +362,7 @@ object BattlefieldPacker:
           dx += 1
         dy += 1
 
-      packGhost(models, SpriteKind.require(spriteKinds, bSpec.kind), anchor, fp, controlledPlayer)
+      packGhost(models, SpriteKind.require(spriteKinds, bSpec.kind), anchor, fp, controlledPlayer, terrain)
   end packPlacementPreview
 
   /** Shows the player's own buildings that are paid for but whose worker has not arrived yet. */
@@ -338,6 +372,7 @@ object BattlefieldPacker:
     rules: GameRules,
     spriteKinds: IntMap[SpriteKind],
     controlledPlayer: PlayerId,
+    terrain: TerrainHeight,
   ): Unit =
     state.orders.foreach: (rawId, queue) =>
       if queue.orders.exists(_.tag == UnitOrder.BuildTag) &&
@@ -346,7 +381,14 @@ object BattlefieldPacker:
         queue.orders.foreach:
           case UnitOrder.Build(kind, anchor) =>
             rules.specOf(kind).foreach: spec =>
-              packGhost(models, SpriteKind.require(spriteKinds, kind), anchor, spec.footprintTiles, controlledPlayer)
+              packGhost(
+                models,
+                SpriteKind.require(spriteKinds, kind),
+                anchor,
+                spec.footprintTiles,
+                controlledPlayer,
+                terrain,
+              )
           case _ => ()
   end packPlannedBuildings
 
@@ -356,12 +398,15 @@ object BattlefieldPacker:
     anchor: TileCoord,
     footprint: Int,
     owner: PlayerId,
+    terrain: TerrainHeight,
   ): Unit =
+    val cx: Double = anchor.x.toDouble + footprint.toDouble * 0.5
+    val cy: Double = anchor.y.toDouble + footprint.toDouble * 0.5
     models.push(
       model = ModelLibrary.modelFor(kind),
-      x = anchor.x.toFloat + footprint.toFloat * 0.5f,
-      y = anchor.y.toFloat + footprint.toFloat * 0.5f,
-      z = 0.0f,
+      x = cx.toFloat,
+      y = cy.toFloat,
+      z = terrain.heightAt(cx, cy).toFloat,
       scale = 1.0f,
       team = teamColor(owner),
       opacity = GhostOpacity,
@@ -370,6 +415,47 @@ object BattlefieldPacker:
       built = FullyBuilt,
     )
   end packGhost
+
+  /** Subdivides long ground lines when terrain has elevation so order lines drape smoothly over ramps and cliffs. */
+  private def pushDrapedLine(
+    batch: InstanceBatch,
+    terrain: TerrainHeight,
+    x0: Float,
+    y0: Float,
+    x1: Float,
+    y1: Float,
+    thickness: Float,
+    r: Float,
+    g: Float,
+    b: Float,
+    a: Float,
+    timeSeconds: Float,
+  ): Unit =
+    val len: Float = math.hypot((x1 - x0).toDouble, (y1 - y0).toDouble).toFloat
+    if terrain.isFlat || len <= MaxOrderSegmentTiles then
+      batch.pushLine(x0, y0, x1, y1, thickness, r, g, b, a, 0.0f, timeSeconds)
+    else
+      val segs: Int = math.ceil((len / MaxOrderSegmentTiles).toDouble).toInt
+      val inv: Float = 1.0f / segs.toFloat
+      var i: Int = 0
+      while i < segs do
+        val t0: Float = i * inv
+        val t1: Float = (i + 1) * inv
+        batch.pushLine(
+          x0 + (x1 - x0) * t0,
+          y0 + (y1 - y0) * t0,
+          x0 + (x1 - x0) * t1,
+          y0 + (y1 - y0) * t1,
+          thickness,
+          r,
+          g,
+          b,
+          a,
+          0.0f,
+          timeSeconds,
+        )
+        i += 1
+  end pushDrapedLine
 
   private def packOrderLines(
     batch: InstanceBatch,
@@ -380,6 +466,7 @@ object BattlefieldPacker:
     alpha: Double,
     selected: Set[EntityId],
     timeSeconds: Float,
+    terrain: TerrainHeight,
   ): Unit =
     val state: GameState = frame.current
     selected.foreach: id =>
@@ -393,12 +480,15 @@ object BattlefieldPacker:
           var prevX: Float = startWx.toFloat
           var prevY: Float = startWy.toFloat
           ordersToDraw.foreach: order =>
+            def line(x0: Float, y0: Float, x1: Float, y1: Float, r: Float, g: Float, b: Float, a: Float): Unit =
+              pushDrapedLine(batch, terrain, x0, y0, x1, y1, OrderLineThickness, r, g, b, a, timeSeconds)
+            end line
             (order.tag: @switch) match
               case UnitOrder.MoveToTag =>
                 val target: Vec2 = order.asInstanceOf[UnitOrder.MoveTo].target
                 val nx: Float = target.x.toFloat
                 val ny: Float = target.y.toFloat
-                batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 0.43f, 1.0f, 0.55f, 0.65f, 0.0f, timeSeconds)
+                line(prevX, prevY, nx, ny, 0.43f, 1.0f, 0.55f, 0.65f)
                 batch.push(
                   nx,
                   ny,
@@ -419,7 +509,7 @@ object BattlefieldPacker:
                 val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
                 val nx: Float = target.x.toFloat
                 val ny: Float = target.y.toFloat
-                batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.35f, 0.35f, 0.75f, 0.0f, timeSeconds)
+                line(prevX, prevY, nx, ny, 1.0f, 0.35f, 0.35f, 0.75f)
                 batch.push(
                   nx,
                   ny,
@@ -441,7 +531,7 @@ object BattlefieldPacker:
                 state.entityOf(targetId).filter(isVisibleTo(_, controlledPlayer, visionOpt)).foreach: targetBase =>
                   val nx: Float = targetBase.transform.position.x.toFloat
                   val ny: Float = targetBase.transform.position.y.toFloat
-                  batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.35f, 0.35f, 0.78f, 0.0f, timeSeconds)
+                  line(prevX, prevY, nx, ny, 1.0f, 0.35f, 0.35f, 0.78f)
                   prevX = nx
                   prevY = ny
               case UnitOrder.GatherTag =>
@@ -449,18 +539,16 @@ object BattlefieldPacker:
                 state.entityOf(resourceId).foreach: resBase =>
                   val nx: Float = resBase.transform.position.x.toFloat
                   val ny: Float = resBase.transform.position.y.toFloat
-                  batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 0.45f, 0.95f, 1.0f, 0.75f, 0.0f, timeSeconds)
+                  line(prevX, prevY, nx, ny, 0.45f, 0.95f, 1.0f, 0.75f)
                   prevX = nx
                   prevY = ny
               case UnitOrder.PatrolTag =>
                 val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
                 val nx: Float = patrol.target.x.toFloat
                 val ny: Float = patrol.target.y.toFloat
-                batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 0.37f, 0.75f, 1.0f, 0.78f, 0.0f, timeSeconds)
+                line(prevX, prevY, nx, ny, 0.37f, 0.75f, 1.0f, 0.78f)
                 patrol.returnPoint.foreach: origin =>
-                  val rx: Float = origin.x.toFloat
-                  val ry: Float = origin.y.toFloat
-                  batch.pushLine(nx, ny, rx, ry, OrderLineThickness, 0.37f, 0.75f, 1.0f, 0.55f, 0.0f, timeSeconds)
+                  line(nx, ny, origin.x.toFloat, origin.y.toFloat, 0.37f, 0.75f, 1.0f, 0.55f)
                 prevX = nx
                 prevY = ny
               case UnitOrder.BuildTag =>
@@ -468,7 +556,7 @@ object BattlefieldPacker:
                 rules.specOf(build.buildingKind).foreach: spec =>
                   val nx: Float = build.anchor.x.toFloat + spec.footprintTiles.toFloat * 0.5f
                   val ny: Float = build.anchor.y.toFloat + spec.footprintTiles.toFloat * 0.5f
-                  batch.pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.77f, 0.25f, 0.75f, 0.0f, timeSeconds)
+                  line(prevX, prevY, nx, ny, 1.0f, 0.77f, 0.25f, 0.75f)
                   prevX = nx
                   prevY = ny
               case UnitOrder.ConstructTag =>
@@ -476,9 +564,7 @@ object BattlefieldPacker:
                   val nx: Float = building.transform.position.x.toFloat
                   val ny: Float = building.transform.position.y.toFloat
                   // A builder already at work needs no line, but its queued orders start from the building.
-                  if !state.isConstructing(id) then
-                    batch
-                      .pushLine(prevX, prevY, nx, ny, OrderLineThickness, 1.0f, 0.77f, 0.25f, 0.75f, 0.0f, timeSeconds)
+                  if !state.isConstructing(id) then line(prevX, prevY, nx, ny, 1.0f, 0.77f, 0.25f, 0.75f)
                   prevX = nx
                   prevY = ny
               case UnitOrder.StopTag | UnitOrder.HoldPositionTag => ()
@@ -497,6 +583,7 @@ object BattlefieldPacker:
     selected: Set[EntityId],
     alpha: Double,
     headings: HeadingCache,
+    terrain: TerrainHeight,
   ): Unit =
     val state: GameState = frame.current
     state.entities.foreach: (rawId, base) =>
@@ -505,6 +592,7 @@ object BattlefieldPacker:
         val (wxD, wyD) = Interpolation.interpolatedPosition(rawId, base, frame, alpha)
         val wx: Float = wxD.toFloat
         val wy: Float = wyD.toFloat
+        val surfaceZ: Double = BodyHeight.surfaceZ(base, wxD, wyD, terrain)
         val kind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
         val radius: Float = base.transform.radius.toFloat
         val isSelected: Boolean = selected.contains(EntityId(rawId))
@@ -514,7 +602,7 @@ object BattlefieldPacker:
           model = ModelLibrary.modelFor(kind),
           x = wx,
           y = wy,
-          z = BodyHeight.base(base).toFloat,
+          z = (surfaceZ + BodyHeight.base(base)).toFloat,
           scale = 1.0f,
           team = teamColor(base.owner),
           opacity = 1.0f,
@@ -523,10 +611,10 @@ object BattlefieldPacker:
           built = FullyBuilt,
         )
         state.cargo.get(rawId).foreach: cargo =>
-          packCargo(models, cargo.kind, rawId, wx, wy, heading)
+          packCargo(models, cargo.kind, rawId, wx, wy, surfaceZ.toFloat, heading)
 
         if isSelected then
-          if spec.layer == MovementLayer.Air then packAirRing(overlay, camera, base, wxD, wyD, radius)
+          if spec.layer == MovementLayer.Air then packAirRing(overlay, camera, base, wxD, wyD, surfaceZ, radius)
           else
             val ringR: Float = radius + SelectionExpandTiles
             ground
@@ -534,7 +622,7 @@ object BattlefieldPacker:
 
         state.vitals.get(rawId).foreach: vitals =>
           if vitals.hp < vitals.maxHp || isSelected then
-            val barAt: ScreenPoint = camera.project(wxD, wyD, BodyHeight.top(base, kind))
+            val barAt: ScreenPoint = camera.project(wxD, wyD, surfaceZ + BodyHeight.top(base, kind))
             packBar(overlay, barAt, 0, radius * UnitBarWidthPerRadius, hpRatio(vitals), HealthColor)
   end packUnits
 
@@ -544,13 +632,14 @@ object BattlefieldPacker:
     rawId: Int,
     wx: Float,
     wy: Float,
+    surfaceZ: Float,
     heading: Rotation,
   ): Unit =
     models.push(
       model = ModelLibrary.modelForResource(kind, rawId),
       x = wx - heading.cos * CargoBackOffsetTiles,
       y = wy - heading.sin * CargoBackOffsetTiles,
-      z = CargoHeight,
+      z = surfaceZ + CargoHeight,
       scale = if kind.tag == ResourceKind.GasTag then GasCargoScale else MineralCargoScale,
       team = NeutralTeam,
       opacity = 1.0f,
@@ -567,9 +656,10 @@ object BattlefieldPacker:
     base: EntityBase,
     wx: Double,
     wy: Double,
+    surfaceZ: Double,
     radius: Float,
   ): Unit =
-    val at: ScreenPoint = camera.project(wx, wy, BodyHeight.center(base))
+    val at: ScreenPoint = camera.project(wx, wy, surfaceZ + BodyHeight.center(base))
     val halfWidth: Float = ((radius + SelectionExpandTiles) * at.pixelsPerTile).toFloat
     overlay.push(
       at.x.toFloat,
@@ -598,6 +688,7 @@ object BattlefieldPacker:
     splashes: Vector[GlSplash],
     nowNanos: Long,
     timeSeconds: Float,
+    terrain: TerrainHeight,
   ): Unit =
     tracers.foreach: t =>
       if FogFilter.isSegmentVisible(visionOpt, t.fromX, t.fromY, t.toX, t.toY) then
@@ -620,9 +711,10 @@ object BattlefieldPacker:
     frame.current.projectiles.foreach: (rawId, proj) =>
       val (sx, sy) = Interpolation.interpolatedProjectilePosition(rawId, proj, frame, alpha)
       if FogFilter.isPointVisible(visionOpt, sx, sy) then
-        val at: ScreenPoint = camera.project(sx, sy, ProjectileHeight)
-        val target: ScreenPoint =
-          camera.project(proj.targetPos.x.toDouble, proj.targetPos.y.toDouble, ProjectileHeight)
+        val tx: Double = proj.targetPos.x.toDouble
+        val ty: Double = proj.targetPos.y.toDouble
+        val at: ScreenPoint = camera.project(sx, sy, terrain.heightAt(sx, sy) + ProjectileHeight)
+        val target: ScreenPoint = camera.project(tx, ty, terrain.heightAt(tx, ty) + ProjectileHeight)
         val radiusPx: Float = ProjectileRadiusTiles * at.pixelsPerTile.toFloat
         overlay.push(
           at.x.toFloat,

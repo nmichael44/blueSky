@@ -51,12 +51,13 @@ object WorkerSaturation:
     player: PlayerId,
     camera: Camera,
     spriteKinds: IntMap[SpriteKind],
+    terrain: TerrainHeight = TerrainHeight.Flat,
   ): Vector[SaturationBadge] =
     val workersByNode: IntMap[Int] = countWorkersByNode(state, player)
     val baseBadges: Vector[SaturationBadge] =
-      commandBaseBadges(state, player, camera, spriteKinds, workersByNode)
+      commandBaseBadges(state, player, camera, spriteKinds, workersByNode, terrain)
     val refineryBadges: Vector[SaturationBadge] =
-      gasRefineryBadges(state, player, camera, spriteKinds, workersByNode)
+      gasRefineryBadges(state, player, camera, spriteKinds, workersByNode, terrain)
     VectorConcat.concat(baseBadges, refineryBadges)
   end badgesFor
 
@@ -75,6 +76,7 @@ object WorkerSaturation:
     camera: Camera,
     spriteKinds: IntMap[SpriteKind],
     workersByNode: IntMap[Int],
+    terrain: TerrainHeight,
   ): Vector[SaturationBadge] =
     val completedBases: Vector[(EntityId, EntityBase)] =
       state.dropoffs
@@ -100,7 +102,7 @@ object WorkerSaturation:
         val assigned: Int = assignedByBase.getOrElse(baseId.value, 0)
         val optimal: Int = optimalByBase.getOrElse(baseId.value, 0)
         if optimal > 0 || assigned > 0 then
-          Some(projectBadge(baseId, base, assigned, optimal, camera, spriteKinds))
+          Some(projectBadge(baseId, base, assigned, optimal, camera, spriteKinds, terrain))
         else None
   end commandBaseBadges
 
@@ -110,6 +112,7 @@ object WorkerSaturation:
     camera: Camera,
     spriteKinds: IntMap[SpriteKind],
     workersByNode: IntMap[Int],
+    terrain: TerrainHeight,
   ): Vector[SaturationBadge] =
     val badges = Vector.newBuilder[SaturationBadge]
     state.resources.foreach: (rawGeyserId, node) =>
@@ -126,6 +129,7 @@ object WorkerSaturation:
                   OptimalWorkersPerGeyser,
                   camera,
                   spriteKinds,
+                  terrain,
                 )
     badges.result()
   end gasRefineryBadges
@@ -151,13 +155,13 @@ object WorkerSaturation:
     optimal: Int,
     camera: Camera,
     spriteKinds: IntMap[SpriteKind],
+    terrain: TerrainHeight,
   ): SaturationBadge =
     val kind: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
-    val at: ScreenPoint = camera.project(
-      base.transform.position.x.toDouble,
-      base.transform.position.y.toDouble,
-      BodyHeight.top(base, kind),
-    )
+    val wx: Double = base.transform.position.x.toDouble
+    val wy: Double = base.transform.position.y.toDouble
+    val wz: Double = terrain.heightAt(wx, wy) + BodyHeight.top(base, kind)
+    val at: ScreenPoint = camera.project(wx, wy, wz)
     SaturationBadge(buildingId, assigned, optimal, at.x, at.y)
   end projectBadge
 

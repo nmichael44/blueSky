@@ -9,6 +9,11 @@ import scala.util.matching.Regex
 object GlShaders:
   private inline val TerrainVertPath = "/shaders/terrain.vert"
   private inline val TerrainFragPath = "/shaders/terrain.frag"
+  private inline val Terrain3dVertPath = "/shaders/terrain3d.vert"
+  private inline val Terrain3dFragPath = "/shaders/terrain3d.frag"
+  private inline val Terrain3dShadowVertPath = "/shaders/terrain3d_shadow.vert"
+  private inline val Terrain3dShadowFragPath = "/shaders/terrain3d_shadow.frag"
+  private inline val GroundSpriteVertPath = "/shaders/ground_sprite.vert"
   private inline val SpriteVertPath = "/shaders/sprite.vert"
   private inline val SpriteFragPath = "/shaders/sprite.frag"
   private inline val FogFragPath = "/shaders/fog.frag"
@@ -19,6 +24,11 @@ object GlShaders:
 
   val TerrainVert: String = loadResource(TerrainVertPath)
   val TerrainFrag: String = loadResource(TerrainFragPath)
+  val Terrain3dVert: String = loadResource(Terrain3dVertPath)
+  val Terrain3dFrag: String = loadResource(Terrain3dFragPath)
+  val Terrain3dShadowVert: String = loadResource(Terrain3dShadowVertPath)
+  val Terrain3dShadowFrag: String = loadResource(Terrain3dShadowFragPath)
+  val GroundSpriteVert: String = loadResource(GroundSpriteVertPath)
   val SpriteVert: String = loadResource(SpriteVertPath)
   val SpriteFrag: String = loadResource(SpriteFragPath)
   val FogVert: String = TerrainVert

@@ -43,19 +43,40 @@ final case class Camera(
     )
   end project
 
-  /** Projects a ground point to the screen. */
+  /** Projects a ground point at height `0` to the screen. */
   def worldToScreen(wx: Double, wy: Double): (Double, Double) =
     val p: ScreenPoint = project(wx, wy, 0.0)
     (p.x, p.y)
   end worldToScreen
 
-  /** Casts a ray through a screen point and returns where it hits the ground. */
-  def screenToWorld(sx: Double, sy: Double): (Double, Double) =
+  /** Projects a terrain surface point `(wx, wy)` at its actual height to the screen. */
+  def worldToScreen(wx: Double, wy: Double, terrain: TerrainHeight): (Double, Double) =
+    val p: ScreenPoint = project(wx, wy, terrain.heightAt(wx, wy))
+    (p.x, p.y)
+  end worldToScreen
+
+  /** Casts a ray through a screen point and returns where it hits the horizontal plane `z = planeZ`. */
+  def screenToPlane(sx: Double, sy: Double, planeZ: Double): (Double, Double) =
     val right: Double = (sx - centerX) / focalPx
     val up: Double = (centerY - sy) / focalPx
     // The slope floor only matters for rays at or above the horizon, which the fixed pitch keeps off screen.
-    val travel: Double = distance * SinPitch / math.max(MinRaySlope, SinPitch - up * CosPitch)
+    val travel: Double = (distance * SinPitch - planeZ) / math.max(MinRaySlope, SinPitch - up * CosPitch)
     (focusX + travel * right, focusY + distance * CosPitch - travel * (CosPitch + up * SinPitch))
+  end screenToPlane
+
+  /** Casts a ray through a screen point and returns where it hits the `z = 0` plane. */
+  def screenToWorld(sx: Double, sy: Double): (Double, Double) =
+    screenToPlane(sx, sy, 0.0)
+  end screenToWorld
+
+  /** Casts a ray through a screen point and returns where it hits `terrain`. */
+  def screenToWorld(sx: Double, sy: Double, terrain: TerrainHeight): (Double, Double) =
+    if terrain.isFlat then screenToPlane(sx, sy, 0.0)
+    else
+      val right: Double = (sx - centerX) / focalPx
+      val up: Double = (centerY - sy) / focalPx
+      val (ex, ey, ez) = eye
+      terrain.intersectRay(ex, ey, ez, right, -(CosPitch + up * SinPitch), -(SinPitch - up * CosPitch))
   end screenToWorld
 
   /** Ground corners of the visible area below the HUD bar: top-left, top-right, bottom-right, bottom-left. */
@@ -75,6 +96,14 @@ final case class Camera(
     panByTiles(x0 - x1, y0 - y1)
   end dragGround
 
+  /** Moves the camera smoothly along the height plane of the terrain point grabbed at `(fromX, fromY)`. */
+  def dragGround(fromX: Double, fromY: Double, toX: Double, toY: Double, terrain: TerrainHeight): Camera =
+    val (x0, y0) = screenToWorld(fromX, fromY, terrain)
+    val planeZ: Double = terrain.heightAt(x0, y0)
+    val (x1, y1) = screenToPlane(toX, toY, planeZ)
+    panByTiles(x0 - x1, y0 - y1)
+  end dragGround
+
   def panByTiles(dxTiles: Double, dyTiles: Double): Camera =
     copy(focusX = focusX + dxTiles, focusY = focusY + dyTiles)
   end panByTiles
@@ -90,13 +119,27 @@ final case class Camera(
     zoomed.panByTiles(anchorX - movedX, anchorY - movedY)
   end zoomAt
 
-  /** Clamps zoom and focus so the view stays on the map.
+  /** Zooms smoothly while keeping the 3D terrain point under `(screenX, screenY)` anchored. */
+  def zoomAt(factor: Double, screenX: Double, screenY: Double, terrain: TerrainHeight): Camera =
+    val (anchorX, anchorY) = screenToWorld(screenX, screenY, terrain)
+    val anchorZ: Double = terrain.heightAt(anchorX, anchorY)
+    val zoomed: Camera = copy(distance = Math.clamp(distance / factor, MinDistance, MaxDistance))
+    val (movedX, movedY) = zoomed.screenToPlane(screenX, screenY, anchorZ)
+    zoomed.panByTiles(anchorX - movedX, anchorY - movedY)
+  end zoomAt
+
+  /** Clamps zoom and focus so the view stays on the map. */
+  def clampedToMap(mapWidth: Int, mapHeight: Int): Camera =
+    clampedToMap(mapWidth, mapHeight, 0.0)
+  end clampedToMap
+
+  /** Clamps zoom and focus so the view stays on the map, accounting for elevated terrain at the north edge.
     *
     * The visible ground is a trapezoid, wider at the top. Clamping by its narrow bottom edge keeps every map tile
     * reachable, at the cost of some empty space beside the map's edge in the upper corners. The view may also go
     * slightly past the northern edge, so that the HUD bar does not cover units and buildings standing there.
     */
-  def clampedToMap(mapWidth: Int, mapHeight: Int): Camera =
+  def clampedToMap(mapWidth: Int, mapHeight: Int, maxGroundHeight: Double): Camera =
     if viewport.width <= 0.0 || viewport.height <= viewport.topInsetPx then this
     else
       val unit: Camera = Camera(0.0, 0.0, 1.0, viewport)
@@ -110,8 +153,9 @@ final case class Camera(
       val halfWidth: Double = eastPerDist * clampedDistance
       // A body at the northern edge is drawn above its ground point, as if it stood this much further north.
       val topRaySlope: Double = (centerY - viewport.topInsetPx) / focalPx
+      val totalHeadroom: Double = NorthHeadroomTiles + math.max(0.0, maxGroundHeight)
       val headroom: Double =
-        NorthHeadroomTiles * (CosPitch + topRaySlope * SinPitch) / (SinPitch - topRaySlope * CosPitch)
+        totalHeadroom * (CosPitch + topRaySlope * SinPitch) / (SinPitch - topRaySlope * CosPitch)
       val north: Double = -northPerDist * clampedDistance - headroom
       val south: Double = southPerDist * clampedDistance
       copy(

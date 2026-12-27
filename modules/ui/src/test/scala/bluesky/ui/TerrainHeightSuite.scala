@@ -1,0 +1,112 @@
+package bluesky.ui
+
+import bluesky.core.model.{ EntityId, GameState, PlayerId }
+import bluesky.core.scenario.{ Scenario, Skirmish160x160, Skirmish80x56 }
+import bluesky.core.world.{ StaticMap, Tile }
+import bluesky.engine.RenderFrame
+import munit.FunSuite
+
+final class TerrainHeightSuite extends FunSuite:
+  private inline val Tol = 1e-3
+  private inline val StrictTol = 1e-6
+
+  private val viewport: Viewport = Viewport(1280.0, 820.0, 40.0)
+
+  test("TerrainHeight keeps walkable low and high ground flat and slopes ramps smoothly"):
+    val map: StaticMap = StaticMap.fromBuilder(10, 6): (x, y) =>
+      if x < 4 then Tile.openAt(1)
+      else if x == 4 || x == 5 then
+        if y >= 2 && y <= 3 then Tile.rampAt(1) else Tile.wallAt(1)
+      else Tile.Open
+
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+    assert(!terrain.isFlat)
+    assert(terrain.maxHeight >= TerrainHeight.ElevationStepHeight)
+
+    // Walkable high ground is flat right up to its edge
+    for
+      x <- Vector(0.5, 2.25, 3.75, 4.0)
+      y <- Vector(0.5, 2.5, 5.5)
+    do assertEqualsDouble(terrain.heightAt(x, y), TerrainHeight.ElevationStepHeight, StrictTol)
+
+    // Walkable low ground is flat at 0
+    for
+      x <- Vector(6.0, 7.25, 9.5)
+      y <- Vector(0.5, 2.5, 5.5)
+    do assertEqualsDouble(terrain.heightAt(x, y), 0.0, StrictTol)
+
+    // Ramp descends monotonically from x = 4.0 (1.5) to x = 6.0 (0.0)
+    val rampSamples: Vector[Double] = Vector(4.0, 4.5, 5.0, 5.5, 6.0).map(terrain.heightAt(_, 3.0))
+    assertEqualsDouble(rampSamples.head, TerrainHeight.ElevationStepHeight, StrictTol)
+    assertEqualsDouble(rampSamples.last, 0.0, StrictTol)
+    assertEqualsDouble(rampSamples(2), TerrainHeight.ElevationStepHeight * 0.5, 0.05)
+    rampSamples.sliding(2).foreach(pair => assert(pair(0) > pair(1), s"Ramp did not descend: $rampSamples"))
+
+    // Cliff wall tiles rise cleanly above low ground
+    assert(terrain.heightAt(4.5, 0.5) > 0.8)
+    assert(terrain.heightAt(5.5, 0.5) > 0.8)
+
+  test("Skirmish160x160 and Skirmish80x56 build expected plateaus, ramps, flat chokes, and ridges"):
+    val t160: TerrainHeight = TerrainHeight.fromMap(Skirmish160x160.rules.map)
+    // P1 main plateau vs natural low ground vs connecting 2-tile main ramp (x = 27, y in 117..119)
+    assertEqualsDouble(t160.heightAt(16.0, 140.0), TerrainHeight.ElevationStepHeight, StrictTol)
+    assertEqualsDouble(t160.heightAt(27.0, 114.0), 0.0, StrictTol)
+    val midMainRamp: Double = t160.heightAt(27.0, 118.0)
+    assert(midMainRamp > 0.4 && midMainRamp < 1.1, s"Unexpected mid-ramp height: $midMainRamp")
+    // Low-ground natural wall rises into a 3D rock ridge
+    assert(t160.heightAt(44.0, 88.0) > 1.0)
+
+    val t80: TerrainHeight = TerrainHeight.fromMap(Skirmish80x56.rules.map)
+    // Elevated bases, sloped 1-tile base ramp, flat center unbuildable choke, raised center rock wall
+    assertEqualsDouble(t80.heightAt(10.0, 28.0), TerrainHeight.ElevationStepHeight, StrictTol)
+    assertEqualsDouble(t80.heightAt(40.0, 28.0), 0.0, StrictTol)
+    assert(t80.heightAt(23.5, 28.0) > 0.4 && t80.heightAt(23.5, 28.0) < 1.1)
+    assert(t80.heightAt(40.0, 20.0) > 1.0)
+
+  test("Camera.screenToWorld and zoomAt round-trip accurately on low ground, high ground, and ramps"):
+    val terrain: TerrainHeight = TerrainHeight.fromMap(Skirmish160x160.rules.map)
+    val cam: Camera = Camera(26.0, 122.0, Camera.DefaultDistance, viewport)
+
+    val testPoints: Vector[(Double, Double)] = Vector(
+      (16.5, 134.0), // high-ground main base
+      (27.0, 118.0), // sloped main ramp
+      (27.0, 112.0), // low-ground natural
+    )
+    testPoints.foreach: (wx, wy) =>
+      val wz: Double = terrain.heightAt(wx, wy)
+      val screen: ScreenPoint = cam.project(wx, wy, wz)
+      val (hitX, hitY) = cam.screenToWorld(screen.x, screen.y, terrain)
+      assertEqualsDouble(hitX, wx, Tol)
+      assertEqualsDouble(hitY, wy, Tol)
+
+    // Zooming keeps a high-ground point anchored under the cursor
+    val highScreen: ScreenPoint = cam.project(18.0, 130.0, terrain.heightAt(18.0, 130.0))
+    val zoomed: Camera = cam.zoomAt(1.35, highScreen.x, highScreen.y, terrain)
+    val (afterX, afterY) = zoomed.screenToWorld(highScreen.x, highScreen.y, terrain)
+    assertEqualsDouble(afterX, 18.0, Tol)
+    assertEqualsDouble(afterY, 130.0, Tol)
+
+  test("WorldPicking selects elevated units at their 3D heightfield screen position"):
+    val terrain: TerrainHeight = TerrainHeight.fromMap(Skirmish160x160.rules.map)
+    val state: GameState = Skirmish160x160.buildInitialState(Scenario.DefaultSeed)
+    val p1: PlayerId = Skirmish160x160.Player1
+    val (unitId, unitBase) = state.entities
+      .collectFirst { case (id, base) if base.owner == p1 && !base.spec.isBuilding => (EntityId(id), base) }
+      .get
+    val wx: Double = unitBase.transform.position.x.toDouble
+    val wy: Double = unitBase.transform.position.y.toDouble
+    val cam: Camera = Camera(wx, wy, Camera.DefaultDistance, viewport)
+    val wz: Double = BodyHeight.surfaceZ(unitBase, wx, wy, terrain) + BodyHeight.center(unitBase)
+    val projected: ScreenPoint = cam.project(wx, wy, wz)
+    val picked: Set[EntityId] =
+      WorldPicking.selectSingleAt(projected.x, projected.y, cam, RenderFrame(state, state, 0L), 1.0, p1, terrain)
+    assertEquals(picked, Set(unitId))
+
+  test("clampedToMap with maxGroundHeight keeps elevated northern-edge buildings below the HUD bar"):
+    val maxH: Double = TerrainHeight.ElevationStepHeight
+    val north: Camera =
+      Camera(40.0, -100.0, Camera.DefaultDistance, viewport).clampedToMap(160, 160, maxH)
+    val highest: ScreenPoint = north.project(40.0, 0.0, maxH + 2.0)
+    assert(highest.y >= viewport.topInsetPx - Tol, s"Covered by HUD bar: ${highest.y}")
+
+end TerrainHeightSuite

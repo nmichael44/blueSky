@@ -75,6 +75,6 @@ void main() {
   if (vBuiltMargin < 0.05) color = WeldColor * 3.0; // glowing edge where construction has got to
 
   vec3 shown = pow(tonemap(color), vec3(1.0 / 2.2));
-  if (uFogEnabled == 1) shown = mix(shown, FogColor, fogAlpha(uFogTex, vWorld.xy, uMapSize));
+  if (uFogEnabled == 1) shown = applyFog(shown, uFogTex, vWorld.xy, uMapSize);
   FragColor = vec4(shown, 1.0);
 }

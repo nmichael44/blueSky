@@ -17,6 +17,12 @@ object BodyHeight:
   private inline val BuildingTopPerTile = 0.4
   private inline val BuildingCenterShare = 0.35
 
+  /** Ground reference height in world tiles under `entity` (smoothed over cliffs for air units). */
+  def surfaceZ(entity: EntityBase, wx: Double, wy: Double, terrain: TerrainHeight): Double =
+    if entity.spec.layer == MovementLayer.Air then terrain.airFloorAt(wx, wy)
+    else terrain.heightAt(wx, wy)
+  end surfaceZ
+
   /** Height of the entity's model origin above the ground. */
   def base(entity: EntityBase): Double =
     if entity.spec.layer == MovementLayer.Air then FlightAltitude else 0.0

@@ -148,4 +148,35 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     val (_, _, withShot) = packed(None, Vector(GlTracer(10f, 28f, 0.5f, 15f, 28f, 0.5f, 500L)))
     assertEquals(withShot.count, without.count + 1)
 
+  test("BattlefieldPacker places models on elevated terrain height"):
+    val state: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
+    val terrain: bluesky.ui.TerrainHeight = bluesky.ui.TerrainHeight.fromMap(Skirmish80x56.rules.map)
+    val ground: InstanceBatch = new InstanceBatch()
+    val models: ModelBatches = new ModelBatches()
+    val overlay: InstanceBatch = new InstanceBatch()
+    BattlefieldPacker.pack(
+      ground = ground,
+      models = models,
+      overlay = overlay,
+      camera = Camera(10.0, 28.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, 40.0)),
+      frame = RenderFrame(state, state, 0L),
+      rules = Skirmish80x56.rules,
+      spriteKinds = SpriteKind.resolveAll(Skirmish80x56.rules, SpriteKind.DefaultCatalog),
+      controlledPlayer = Skirmish80x56.Player1,
+      visionOpt = None,
+      selected = Set.empty,
+      pendingBuildKind = None,
+      cursorWorld = (10.0, 10.0),
+      alpha = 1.0,
+      timeSeconds = 1.0f,
+      nowNanos = 100L,
+      tracers = Vector.empty,
+      splashes = Vector.empty,
+      headings = new HeadingCache(),
+      terrain = terrain,
+    )
+    // Player 1's Command Base sits on the elevation-1 plateau at z = ElevationStepHeight
+    val baseZ: Float = models.batchFor(ModelLibrary.CommandBase).rawFloatAt(2)
+    assertEqualsDouble(baseZ.toDouble, bluesky.ui.TerrainHeight.ElevationStepHeight, Tol)
+
 end InstanceBatchAndPackerSuite
