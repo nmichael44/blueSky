@@ -1149,6 +1149,29 @@ final class MovementSuite extends FunSuite:
         val drift: Fixed = positionOf(later, id).distanceTo(positionOf(settled, id))
         assert(drift <= Fixed.fromRatio(1L, 10L), s"$count x $kind: $id is still moving, by $drift in 20 ticks")
 
+  test("a tank shut in by units that hold their position walks up to them before it gives up"):
+    val center: Vec2 = Vec2(Fixed.fromInt(20), Fixed.fromRatio(41L, 2L))
+    // A square of 7 x 7 marines that touch each other, without those inside. The tank has 1.275 tiles to each side.
+    val fence: Vector[Vec2] =
+      for
+        x <- Vector.range(-3, 4)
+        y <- Vector.range(-3, 4)
+        if x.abs == 3 || y.abs == 3
+      yield center + Vec2(Fixed.fromRatio(x * 8L, 10L), Fixed.fromRatio(y * 8L, 10L))
+    for
+      direction <- Vector(Vec2.UnitX, -Vec2.UnitX, Vec2.UnitY, -Vec2.UnitY)
+      // From the middle, and from the side opposite to its target
+      startAt <- Vector(center, center - direction * Fixed.fromRatio(6L, 5L))
+    do
+      val target: Vec2 = center + direction * Fixed.fromInt(10)
+      val (start, holding, moving) =
+        sendPast(openTankRules, fence, isHolding = true, Vector(UnitKinds.ArtilleryTank -> startAt), target)
+      val (underway, _) = Simulation.runScript(start, openTankRules, Map.empty, 9L)
+      assertEquals(idleCount(underway, moving), 0, s"The tank gives up at once on its way to $target")
+      val stopped: GameState = runPastHolding(start, openTankRules, holding, moving, 60)
+      val offset: Vec2 = positionOf(stopped, moving.head) - center
+      assert(offset.dot(direction) >= Fixed.One, s"The tank stops at $offset on its way to $target")
+
   test("a harvesting worker passes through units that hold their position"):
     val mineral: Vec2 = Vec2(Fixed.fromInt(35), Fixed.fromRatio(41L, 2L))
     val at: Vec2 = Vec2(Fixed.fromInt(15), mineral.y)

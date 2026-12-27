@@ -76,6 +76,7 @@ object StateHash:
       h.int(id)
       h.int(q.orders.size)
       q.orders.foreach(h.unitOrder)
+      h.int(q.blockedTicks)
 
     h.int(SectionCombat)
     h.intMap(state.combat): (id, c) =>

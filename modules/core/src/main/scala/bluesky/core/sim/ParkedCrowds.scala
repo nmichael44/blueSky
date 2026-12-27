@@ -11,8 +11,10 @@ import scala.collection.mutable
   *
   * Crowds are found on demand and kept in local mutable tables, so an instance must stay within one shard. The answers
   * only depend on `state`, not on the order of the questions.
+  *
+  * Units that hold their position only count as parked if `includesHolding` is set.
   */
-private[sim] final class ParkedCrowds(state: GameState):
+private[sim] final class ParkedCrowds(state: GameState, includesHolding: Boolean):
   import ParkedCrowds.*
 
   private val crowdOf: mutable.HashMap[Int, Crowd] = mutable.HashMap.empty
@@ -77,7 +79,8 @@ private[sim] final class ParkedCrowds(state: GameState):
   end foreachTouching
 
   private def isParked(rawId: Int, base: EntityBase, owner: PlayerId, layer: MovementLayer): Boolean =
-    base.owner == owner && base.spec.layer == layer && ParkedCrowds.isParked(rawId, base, state)
+    base.owner == owner && base.spec.layer == layer && ParkedCrowds.isParked(rawId, base, state) &&
+      (includesHolding || !HoldingUnits.isHolding(rawId, base, state))
   end isParked
 
 end ParkedCrowds

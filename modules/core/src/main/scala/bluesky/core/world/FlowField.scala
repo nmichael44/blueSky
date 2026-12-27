@@ -44,12 +44,6 @@ final class FlowField private (
     distance >= HeldTileCost && distance != UnreachableCost
   end isCutOff
 
-  /** Whether the way from `coord` leads across a held tile within the next two steps. */
-  def isAtHeldTile(coord: TileCoord): Boolean =
-    isCutOff(coord) && nextTileFrom(coord).exists: next =>
-      distanceAt(coord) - distanceAt(nextTileFrom(next).getOrElse(next)) >= HeldTileCost
-  end isAtHeldTile
-
   def directionAt(coord: TileCoord): Vec2 =
     if inBounds(coord) then NeighborVec(dirIndices(indexOf(coord))) else Vec2.Zero
   end directionAt

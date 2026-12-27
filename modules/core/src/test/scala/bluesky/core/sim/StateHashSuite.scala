@@ -139,6 +139,9 @@ final class StateHashSuite extends FunSuite:
     assertNotEquals(StateHash.compute(patrolNoOrigin), StateHash.compute(holdState))
     assertNotEquals(StateHash.compute(patrolWithOrigin), StateHash.compute(patrolNoOrigin))
 
+    val blocked: GameState = holdState.copy(orders = holdState.orders.transform((_, queue) => queue.copy(blockedTicks = 1)))
+    assertNotEquals(StateHash.compute(blocked), StateHash.compute(holdState))
+
   test("StateHash and rulesHash cover refineries"):
     val geyser: ResourceNode = ResourceNode(ResourceKind.Gas, 100, refineryId = None)
     def hashWith(node: ResourceNode): Long =

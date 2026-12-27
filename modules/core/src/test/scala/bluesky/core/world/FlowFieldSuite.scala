@@ -109,7 +109,6 @@ final class FlowFieldSuite extends ScalaCheckSuite:
     // The only gap in a wall is held.
     val through: FlowField = FlowField.computeWithMask(openMap, walled, BitSet(gap), goal, None)
     assert(through.isCutOff(start) && through.isReachable(start))
-    assert(through.isAtHeldTile(TileCoord(WallColumn - 1, GapRow)))
     assert(!through.isCutOff(TileCoord(WallColumn + 1, GapRow)))
 
     // A goal on a held tile is not cut off.

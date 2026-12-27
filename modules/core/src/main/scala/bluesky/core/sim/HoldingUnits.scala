@@ -14,19 +14,20 @@ private[sim] final class HoldingUnits(state: GameState):
   /** Where `unit` gets to with `step` if it slides along the holding units in its way. `move` gives the position
     * after a step without regard to them.
     *
-    * A unit that is wedged between them stays where it is, so it does not jitter.
+    * A unit that can get past them (`hasWay`) slides at full speed. Any other one only slides as far as `step` leads
+    * that way, so it comes to rest instead of jumping to and fro. A unit that is wedged between them stays where it is.
     */
-  def stepAround(unit: EntityBase, step: Vec2)(move: Vec2 => Vec2): Vec2 =
+  def stepAround(unit: EntityBase, step: Vec2, hasWay: Boolean)(move: Vec2 => Vec2): Vec2 =
     val direct: Vec2 = move(step)
     obstacleAt(unit, direct) match
       case None => direct
       case Some(first) =>
-        val slide: Vec2 = slideAlong(unit, first, step)
+        val slide: Vec2 = slideAlong(unit, first, step, hasWay)
         val aside: Vec2 = move(slide)
         obstacleAt(unit, aside) match
           case None => aside
           case Some(second) =>
-            val nextSlide: Vec2 = slideAlong(unit, second, slide)
+            val nextSlide: Vec2 = slideAlong(unit, second, slide, hasWay)
             val past: Vec2 = move(nextSlide)
             if nextSlide.dot(step).isNegative || obstacleAt(unit, past).isDefined then unit.transform.position
             else past
@@ -65,12 +66,16 @@ private[sim] final class HoldingUnits(state: GameState):
       nearest
   end obstacleAt
 
-  /** A step of the same length at right angles to the direction of `obstacle`, to the side that `step` leans to. */
-  private def slideAlong(unit: EntityBase, obstacle: EntityBase, step: Vec2): Vec2 =
+  /** A step at right angles to the direction of `obstacle`, to the side that `step` leans to. It is as long as `step`
+    * if `isFull`, otherwise as long as the part of `step` in this direction.
+    */
+  private def slideAlong(unit: EntityBase, obstacle: EntityBase, step: Vec2, isFull: Boolean): Vec2 =
     val away: Vec2 = (unit.transform.position - obstacle.transform.position).normalized
     val tangent: Vec2 = Vec2(-away.y, away.x)
-    val direction: Vec2 = if step.dot(tangent).isNegative then -tangent else tangent
-    direction * step.length
+    val along: Fixed = step.dot(tangent)
+    if !isFull then tangent * along
+    else if along.isNegative then -tangent * step.length
+    else tangent * step.length
   end slideAlong
 
 end HoldingUnits
