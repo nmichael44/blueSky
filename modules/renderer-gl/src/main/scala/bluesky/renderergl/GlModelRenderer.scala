@@ -24,11 +24,17 @@ final class GlModelRenderer private (
     glVertexArrayVertexBuffer(vao, InstanceBinding, instanceVbo, 0L, InstanceBatch.BytesPerInstance)
   end attachInstances
 
-  /** Renders model depths from the sun into the shadow map. Leaves the shadow framebuffer unbound. */
-  def renderShadows(lightMatrix: Array[Float], models: ModelBatches, baseInstanceOf: Int => Int): Unit =
+  /** Renders terrain and model depths from the sun into the shadow map. Leaves the shadow framebuffer unbound. */
+  def renderShadows(
+    lightMatrix: Array[Float],
+    models: ModelBatches,
+    baseInstanceOf: Int => Int,
+    renderTerrainShadows: () => Unit = () => (),
+  ): Unit =
     glBindFramebuffer(GL_FRAMEBUFFER, shadowFramebuffer)
     glViewport(0, 0, SunLight.ShadowMapSize, SunLight.ShadowMapSize)
     glClear(GL_DEPTH_BUFFER_BIT)
+    renderTerrainShadows()
     glEnable(GL_POLYGON_OFFSET_FILL)
     glPolygonOffset(ShadowSlopeBias, ShadowConstantBias)
     glProgramUniformMatrix4fv(shadowProgram, ViewProjLoc, false, lightMatrix)

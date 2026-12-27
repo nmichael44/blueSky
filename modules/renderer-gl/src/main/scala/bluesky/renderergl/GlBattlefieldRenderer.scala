@@ -1,12 +1,12 @@
 package bluesky.renderergl
 
 import bluesky.core.world.{ StaticMap, VisionGrid }
-import bluesky.ui.{ Camera, MinimapRect, Viewport }
+import bluesky.ui.{ Camera, MinimapRect, TerrainHeight, Viewport }
 import java.nio.ByteBuffer
 import org.lwjgl.opengl.GL46C.*
 import org.lwjgl.system.MemoryUtil
 
-/** OpenGL 4.6 Core GPU renderer drawing procedural terrain, 3D models with sun shadows, SDF overlays, and Fog of War.
+/** OpenGL 4.6 Core GPU renderer drawing 3D heightfield terrain, 3D models with sun shadows, SDF overlays, and FoW.
   *
   * Uses Direct State Access throughout: objects are created with `glCreate*` and edited by name
   * (`glNamedBufferStorage`, `glTextureSubImage2D`, `glVertexArray*`, `glProgramUniform*`), so correctness never
@@ -15,12 +15,18 @@ import org.lwjgl.system.MemoryUtil
 final class GlBattlefieldRenderer private (
   mapWidth: Int,
   mapHeight: Int,
+  terrainHeight: TerrainHeight,
+  terrainRenderer: GlTerrainRenderer,
   terrainProgram: Int,
+  groundSpriteProgram: Int,
   spriteProgram: Int,
   fogProgram: Int,
   quadVao: Int,
   quadVbo: Int,
   quadEbo: Int,
+  groundVao: Int,
+  groundGridVbo: Int,
+  groundGridEbo: Int,
   instanceRing: InstanceRingBuffer,
   terrainTex: Int,
   fogTex: Int,
@@ -53,7 +59,7 @@ final class GlBattlefieldRenderer private (
       lastFogTick = tick
   end updateFogIfNeeded
 
-  /** Renders shadows, terrain, ground markings, Fog of War, 3D models, screen-space overlays and the minimap. */
+  /** Renders shadows, 3D terrain, ground markings, 3D models, screen-space overlays and the minimap. */
   def renderFrame(
     fbWidth: Int,
     fbHeight: Int,
@@ -64,6 +70,7 @@ final class GlBattlefieldRenderer private (
     minimapRect: MinimapRect,
     minimapBatch: InstanceBatch,
     fogEnabled: Boolean,
+    placingBuilding: Boolean = false,
   ): Unit =
     // Reset GL state modified by NanoVG or left by the previous frame
     glDisable(GL_STENCIL_TEST)
@@ -72,7 +79,7 @@ final class GlBattlefieldRenderer private (
     glDepthMask(true)
 
     val worldMatrix: Array[Float] = camera.viewProjection
-    val lightMatrix: Array[Float] = SunLight.viewProjection(camera.groundFootprint)
+    val lightMatrix: Array[Float] = SunLight.viewProjection(camera.groundFootprint, terrainHeight.maxHeight)
     val screenMatrix: Array[Float] = flatProjection(0.0, 0.0, 1.0, camera.viewport)
     val minimapMatrix: Array[Float] =
       flatProjection(minimapRect.mapX, minimapRect.mapY, minimapRect.pxPerTile, camera.viewport)
@@ -88,32 +95,48 @@ final class GlBattlefieldRenderer private (
       model += 1
     instanceRing.uploadFrame(frameBatches)
     glVertexArrayVertexBuffer(quadVao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
+    glVertexArrayVertexBuffer(groundVao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
     modelRenderer.attachInstances(instanceRing.vbo)
 
-    // Pass 1: model depths as seen from the sun
-    modelRenderer.renderShadows(lightMatrix, models, modelBaseInstance)
+    // Pass 1: terrain, cliff boulders, and model depths as seen from the sun
+    modelRenderer.renderShadows(
+      lightMatrix,
+      models,
+      modelBaseInstance,
+      () => terrainRenderer.renderShadows(lightMatrix),
+    )
 
     glViewport(0, 0, fbWidth, fbHeight)
-    glClearColor(0.04f, 0.05f, 0.07f, 1.0f)
+    glClearColor(0.025f, 0.032f, 0.045f, 1.0f)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
-    glBindVertexArray(quadVao)
 
-    // Pass 2: procedural terrain receiving those shadows (1 quad)
-    glDisable(GL_BLEND)
-    glBindTextureUnit(ShadowTextureUnit, modelRenderer.shadowTexture)
-    glProgramUniformMatrix4fv(terrainProgram, LightMatrixLoc, false, lightMatrix)
-    glProgramUniform1f(terrainProgram, ShadowStrengthLoc, TerrainShadowStrength)
-    drawMapQuad(terrainProgram, terrainTex, worldMatrix)
+    // Pass 2: 3D heightfield terrain & cliff boulders with PBR lighting, shadows, and projected Fog of War
+    terrainRenderer.renderScene(
+      camera = camera,
+      worldMatrix = worldMatrix,
+      lightMatrix = lightMatrix,
+      fogTexture = fogTex,
+      shadowTexture = modelRenderer.shadowTexture,
+      fogEnabled = fogEnabled,
+      placingBuilding = placingBuilding,
+      mapWidth = mapWidth,
+      mapHeight = mapHeight,
+    )
 
-    // Pass 3: flat ground markings (selection rings, order lines, placement tiles, blast waves)
+    // Pass 3: ground markings tessellated over the heightfield (depth-tested against cliffs, fog-dimmed)
+    glBindVertexArray(groundVao)
+    glEnable(GL_DEPTH_TEST)
+    glDepthFunc(GL_LEQUAL)
+    glDepthMask(false)
+    glEnable(GL_POLYGON_OFFSET_FILL)
+    glPolygonOffset(GroundDecalSlopeOffset, GroundDecalUnitOffset)
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    drawInstancedBatch(groundBatch, GroundBatchIndex, worldMatrix)
+    drawGroundBatch(groundBatch, GroundBatchIndex, worldMatrix, fogEnabled)
+    glDisable(GL_POLYGON_OFFSET_FILL)
+    glDepthMask(true)
 
-    // Pass 4: Fog of War over the ground; models apply the same fog themselves
-    if fogEnabled then drawMapQuad(fogProgram, fogTex, worldMatrix)
-
-    // Pass 5: 3D models, the only pass that needs the depth buffer
+    // Pass 4: 3D models sharing the depth buffer with the 3D terrain and applying the same projected fog
     modelRenderer.renderScene(
       camera,
       worldMatrix,
@@ -126,12 +149,13 @@ final class GlBattlefieldRenderer private (
       mapHeight,
     )
     glBindVertexArray(quadVao)
+    glDisable(GL_DEPTH_TEST)
     glEnable(GL_BLEND)
 
-    // Pass 6: screen-space overlays (health bars, shots, drag selection box, minimap dark backing)
+    // Pass 5: screen-space overlays (health bars, shots, drag selection box, minimap dark backing)
     drawInstancedBatch(overlayBatch, OverlayBatchIndex, screenMatrix)
 
-    // Pass 7: GPU Minimap (reuses terrainTex + fogTex with minimap projection + instanced blips)
+    // Pass 6: GPU Minimap (top-down terrainTex + fogTex with minimap projection + instanced blips)
     glDisable(GL_BLEND)
     glProgramUniform1f(terrainProgram, ShadowStrengthLoc, 0.0f)
     drawMapQuad(terrainProgram, terrainTex, minimapMatrix)
@@ -149,7 +173,7 @@ final class GlBattlefieldRenderer private (
 
   private def modelBaseInstance(model: Int): Int = instanceRing.baseInstanceOf(FirstModelBatchIndex + model)
 
-  /** Draws one map-sized quad (terrain or fog program) sampling `texture` with the given projection matrix. */
+  /** Draws one map-sized quad (minimap terrain or fog program) sampling `texture` with the given projection matrix. */
   private def drawMapQuad(program: Int, texture: Int, matrix: Array[Float]): Unit =
     glProgramUniform2f(program, MapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
     glProgramUniformMatrix4fv(program, ViewProjLoc, false, matrix)
@@ -157,6 +181,37 @@ final class GlBattlefieldRenderer private (
     glUseProgram(program)
     glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
   end drawMapQuad
+
+  /** Draws tessellated world-space ground decals sampling `heightTexture` in vertex and `fogTex` in fragment. */
+  private def drawGroundBatch(
+    batch: InstanceBatch,
+    batchIndex: Int,
+    matrix: Array[Float],
+    fogEnabled: Boolean,
+  ): Unit =
+    if batch.count > 0 then
+      glProgramUniform2f(groundSpriteProgram, MapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
+      glProgramUniformMatrix4fv(groundSpriteProgram, ViewProjLoc, false, matrix)
+      glProgramUniform2f(
+        groundSpriteProgram,
+        HeightGridSizeLoc,
+        terrainRenderer.heightGridWidth.toFloat,
+        terrainRenderer.heightGridHeight.toFloat,
+      )
+      glProgramUniform1i(groundSpriteProgram, FogEnabledLoc, if fogEnabled then 1 else 0)
+      glBindTextureUnit(MapTextureUnit, terrainRenderer.heightTexture)
+      glBindTextureUnit(GroundFogTextureUnit, fogTex)
+      glUseProgram(groundSpriteProgram)
+      val baseInstance: Int = instanceRing.baseInstanceOf(batchIndex)
+      glDrawElementsInstancedBaseInstance(
+        GL_TRIANGLES,
+        GroundGridIndexCount,
+        GL_UNSIGNED_INT,
+        0L,
+        batch.count,
+        baseInstance,
+      )
+  end drawGroundBatch
 
   private def drawInstancedBatch(batch: InstanceBatch, batchIndex: Int, matrix: Array[Float]): Unit =
     if batch.count > 0 then
@@ -169,13 +224,18 @@ final class GlBattlefieldRenderer private (
 
   /** Releases all OpenGL objects and off-heap LWJGL memory buffers. */
   def dispose(): Unit =
+    terrainRenderer.dispose()
     glDeleteProgram(terrainProgram)
+    glDeleteProgram(groundSpriteProgram)
     glDeleteProgram(spriteProgram)
     glDeleteProgram(fogProgram)
     glDeleteTextures(terrainTex)
     glDeleteTextures(fogTex)
     modelRenderer.dispose()
     instanceRing.dispose()
+    glDeleteBuffers(groundGridEbo)
+    glDeleteBuffers(groundGridVbo)
+    glDeleteVertexArrays(groundVao)
     glDeleteBuffers(quadEbo)
     glDeleteBuffers(quadVbo)
     glDeleteVertexArrays(quadVao)
@@ -196,17 +256,21 @@ object GlBattlefieldRenderer:
   // Explicit uniform locations / sampler bindings (match `layout(location|binding = N) uniform` in the shaders)
   private inline val MapSizeLoc = 0
   private inline val ViewProjLoc = 1
-  private inline val LightMatrixLoc = 2
+  private inline val HeightGridSizeLoc = 2
   private inline val ShadowStrengthLoc = 3
-  private inline val ShadowTextureUnit = 1
-  private inline val TerrainShadowStrength = 0.55f
+  private inline val FogEnabledLoc = 6
   private inline val MapTextureUnit = 0
+  private inline val GroundFogTextureUnit = 1
 
   private inline val CornerComponents = 2
   private inline val CornerStrideBytes = 8
   private inline val Vec4Components = 4
   private inline val Vec4Bytes = 16
   private inline val InitialInstancesPerFrame = 4096
+  private inline val GroundGridCells = 10
+  private inline val GroundGridIndexCount = GroundGridCells * GroundGridCells * 6
+  private inline val GroundDecalSlopeOffset = -1.0f
+  private inline val GroundDecalUnitOffset = -2.0f
 
   private val QuadVertices: Array[Float] = Array(
     -1.0f, -1.0f,
@@ -216,10 +280,58 @@ object GlBattlefieldRenderer:
   )
   private val QuadIndices: Array[Int] = Array(0, 1, 2, 0, 2, 3)
 
+  private val GroundGridData: (Array[Float], Array[Int]) = buildDecalGrid(GroundGridCells)
+  private val GroundGridVertices: Array[Float] = GroundGridData._1
+  private val GroundGridIndices: Array[Int] = GroundGridData._2
+
+  private def buildDecalGrid(cells: Int): (Array[Float], Array[Int]) =
+    val vertsPerSide: Int = cells + 1
+    val verts: Array[Float] = new Array[Float](vertsPerSide * vertsPerSide * 2)
+    var vPos: Int = 0
+    var gy: Int = 0
+    while gy <= cells do
+      val y: Float = -1.0f + 2.0f * (gy.toFloat / cells.toFloat)
+      var gx: Int = 0
+      while gx <= cells do
+        val x: Float = -1.0f + 2.0f * (gx.toFloat / cells.toFloat)
+        verts(vPos) = x
+        verts(vPos + 1) = y
+        vPos += 2
+        gx += 1
+      gy += 1
+    val indices: Array[Int] = new Array[Int](cells * cells * 6)
+    var iPos: Int = 0
+    var cy: Int = 0
+    while cy < cells do
+      var cx: Int = 0
+      while cx < cells do
+        val i00: Int = cy * vertsPerSide + cx
+        val i10: Int = i00 + 1
+        val i01: Int = i00 + vertsPerSide
+        val i11: Int = i01 + 1
+        indices(iPos) = i00
+        indices(iPos + 1) = i10
+        indices(iPos + 2) = i11
+        indices(iPos + 3) = i00
+        indices(iPos + 4) = i11
+        indices(iPos + 5) = i01
+        iPos += 6
+        cx += 1
+      cy += 1
+    (verts, indices)
+  end buildDecalGrid
+
   def create(map: StaticMap): GlBattlefieldRenderer =
+    create(map, TerrainHeight.fromMap(map))
+  end create
+
+  def create(map: StaticMap, terrainHeight: TerrainHeight): GlBattlefieldRenderer =
     val terrainProg: Int = GlShaders.compileProgram(GlShaders.TerrainVert, GlShaders.TerrainFrag, "terrain")
+    val groundSpriteProg: Int =
+      GlShaders.compileProgram(GlShaders.GroundSpriteVert, GlShaders.GroundSpriteFrag, "ground sprite")
     val spriteProg: Int = GlShaders.compileProgram(GlShaders.SpriteVert, GlShaders.SpriteFrag, "sprite")
     val fogProg: Int = GlShaders.compileProgram(GlShaders.FogVert, GlShaders.FogFrag, "fog")
+    val terrainRenderer: GlTerrainRenderer = GlTerrainRenderer.create(map, terrainHeight)
 
     // Immutable static geometry: flags = 0 means "never written by the CPU again".
     val quadVbo: Int = glCreateBuffers()
@@ -227,22 +339,15 @@ object GlBattlefieldRenderer:
     val quadEbo: Int = glCreateBuffers()
     glNamedBufferStorage(quadEbo, QuadIndices, 0)
 
+    val groundGridVbo: Int = glCreateBuffers()
+    glNamedBufferStorage(groundGridVbo, GroundGridVertices, 0)
+    val groundGridEbo: Int = glCreateBuffers()
+    glNamedBufferStorage(groundGridEbo, GroundGridIndices, 0)
+
     val instanceRing: InstanceRingBuffer = InstanceRingBuffer.create(InitialInstancesPerFrame)
 
-    // The VAO describes the vertex format once; buffers are attached to binding points by name.
-    val vao: Int = glCreateVertexArrays()
-    glVertexArrayElementBuffer(vao, quadEbo)
-
-    glVertexArrayVertexBuffer(vao, QuadBinding, quadVbo, 0L, CornerStrideBytes)
-    glEnableVertexArrayAttrib(vao, CornerAttrib)
-    glVertexArrayAttribFormat(vao, CornerAttrib, CornerComponents, GL_FLOAT, false, 0)
-    glVertexArrayAttribBinding(vao, CornerAttrib, QuadBinding)
-
-    glVertexArrayVertexBuffer(vao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
-    glVertexArrayBindingDivisor(vao, InstanceBinding, 1) // advance once per instance, not per vertex
-    defineInstanceAttrib(vao, RectAttrib, 0)
-    defineInstanceAttrib(vao, ColorAttrib, 1)
-    defineInstanceAttrib(vao, ParamsAttrib, 2)
+    val vao: Int = createSpriteVao(quadVbo, quadEbo, instanceRing.vbo)
+    val groundVao: Int = createSpriteVao(groundGridVbo, groundGridEbo, instanceRing.vbo)
 
     val terrainTex: Int = createMapTexture(map, GL_RGBA8, GL_NEAREST)
     val terrainBuf: ByteBuffer = MemoryUtil.memAlloc(map.width * map.height * TerrainData.ChannelsPerTile)
@@ -259,12 +364,18 @@ object GlBattlefieldRenderer:
     new GlBattlefieldRenderer(
       mapWidth = map.width,
       mapHeight = map.height,
+      terrainHeight = terrainHeight,
+      terrainRenderer = terrainRenderer,
       terrainProgram = terrainProg,
+      groundSpriteProgram = groundSpriteProg,
       spriteProgram = spriteProg,
       fogProgram = fogProg,
       quadVao = vao,
       quadVbo = quadVbo,
       quadEbo = quadEbo,
+      groundVao = groundVao,
+      groundGridVbo = groundGridVbo,
+      groundGridEbo = groundGridEbo,
       instanceRing = instanceRing,
       terrainTex = terrainTex,
       fogTex = fogTex,
@@ -295,6 +406,24 @@ object GlBattlefieldRenderer:
       1.0f,
     )
   end flatProjection
+
+  /** Builds a VAO binding per-vertex corner geometry and per-instance attributes from `instanceVbo`. */
+  private def createSpriteVao(vertexVbo: Int, elementEbo: Int, instanceVbo: Int): Int =
+    val vao: Int = glCreateVertexArrays()
+    glVertexArrayElementBuffer(vao, elementEbo)
+
+    glVertexArrayVertexBuffer(vao, QuadBinding, vertexVbo, 0L, CornerStrideBytes)
+    glEnableVertexArrayAttrib(vao, CornerAttrib)
+    glVertexArrayAttribFormat(vao, CornerAttrib, CornerComponents, GL_FLOAT, false, 0)
+    glVertexArrayAttribBinding(vao, CornerAttrib, QuadBinding)
+
+    glVertexArrayVertexBuffer(vao, InstanceBinding, instanceVbo, 0L, InstanceBatch.BytesPerInstance)
+    glVertexArrayBindingDivisor(vao, InstanceBinding, 1)
+    defineInstanceAttrib(vao, RectAttrib, 0)
+    defineInstanceAttrib(vao, ColorAttrib, 1)
+    defineInstanceAttrib(vao, ParamsAttrib, 2)
+    vao
+  end createSpriteVao
 
   /** Declares per-instance `vec4` attribute `attrib` as the `vec4Index`-th vec4 of each 64-byte instance record. */
   private def defineInstanceAttrib(vao: Int, attrib: Int, vec4Index: Int): Unit =

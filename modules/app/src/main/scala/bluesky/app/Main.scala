@@ -8,7 +8,7 @@ import bluesky.core.sim.StateHash
 import bluesky.engine.*
 import bluesky.protocol.ReplayFile
 import bluesky.renderergl.{ GlClient, GlHudRenderer }
-import bluesky.ui.{ Camera, Viewport, VoiceLanguage }
+import bluesky.ui.{ Camera, TerrainHeight, Viewport, VoiceLanguage }
 import cats.effect.{ ExitCode, IO, IOApp }
 import cats.syntax.applicativeError.*
 import java.nio.file.{ Files, Path }
@@ -41,8 +41,9 @@ object Main extends IOApp:
     val focus: Vec2 = scenario.homeBaseFor(playerId)
     val viewport: Viewport =
       Viewport(GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
+    val maxTerrainZ: Double = TerrainHeight.fromMap(scenario.rules.map).maxHeight
     Camera(focus.x.toDouble, focus.y.toDouble, Camera.DefaultDistance, viewport)
-      .clampedToMap(scenario.rules.map.width, scenario.rules.map.height)
+      .clampedToMap(scenario.rules.map.width, scenario.rules.map.height, maxTerrainZ)
   end cameraForPlayer
 
   override def run(args: List[String]): IO[ExitCode] =

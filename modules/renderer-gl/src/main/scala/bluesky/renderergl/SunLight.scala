@@ -4,8 +4,8 @@ package bluesky.renderergl
 object SunLight:
   inline val ShadowMapSize = 4096
   private inline val MaxCasterHeight = 3.5
-  private inline val PaddingTiles = 1.0
-  private inline val CasterDepthTiles = 14.0
+  private inline val PaddingTiles = 2.0
+  private inline val CasterDepthTiles = 16.0
   private inline val ExtentStepTiles = 0.5
 
   private final case class Axis(x: Double, y: Double, z: Double):
@@ -27,10 +27,11 @@ object SunLight:
   val DirectionY: Float = TowardSun.y.toFloat
   val DirectionZ: Float = TowardSun.z.toFloat
 
-  /** Column-major orthographic matrix covering everything standing on the visible ground `footprint`. */
-  def viewProjection(footprint: Vector[(Double, Double)]): Array[Float] =
+  /** Column-major orthographic matrix covering terrain and models standing on the visible ground `footprint`. */
+  def viewProjection(footprint: Vector[(Double, Double)], maxGroundHeight: Double = 0.0): Array[Float] =
+    val topZ: Double = math.max(0.0, maxGroundHeight) + MaxCasterHeight
     val points: Vector[(Double, Double, Double)] =
-      footprint.flatMap((x, y) => Vector((x, y, 0.0), (x, y, MaxCasterHeight)))
+      footprint.flatMap((x, y) => Vector((x, y, 0.0), (x, y, topZ)))
     val (rightScale, rightOffset) = fit(points, Right)
     val (upScale, upOffset) = fit(points, Up)
 

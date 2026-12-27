@@ -97,9 +97,10 @@ object Minimap:
     mapWidth: Int,
     mapHeight: Int,
     camera: Camera,
+    maxGroundHeight: Double = 0.0,
   ): Camera =
     val (wx, wy) = screenToWorld(screenX, screenY, rect, mapWidth, mapHeight)
-    camera.copy(focusX = wx, focusY = wy).clampedToMap(mapWidth, mapHeight)
+    camera.copy(focusX = wx, focusY = wy).clampedToMap(mapWidth, mapHeight, maxGroundHeight)
   end jumpCameraTo
 
   /** Clips a convex world-space polygon (such as the camera's ground footprint) to the map rectangle. */

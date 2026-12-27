@@ -8,6 +8,12 @@ final class GlShadersSuite extends FunSuite:
     val shaders: Vector[String] = Vector(
       GlShaders.TerrainVert,
       GlShaders.TerrainFrag,
+      GlShaders.Terrain3dVert,
+      GlShaders.Terrain3dFrag,
+      GlShaders.Terrain3dShadowVert,
+      GlShaders.Terrain3dShadowFrag,
+      GlShaders.GroundSpriteVert,
+      GlShaders.GroundSpriteFrag,
       GlShaders.SpriteVert,
       GlShaders.SpriteFrag,
       GlShaders.FogVert,
@@ -22,9 +28,18 @@ final class GlShadersSuite extends FunSuite:
       assert(!src.contains("#include"), "includes are expanded")
 
     assert(GlShaders.SpriteFrag.contains("switch (shape)"))
-    // Explicit locations/bindings must match the constants GlBattlefieldRenderer passes to glProgramUniform*.
+    // Explicit locations/bindings must match the constants GlBattlefieldRenderer & GlTerrainRenderer pass.
     assert(GlShaders.TerrainVert.contains("layout(location = 0) uniform vec2 uMapSize"))
     assert(GlShaders.TerrainFrag.contains("layout(location = 0) uniform vec2 uMapSize"))
+    assert(GlShaders.Terrain3dFrag.contains("layout(location = 0) uniform vec2 uMapSize"))
+    assert(GlShaders.Terrain3dVert.contains("layout(location = 1) uniform mat4 uViewProj"))
+    assert(GlShaders.Terrain3dFrag.contains("layout(location = 2) uniform mat4 uLightViewProj"))
+    assert(GlShaders.Terrain3dFrag.contains("layout(location = 7) uniform float uGridStrength"))
+    assert(GlShaders.GroundSpriteVert.contains("layout(binding = 0) uniform sampler2D uHeightTex"))
+    assert(GlShaders.GroundSpriteVert.contains("layout(location = 2) uniform vec2 uHeightGridSize"))
+    assert(GlShaders.GroundSpriteFrag.contains("layout(binding = 1) uniform sampler2D uFogTex"))
+    assert(GlShaders.GroundSpriteFrag.contains("layout(location = 6) uniform int uFogEnabled"))
+    assert(GlShaders.GroundSpriteFrag.contains("switch (shape)"))
     assert(GlShaders.FogFrag.contains("layout(location = 0) uniform vec2 uMapSize"))
     assert(GlShaders.TerrainVert.contains("layout(location = 1) uniform mat4 uViewProj"))
     assert(GlShaders.SpriteVert.contains("layout(location = 1) uniform mat4 uViewProj"))
