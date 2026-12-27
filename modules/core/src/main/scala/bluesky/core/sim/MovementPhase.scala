@@ -18,27 +18,44 @@ final case class MovementShardResult(
   acquiredTargets: AcquiredTargets,
 )
 
-/** How the ground units of one player get around: the tiles their player believes to be blocked, and the flow fields
-  * around them by goal.
+/** How the ground units of one player get around: the tiles their player believes to be blocked, those held by
+  * units that hold their position, and the flow fields around both by goal.
   */
-final case class PlayerRoutes(blocked: BitSet, fields: Map[TileCoord, FlowField])
+final case class PlayerRoutes(blocked: BitSet, held: BitSet, fields: Map[TileCoord, FlowField]):
+  val avoided: BitSet = if held.isEmpty then blocked else blocked | held
+end PlayerRoutes
 
 /** Where units want to go, and the building that covers this tile as far as their player knows. */
 final case class RouteGoal(tile: TileCoord, building: Option[Footprint])
+
+/** Whose routes these are. Wide units (`radius > 0.5`) get routes of their own while any unit holds its position, as
+  * they do not fit through every gap that small ones fit through. `raw` is the player's id for all other routes.
+  */
+opaque type RouteKey = Int
+
+object RouteKey:
+  def apply(player: PlayerId, isWide: Boolean): RouteKey = if isWide then -1 - player.value else player.value
+  def fromRaw(raw: Int): RouteKey = raw
+
+  extension (key: RouteKey)
+    def raw: Int = key
+    def isWide: Boolean = key < 0
+    def player: PlayerId = PlayerId(if key < 0 then -1 - key else key)
+end RouteKey
 
 /** What it takes to get one player's routes: `cache` holds the flow fields computed so far, `misses` are the goals
   * without a valid one. `goals` must be in-bounds tiles sorted in `(y, x)` order (as produced by
   * `MovementPhase.collectGoals`) so their packed tile indices are ascending.
   */
 final case class RoutePlan(
-  rawPlayerId: Int,
+  key: RouteKey,
   goals: Vector[TileCoord],
   cache: FlowFieldCache,
   misses: Vector[RouteGoal],
 )
 
-/** A flow field to compute. All requests of one player share the `passable` mask. */
-final case class FlowFieldRequest(rawPlayerId: Int, goal: RouteGoal, passable: IArray[Boolean])
+/** A flow field to compute. All requests with the same key share the `passable` mask and `held` tiles. */
+final case class FlowFieldRequest(key: RouteKey, goal: RouteGoal, passable: IArray[Boolean], held: BitSet)
 
 /** Pure, shardable movement, flow-field steering, and local boids separation phase.
   *
@@ -63,6 +80,8 @@ object MovementPhase:
   private inline val ClearanceMarginDen = 16L
   private inline val CrampedSlackScaleNum = 1L
   private inline val CrampedSlackScaleDen = 2L
+  private inline val MakeWayPush = 6
+  private inline val MakeWaySidestep = 2
   private inline val ParityBitY = 2
 
   private val ArrivalThreshold: Fixed = Fixed.fromRatio(ArrivalThresholdNum, ArrivalThresholdDen)
@@ -72,6 +91,8 @@ object MovementPhase:
   private val WorkSpeedScale: Fixed = Fixed.fromRatio(WorkSpeedScaleNum, WorkSpeedScaleDen)
   private val SeparationMargin: Fixed = Fixed.fromRatio(SeparationMarginNum, SeparationMarginDen)
   private val ClearanceMargin: Fixed = Fixed.fromRatio(ClearanceMarginNum, ClearanceMarginDen)
+  private val MakeWayWeight: Fixed = Fixed.fromInt(MakeWayPush)
+  private val MakeWaySideWeight: Fixed = Fixed.fromInt(MakeWaySidestep)
   private val CrampedSlackScale: Fixed = Fixed.fromRatio(CrampedSlackScaleNum, CrampedSlackScaleDen)
   private val OverlapNudgeSouthEast: Vec2 = Vec2(Fixed.One, Fixed.Half).normalized
   private val OverlapNudgeNorthEast: Vec2 = Vec2(OverlapNudgeSouthEast.x, -OverlapNudgeSouthEast.y)
@@ -80,9 +101,12 @@ object MovementPhase:
   private val NegUnitX: Vec2 = -Vec2.UnitX
   private val NegUnitY: Vec2 = -Vec2.UnitY
 
-  /** Collects the distinct destination tiles of each player's moving ground units, in deterministic `(y, x)` order. */
+  /** Collects the distinct destination tiles of each player's moving ground units, by raw `RouteKey` and in
+    * deterministic `(y, x)` order.
+    */
   def collectGoals(state: GameState, rules: GameRules): IntMap[Vector[TileCoord]] =
     val goals: mutable.HashMap[Int, mutable.HashSet[TileCoord]] = mutable.HashMap.empty
+    val anyHolding: Boolean = HoldingUnits.anyIn(state)
 
     state.orders.foreach: (rawId, queue) =>
       val targetOpt: Option[Vec2] = queue.current.flatMap: order =>
@@ -110,10 +134,15 @@ object MovementPhase:
           val isMovingGround: Boolean =
             base.spec.moveSpeed.isPositive && base.spec.layer == MovementLayer.Ground
           if isMovingGround then
-            goals.getOrElseUpdate(base.owner.value, mutable.HashSet.empty) += rules.map.worldToTile(target)
+            goals.getOrElseUpdate(routeKeyOf(base, anyHolding).raw, mutable.HashSet.empty) +=
+              rules.map.worldToTile(target)
 
     IntMap.from(goals.view.mapValues(_.toVector.sortBy(c => (c.y, c.x))))
   end collectGoals
+
+  private def routeKeyOf(base: EntityBase, anyHolding: Boolean): RouteKey =
+    RouteKey(base.owner, isWide = anyHolding && base.transform.radius > Fixed.Half)
+  end routeKeyOf
 
   /** Looks up each player's goals among the cached flow fields that avoid exactly the tiles the player knows of, and
     * lead to the building that the player knows of at the goal. Each player's `goals` must be in-bounds tiles sorted
@@ -122,11 +151,14 @@ object MovementPhase:
   def planRoutes(goals: IntMap[Vector[TileCoord]], state: GameState, rules: GameRules): Vector[RoutePlan] =
     val map: StaticMap = rules.map
     goals.iterator
-      .map: (rawPlayerId, playerGoals) =>
-        val player: PlayerId = PlayerId(rawPlayerId)
+      .map: (rawKey, playerGoals) =>
+        val key: RouteKey = RouteKey.fromRaw(rawKey)
+        val player: PlayerId = key.player
         val blocked: BitSet = PlayerKnowledge.blockedTiles(state, map, player)
         val cache: FlowFieldCache =
-          state.flowFieldCaches.getOrElse(rawPlayerId, FlowFieldCache.Empty).forBlocked(blocked)
+          state.flowFieldCaches
+            .getOrElse(rawKey, FlowFieldCache.Empty)
+            .forTiles(blocked, PlayerKnowledge.heldTiles(state, map, player, key.isWide))
         val covered: Vector[TileCoord] = playerGoals.filter(goal => blocked.contains(map.indexOf(goal.x, goal.y)))
         val footprints: Map[TileCoord, Footprint] = PlayerKnowledge.footprintsAt(state, player, covered)
         val misses: Vector[RouteGoal] =
@@ -134,7 +166,7 @@ object MovementPhase:
             .map(tile => RouteGoal(tile, footprints.get(tile)))
             .filterNot: goal =>
               cache.get(map.indexOf(goal.tile.x, goal.tile.y)).exists(_.building == goal.building)
-        RoutePlan(rawPlayerId, playerGoals, cache, misses)
+        RoutePlan(key, playerGoals, cache, misses)
       .toVector
   end planRoutes
 
@@ -144,12 +176,13 @@ object MovementPhase:
       .filter(_.misses.nonEmpty)
       .flatMap: plan =>
         val passable: IArray[Boolean] = FlowField.buildPassabilityMask(rules.map, plan.cache.blocked)
-        plan.misses.map(goal => FlowFieldRequest(plan.rawPlayerId, goal, passable))
+        plan.misses.map(goal => FlowFieldRequest(plan.key, goal, passable, plan.cache.held))
   end flowFieldRequests
 
   def computeFlowField(request: FlowFieldRequest, rules: GameRules): (Int, FlowField) =
     val goal: RouteGoal = request.goal
-    request.rawPlayerId -> FlowField.computeWithMask(rules.map, request.passable, goal.tile, goal.building)
+    request.key.raw ->
+      FlowField.computeWithMask(rules.map, request.passable, request.held, goal.tile, goal.building)
   end computeFlowField
 
   /** Combines cached and newly `computed` flow fields into routes, with the updated caches if there are any changes.
@@ -164,14 +197,14 @@ object MovementPhase:
     val map: StaticMap = rules.map
     val computedByPlayer: Map[Int, Vector[FlowField]] = computed.groupMap(_._1)(_._2)
     val caches: Vector[(Int, FlowFieldCache)] = plans.map: plan =>
-      val added: Vector[FlowField] = computedByPlayer.getOrElse(plan.rawPlayerId, Vector.empty)
+      val added: Vector[FlowField] = computedByPlayer.getOrElse(plan.key.raw, Vector.empty)
       val cache: FlowFieldCache =
         if added.isEmpty then plan.cache
         else
           val goalKeys: SortedVector[Int] =
             SortedVector.fromSorted(plan.goals.map(goal => map.indexOf(goal.x, goal.y)))
           plan.cache.putAll(state.tick.value, added, goalKeys, map)
-      plan.rawPlayerId -> cache
+      plan.key.raw -> cache
     val routes: Vector[(Int, PlayerRoutes)] =
       plans
         .zip(caches)
@@ -179,7 +212,7 @@ object MovementPhase:
           val cache: FlowFieldCache = entry._2
           val fields: Map[TileCoord, FlowField] =
             plan.goals.flatMap(goal => cache.get(map.indexOf(goal.x, goal.y)).map(goal -> _)).toMap
-          plan.rawPlayerId -> PlayerRoutes(cache.blocked, fields)
+          plan.key.raw -> PlayerRoutes(cache.blocked, cache.held, fields)
     (IntMap.from(routes), Option.when(computed.nonEmpty)(state.flowFieldCaches ++ caches))
   end finishRoutes
 
@@ -223,6 +256,8 @@ object MovementPhase:
     private val acquiredAttackers: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
     private val acquiredEnemyIds: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
     private val parkedCrowds: ParkedCrowds = ParkedCrowds(state)
+    private val holdingUnits: HoldingUnits = HoldingUnits(state)
+    private val anyHolding: Boolean = HoldingUnits.anyIn(state)
 
     def stepEntity(rawId: Int): Unit =
       state.entities.get(rawId) match
@@ -279,6 +314,8 @@ object MovementPhase:
                   idleSeparate(rawId, base)
         case _ => ()
     end stepEntity
+
+    private def routesOf(base: EntityBase): Option[PlayerRoutes] = routes.get(routeKeyOf(base, anyHolding).raw)
 
     def result(): MovementShardResult =
       MovementShardResult(
@@ -348,18 +385,18 @@ object MovementPhase:
     end stepToWaypoint
 
     /** True when a unit is at `target`, or as close to it as it gets: the target may be in a wall or water, too close
-      * to a wall for a unit of this size, or taken by a crowd of the player's own units.
+      * to a wall for a unit of this size, taken by a crowd of the player's own units, or behind a line of
+      * units that hold their position.
       */
     private def hasArrived(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Boolean =
-      if toTargetDistSq <= ArrivalThresholdSq then true
+      if toTargetDistSq <= ArrivalThresholdSq || isStoppedByHoldingUnits(rawId, base, target) then true
       else
         val goalTile: TileCoord = rules.map.worldToTile(target)
         val isGround: Boolean = base.spec.layer == MovementLayer.Ground
         // `EconomyPhase` decides when a harvesting worker has arrived.
         val isHarvesting: Boolean = state.harvesters.contains(rawId)
         if isGround && !rules.map.isWalkable(goalTile) then
-          routes
-            .get(base.owner.value)
+          routesOf(base)
             .flatMap(_.fields.get(goalTile))
             .exists: field =>
               val tile: TileCoord = rules.map.worldToTile(base.transform.position)
@@ -378,12 +415,29 @@ object MovementPhase:
             member.transform.position.distanceSquaredTo(target) <= (member.transform.radius + slack).squared
     end hasArrived
 
+    /** Whether units that hold their position leave no way to `target`, and the unit has reached them, or the crowd
+      * that has already stopped in front of them.
+      */
+    private def isStoppedByHoldingUnits(rawId: Int, base: EntityBase, target: Vec2): Boolean =
+      base.spec.layer == MovementLayer.Ground && !state.harvesters.contains(rawId) &&
+        routesOf(base)
+          .filter(_.held.nonEmpty)
+          .flatMap(_.fields.get(rules.map.worldToTile(target)))
+          .filter(_.isCutOff(rules.map.worldToTile(base.transform.position)))
+          .exists: field =>
+            def isAtLine(unit: EntityBase): Boolean =
+              field.isAtHeldTile(rules.map.worldToTile(unit.transform.position)) && holdingUnits.isNextTo(unit)
+            end isAtLine
+            isAtLine(base) || parkedCrowds.hasJoined(rawId, base, target, Fixed.Zero)(isAtLine)
+    end isStoppedByHoldingUnits
+
     /** Whether a unit has room at `target`, as far as its player knows. */
     private def fitsAt(base: EntityBase, target: Vec2): Boolean =
       val radius: Fixed = base.transform.radius
       rules.map.clampToBounds(target, radius) == target &&
       (base.spec.layer != MovementLayer.Ground ||
-        canOccupy(target, radius, rules.map, routes.get(base.owner.value).fold(BitSet.empty)(_.blocked)))
+        canOccupy(target, radius, rules.map, routesOf(base).fold(BitSet.empty)(_.blocked)) &&
+        !holdingUnits.isTaken(base, target))
     end fitsAt
 
     private def moveToward(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Unit =
@@ -405,7 +459,7 @@ object MovementPhase:
             base.transform.radius,
             spec.layer,
             rules.map,
-            routes.get(base.owner.value),
+            routesOf(base),
           )
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
@@ -425,8 +479,7 @@ object MovementPhase:
       val tile: TileCoord = rules.map.worldToTile(pos)
       val goalTile: TileCoord = rules.map.worldToTile(site.center)
       val hasRoute: Boolean =
-        tile == goalTile || routes
-          .get(base.owner.value)
+        tile == goalTile || routesOf(base)
           .flatMap(_.fields.get(goalTile))
           .exists(_.nextTileFrom(tile).isDefined)
       if hasRoute then Some(site.center)
@@ -458,15 +511,18 @@ object MovementPhase:
     end idleSeparate
 
     private def applyStep(rawId: Int, base: EntityBase, stepVec: Vec2): Unit =
-      val movedPos: Vec2 =
+      val move: Vec2 => Vec2 =
         resolveMove(
           base.transform.position,
-          stepVec,
+          _,
           base.transform.radius,
           base.spec.layer,
           rules.map,
           state.dynamicBlocked,
         )
+      // Like in SC2, harvesting workers pass through everybody.
+      val isStoppable: Boolean = base.spec.layer == MovementLayer.Ground && !state.harvesters.contains(rawId)
+      val movedPos: Vec2 = if isStoppable then holdingUnits.stepAround(base, stepVec)(move) else move(stepVec)
       val actualVel: Vec2 = movedPos - base.transform.position
       if !actualVel.isZero then
         transformUpdates += (rawId -> base.transform.copy(position = movedPos))
@@ -548,7 +604,7 @@ object MovementPhase:
               known <- routes
               field <- known.fields.get(goalTile)
               nextTile <- field.nextTileFrom(currentTile)
-            yield adjustedTileCenter(nextTile, radius, map, known.blocked)
+            yield adjustedTileCenter(nextTile, radius, map, known.avoided)
           (waypoint.getOrElse(target) - pos).normalized
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
@@ -637,6 +693,11 @@ object MovementPhase:
       else Vec2(base.x + shiftX, base.y + shiftY)
   end adjustedTileCenter
 
+  /** Sum of the pushes away from all units and buildings that overlap this unit.
+    *
+    * A unit on its way ignores the parked units of its own player, which make way for it instead. If both pushed each
+    * other, the pushes of a crowd would turn it to and fro at every step.
+    */
   private def computeSeparation(
     selfId: Int,
     selfBase: EntityBase,
@@ -647,6 +708,7 @@ object MovementPhase:
     val selfPos: Vec2 = selfBase.transform.position
     val selfRadius: Fixed = selfBase.transform.radius
     val queryRadius: Fixed = selfRadius + SeparationMargin
+    val isSelfParked: Boolean = ParkedCrowds.isParked(selfId, selfBase, state)
 
     var forceX: Fixed = Fixed.Zero
     var forceY: Fixed = Fixed.Zero
@@ -659,7 +721,10 @@ object MovementPhase:
             !otherBase.spec.isResource &&
               !(ignoreBuildings && otherBase.spec.isBuilding) &&
               otherBase.spec.layer == selfLayer
-          if sameLayer then
+          val isOneParked: Boolean =
+            sameLayer && otherBase.owner == selfBase.owner && otherBase.spec.moveSpeed.isPositive &&
+              ParkedCrowds.isParked(otherId, otherBase, state) != isSelfParked
+          if sameLayer && (isSelfParked || !isOneParked) then
             if distSq.isZero then
               // Also true for units up to 255 raw units apart on each axis, whose squared distance rounds to 0.
               val pushDir: Vec2 = deterministicOverlapNudge(selfId, otherId)
@@ -670,11 +735,29 @@ object MovementPhase:
               val diffY: Fixed = selfPos.y - otherBase.transform.position.y
               val dist: Fixed = distSq.sqrt
               val overlapRatio: Fixed = (minDist - dist) / minDist
-              forceX = forceX + ((diffX / dist) * overlapRatio)
-              forceY = forceY + ((diffY / dist) * overlapRatio)
+              if isOneParked then
+                val course: Vec2 = state.velocities.getOrElse(otherId, Vec2.Zero).normalized
+                val push: Vec2 = makeWayDirection(Vec2(diffX / dist, diffY / dist), course) * MakeWayWeight
+                forceX = forceX + (push.x * overlapRatio)
+                forceY = forceY + (push.y * overlapRatio)
+              else
+                forceX = forceX + ((diffX / dist) * overlapRatio)
+                forceY = forceY + ((diffY / dist) * overlapRatio)
 
     Vec2(forceX, forceY)
   end computeSeparation
+
+  /** Which way a parked unit steps to make way for one that is headed along `course`. `away` leads straight away from
+    * that unit. In front of it this would mean running ahead of it, so the parked unit mostly steps to the side.
+    */
+  private def makeWayDirection(away: Vec2, course: Vec2): Vec2 =
+    val ahead: Fixed = away.dot(course)
+    if !ahead.isPositive then away
+    else
+      val aside: Vec2 = (away - (course * ahead)).normalized
+      val side: Vec2 = if aside.isZero then Vec2(-course.y, course.x) else aside
+      (away + (side * MakeWaySideWeight)).normalized
+  end makeWayDirection
 
   /** Which way to push a unit away from another one that is on the same spot, or too close to tell the direction.
     *

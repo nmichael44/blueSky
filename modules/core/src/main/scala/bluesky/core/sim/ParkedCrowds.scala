@@ -76,11 +76,8 @@ private[sim] final class ParkedCrowds(state: GameState):
       visit(otherId, other)
   end foreachTouching
 
-  /** A unit that has nowhere to go. A worker that is harvesting has no order at times, but is not parked. */
   private def isParked(rawId: Int, base: EntityBase, owner: PlayerId, layer: MovementLayer): Boolean =
-    base.owner == owner && base.spec.layer == layer && base.spec.moveSpeed.isPositive &&
-      !state.harvesters.contains(rawId) &&
-      state.orders.get(rawId).flatMap(_.current).forall(_.tag == UnitOrder.HoldPositionTag)
+    base.owner == owner && base.spec.layer == layer && ParkedCrowds.isParked(rawId, base, state)
   end isParked
 
 end ParkedCrowds
@@ -100,6 +97,14 @@ private[sim] object ParkedCrowds:
   private val CrowdSpreadSq: Fixed = Fixed.fromInt(CrowdSpread * CrowdSpread)
   private val StuckSpreadSq: Fixed = Fixed.fromInt(StuckSpread * StuckSpread)
   private val StuckProgress: Fixed = Fixed.fromRatio(StuckProgressNum, StuckProgressDen)
+
+  /** A unit that has nowhere to go: it has no order, or holds its position. A worker that is harvesting has no order at
+    * times, but is not parked.
+    */
+  def isParked(rawId: Int, base: EntityBase, state: GameState): Boolean =
+    base.spec.moveSpeed.isPositive && !state.harvesters.contains(rawId) &&
+      state.orders.get(rawId).flatMap(_.current).forall(_.tag == UnitOrder.HoldPositionTag)
+  end isParked
 
   /** `radiusSqSum` adds up the squared radius of all members, as a measure of the ground they cover. */
   private final case class Crowd(members: Vector[EntityBase], radiusSqSum: Fixed)

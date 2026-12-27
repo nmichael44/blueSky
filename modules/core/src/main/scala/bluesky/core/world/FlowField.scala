@@ -38,6 +38,18 @@ final class FlowField private (
     Fixed.fromRatio(distanceAt(coord).toLong, OrthogonalCost.toLong)
   end tilesToGoal
 
+  /** Whether the only ways from `coord` lead across held tiles. */
+  def isCutOff(coord: TileCoord): Boolean =
+    val distance: Int = distanceAt(coord)
+    distance >= HeldTileCost && distance != UnreachableCost
+  end isCutOff
+
+  /** Whether the way from `coord` leads across a held tile within the next two steps. */
+  def isAtHeldTile(coord: TileCoord): Boolean =
+    isCutOff(coord) && nextTileFrom(coord).exists: next =>
+      distanceAt(coord) - distanceAt(nextTileFrom(next).getOrElse(next)) >= HeldTileCost
+  end isAtHeldTile
+
   def directionAt(coord: TileCoord): Vec2 =
     if inBounds(coord) then NeighborVec(dirIndices(indexOf(coord))) else Vec2.Zero
   end directionAt
@@ -91,6 +103,8 @@ object FlowField:
   private inline val OrthogonalCost = 10
   private inline val DiagonalCost = 14
   private inline val GoalCost = 0
+  // Much more than the longest way on any map, so held tiles are only crossed when there is no way around them.
+  private inline val HeldTileCost = 100000
   private inline val UnreachableCost = Int.MaxValue
   private inline val InvSqrt2Raw = 46341L // round(65536 / sqrt(2))
 
@@ -142,16 +156,19 @@ object FlowField:
     dynamicBlocked: BitSet,
     goal: TileCoord,
   ): FlowField =
-    computeWithMask(map, buildPassabilityMask(map, dynamicBlocked), goal, None)
+    computeWithMask(map, buildPassabilityMask(map, dynamicBlocked), BitSet.empty, goal, None)
   end compute
 
   /** Computes a deterministic flow field using a precomputed passability mask (zero `BitSet` lookups in BFS).
     *
     * `building` is the one that covers `goal`, if any. The flow field then leads to the nearest of its four sides.
+    *
+    * Units stand on the `held` tiles. The flow field leads around them, or across them where there is no other way.
     */
   def computeWithMask(
     map: StaticMap,
     passable: IArray[Boolean],
+    held: BitSet,
     goal: TileCoord,
     building: Option[Footprint],
   ): FlowField =
@@ -166,6 +183,7 @@ object FlowField:
     if NoDirection != 0 then Arrays.fill(dirIdx, NoDirection.toByte)
 
     if map.inBounds(goal) then
+      val hasHeld: Boolean = held.nonEmpty
       val lastX: Int = width - 1
       val lastY: Int = height - 1
       val queueCap: Int = totalTiles + 1
@@ -186,6 +204,11 @@ object FlowField:
         else tail
       end relaxNeighbor
 
+      // Two units that stand diagonally to each other leave no room to pass between them.
+      def diagonalCost(sideA: Int, sideB: Int): Int =
+        if hasHeld && (held.contains(sideA) || held.contains(sideB)) then DiagonalCost + HeldTileCost else DiagonalCost
+      end diagonalCost
+
       var head: Int = 0
       var tail: Int = enqueueSeeds(map, passable, goal, building, dist, queue)
       while head != tail do
@@ -196,9 +219,11 @@ object FlowField:
 
         val cy: Int = currentIdx / width
         val cx: Int = currentIdx - cy * width
-        val currentDist: Int = dist(currentIdx)
+        // This is the cost of getting here from a neighbor. The goal itself may be held without being out of reach.
+        val currentDist: Int =
+          if hasHeld && dist(currentIdx) != GoalCost && held.contains(currentIdx) then dist(currentIdx) + HeldTileCost
+          else dist(currentIdx)
         val orthoDist: Int = currentDist + OrthogonalCost
-        val diagDist: Int = currentDist + DiagonalCost
 
         val nIdxN: Int = currentIdx - width
         val nIdxE: Int = currentIdx + 1
@@ -215,10 +240,14 @@ object FlowField:
         if passE then tail = relaxNeighbor(nIdxE, orthoDist, DirWest, tail)
         if passS then tail = relaxNeighbor(nIdxS, orthoDist, DirNorth, tail)
         if passW then tail = relaxNeighbor(nIdxW, orthoDist, DirEast, tail)
-        if passE && passN && passable(nIdxN + 1) then tail = relaxNeighbor(nIdxN + 1, diagDist, DirSouthWest, tail)
-        if passE && passS && passable(nIdxS + 1) then tail = relaxNeighbor(nIdxS + 1, diagDist, DirNorthWest, tail)
-        if passW && passS && passable(nIdxS - 1) then tail = relaxNeighbor(nIdxS - 1, diagDist, DirNorthEast, tail)
-        if passW && passN && passable(nIdxN - 1) then tail = relaxNeighbor(nIdxN - 1, diagDist, DirSouthEast, tail)
+        if passE && passN && passable(nIdxN + 1) then
+          tail = relaxNeighbor(nIdxN + 1, currentDist + diagonalCost(nIdxN, nIdxE), DirSouthWest, tail)
+        if passE && passS && passable(nIdxS + 1) then
+          tail = relaxNeighbor(nIdxS + 1, currentDist + diagonalCost(nIdxS, nIdxE), DirNorthWest, tail)
+        if passW && passS && passable(nIdxS - 1) then
+          tail = relaxNeighbor(nIdxS - 1, currentDist + diagonalCost(nIdxS, nIdxW), DirNorthEast, tail)
+        if passW && passN && passable(nIdxN - 1) then
+          tail = relaxNeighbor(nIdxN - 1, currentDist + diagonalCost(nIdxN, nIdxW), DirSouthEast, tail)
 
     FlowField(
       width = width,

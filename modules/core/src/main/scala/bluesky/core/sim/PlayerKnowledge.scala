@@ -13,12 +13,40 @@ import scala.collection.mutable
   * whether a remembered one still stands. Units find their way by it for the same reason (`MovementPhase`).
   */
 object PlayerKnowledge:
+  private inline val SmallUnitRadiusNum = 3L
+  private inline val SmallUnitRadiusDen = 8L
+  private inline val WideUnitRadiusNum = 3L
+  private inline val WideUnitRadiusDen = 4L
+
+  private val SmallUnitRadius: Fixed = Fixed.fromRatio(SmallUnitRadiusNum, SmallUnitRadiusDen)
+  private val WideUnitRadius: Fixed = Fixed.fromRatio(WideUnitRadiusNum, WideUnitRadiusDen)
+
   /** The tiles under the buildings that `player` knows of. */
   def blockedTiles(state: GameState, map: StaticMap, player: PlayerId): BitSet =
     val blocked: mutable.BitSet = new mutable.BitSet(map.width * map.height)
     knownBuildings(state, player).foreach(foreachTile(_, map)(blocked += _))
     BitSet.fromBitMaskNoCopy(blocked.toBitMask)
   end blockedTiles
+
+  /** The tiles on which the ground units that hold their position, as far as `player` knows, leave no room for others.
+    * Wide units (`radius > 0.5`) need more room than small ones.
+    */
+  def heldTiles(state: GameState, map: StaticMap, player: PlayerId, isForWide: Boolean): BitSet =
+    val roomNeeded: Fixed = if isForWide then WideUnitRadius else SmallUnitRadius
+    var held: BitSet = BitSet.empty
+    state.orders.foreach: (rawId, queue) =>
+      if queue.current.exists(_.tag == UnitOrder.HoldPositionTag) then
+        state.entities.get(rawId).foreach: base =>
+          if HoldingUnits.isHolding(rawId, base, state) && HoldingUnits.isKnownTo(player, base, state) then
+            val at: Vec2 = base.transform.position
+            val reach: Fixed = base.transform.radius + roomNeeded
+            for
+              y <- (at.y - reach).floorInt to (at.y + reach).floorInt
+              x <- (at.x - reach).floorInt to (at.x + reach).floorInt
+              if map.inBounds(x, y) && map.tileCenter(TileCoord(x, y)).distanceSquaredTo(at) < reach.squared
+            do held += map.indexOf(x, y)
+    held
+  end heldTiles
 
   /** For each of `tiles` that a building covers as far as `player` knows, the footprint of that building. */
   def footprintsAt(state: GameState, player: PlayerId, tiles: Vector[TileCoord]): Map[TileCoord, Footprint] =
