@@ -203,7 +203,8 @@ object TerrainMesh:
         val talus: Float = computeProximity(gx, gy, gw, gh, solidCliffMask, TalusRadiusSub)
         val ao: Float = computeVertexAo(gx, gy, gw, gh, rawH)
         val shore: Float =
-          if map.hasWater then computeProximity(gx, gy, gw, gh, waterMask, ShoreRadiusSub) else 0.0f
+          if map.hasWater && !solidCliffMask(vi) then computeProximity(gx, gy, gw, gh, waterMask, ShoreRadiusSub)
+          else 0.0f
         val citadel: Float =
           if hasCitadels && (weights(vi * 4 + 1) > 0.25f || (weights(vi * 4 + 2) > 0.0f && rawH(vi) > 0.5f)) &&
             mainBasePositions.exists((bx, by) =>

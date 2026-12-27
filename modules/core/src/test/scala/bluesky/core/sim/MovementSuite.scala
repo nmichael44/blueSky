@@ -571,4 +571,50 @@ final class MovementSuite extends FunSuite:
     GameRules.fromSpecs(Seq(spec(Fixed.Zero, MovementLayer.Ground)))
     GameRules.fromSpecs(Seq(spec(Fixed.fromInt(3), MovementLayer.Air)))
 
+  test("ground unit ordered deep into water reaches shore and runs queued orders while air flies over water"):
+    val bayMap: StaticMap = StaticMap.fromBuilder(24, 24): (x, y) =>
+      if x >= 12 && y <= 11 then Tile.Water
+      else if x == 9 && y <= 15 then Tile.Wall
+      else Tile.Open
+    val bayRules: GameRules = GameRules.fromSpecs(rules.unitSpecs.values.toSeq, bayMap)
+    val groundStart: Vec2 = Vec2.fromInts(3, 3)
+    val airStart: Vec2 = Vec2.fromInts(3, 5)
+    val deepWater: Vec2 = Vec2.fromInts(20, 2) // 9 tiles offshore
+    val followUp: Vec2 = Vec2.fromInts(12, 16) // queued walkable point south of the bay
+    val groundId: EntityId = EntityId.First
+    val airId: EntityId = groundId.next
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(groundKind, groundStart)),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(airKind, airStart)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(groundId, airId), UnitOrder.MoveTo(deepWater), queued = false),
+        ),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(groundId), UnitOrder.MoveTo(followUp), queued = true),
+        ),
+      ),
+    )
+
+    val (finalState, _) = Simulation.runScript(freshState, bayRules, script, 320L)
+    val groundPos: Vec2 = finalState.entityOf(groundId).get.transform.position
+    val airPos: Vec2 = finalState.entityOf(airId).get.transform.position
+
+    assert(
+      groundPos.distanceTo(followUp) <= Fixed.fromInt(ArrivalTolerance),
+      s"Ground unit should complete shore snap and reach queued $followUp, got $groundPos",
+    )
+    assertEquals(finalState.orders.get(groundId.value), Some(OrderQueue.Empty))
+    assert(
+      airPos.distanceTo(deepWater) <= Fixed.fromInt(ArrivalTolerance),
+      s"Air unit should fly straight to $deepWater over water, got $airPos",
+    )
+
 end MovementSuite

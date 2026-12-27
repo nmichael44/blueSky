@@ -27,9 +27,9 @@ final class ProjectileArcCache:
   ): (Double, Double, Double, Double) =
     val origin: LaunchOrigin = launches.getOrElseUpdate(
       rawId,
-      LaunchOrigin(sx, sy, terrain.heightAt(sx, sy) + BaseFlightHeight),
+      LaunchOrigin(sx, sy, terrain.surfaceHeightAt(sx, sy) + BaseFlightHeight),
     )
-    val targetZ: Double = terrain.heightAt(tx, ty) + BaseFlightHeight
+    val targetZ: Double = terrain.surfaceHeightAt(tx, ty) + BaseFlightHeight
     val totalDist: Double = math.hypot(tx - origin.x, ty - origin.y)
     val arcPeak: Double = math.min(MaxArcBoost, totalDist * ArcBoostPerTile)
 

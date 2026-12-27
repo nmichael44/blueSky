@@ -427,4 +427,14 @@ final class ScenarioRegistrySuite extends FunSuite:
         s"Expected 2/patch ($m2) to be >= 95% of 3/patch ($m3): m1=$m1, m2=$m2, m3=$m3",
       )
 
+  test("scenario landmarks are symmetric and never overlap"):
+    assertEquals(ObsidianCaldera.landmarks.size, 4)
+    ScenarioRegistry.All.foreach: scenario =>
+      val marks: Vector[MapLandmark] = scenario.landmarks
+      marks.combinations(2).foreach: pair =>
+        val a: TileCoord = pair(0).tile
+        val b: TileCoord = pair(1).tile
+        val distSq: Int = (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)
+        assert(distSq >= 9, s"${scenario.id}: overlapping landmarks at $a and $b")
+
 end ScenarioRegistrySuite

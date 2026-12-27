@@ -49,7 +49,6 @@ object ObsidianCaldera extends Scenario:
   private val P1Landmarks: Vector[MapLandmark] = Vector(
     MapLandmark(TileCoord(13, 14), LandmarkKind.Monolith),
     MapLandmark(TileCoord(78, 56), LandmarkKind.Monolith),
-    MapLandmark(TileCoord(146, 146), LandmarkKind.Monolith),
   )
 
   override val id: String = ScenarioId

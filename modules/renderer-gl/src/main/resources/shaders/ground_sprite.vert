@@ -15,6 +15,7 @@ flat out vec2 vHalfSize;
 out vec2 vWorldXY;
 
 const float GroundDecalLift = 0.055;
+const float WaterLevel = -0.22;
 
 void main() {
   vLocal = aUnitPos;
@@ -29,6 +30,6 @@ void main() {
   vec2 worldXY = aRect.xy + rotated;
   vWorldXY = worldXY;
   vec2 uv = (worldXY * 2.0 + 0.5) / uHeightGridSize;
-  float groundZ = texture(uHeightTex, uv).r;
+  float groundZ = max(WaterLevel, texture(uHeightTex, uv).r);
   gl_Position = uViewProj * vec4(worldXY, groundZ + GroundDecalLift, 1.0);
 }

@@ -84,7 +84,6 @@ object FlowField:
   private inline val DiagonalCost = 14
   private inline val GoalCost = 0
   private inline val UnreachableCost = Int.MaxValue
-  private inline val MaxGoalSeedRing = 3
   private inline val InvSqrt2Raw = 46341L // round(65536 / sqrt(2))
 
   // Positions in the neighbor tables below. None of them, `NoDirection` included, may contain `QueuedFlag`.
@@ -267,15 +266,21 @@ object FlowField:
       enqueueSeed(goal.x, goal.y)
     else
       building.foreach(enqueueSides)
-      // Not a building (e.g. a cliff), or one without a free side: seed from the nearest passable ring around `goal`.
+      // Not a building (e.g. a cliff or wide water body), or one with no free side: find the nearest passable ring.
+      val maxRing: Int =
+        math.max(math.max(goal.x, map.width - 1 - goal.x), math.max(goal.y, map.height - 1 - goal.y))
       var ring: Int = 1
-      while count == 0 && ring <= MaxGoalSeedRing do
-        var dy: Int = -ring
-        while dy <= ring do
+      while count == 0 && ring <= maxRing do
+        val dyMin: Int = math.max(-ring, -goal.y)
+        val dyMax: Int = math.min(ring, map.height - 1 - goal.y)
+        val dxMin: Int = math.max(-ring, -goal.x)
+        val dxMax: Int = math.min(ring, map.width - 1 - goal.x)
+        var dy: Int = dyMin
+        while dy <= dyMax do
           val y: Int = goal.y + dy
           val isWholeRow: Boolean = math.abs(dy) == ring
-          var dx: Int = -ring
-          while dx <= ring do
+          var dx: Int = dxMin
+          while dx <= dxMax do
             if isWholeRow || math.abs(dx) == ring then enqueueSeed(goal.x + dx, y)
             dx += 1
           dy += 1

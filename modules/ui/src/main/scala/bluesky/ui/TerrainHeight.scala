@@ -75,17 +75,23 @@ final class TerrainHeight private (
       else h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11)
   end heightAt
 
-  /** Smoothed terrain reference height for flying units so they glide smoothly over cliffs without dipping. */
+  /** Visible surface height in world tiles at `(wx, wy)` (clamped at `WaterLevel` over sunken water/lava basins). */
+  def surfaceHeightAt(wx: Double, wy: Double): Double =
+    math.max(WaterLevel, heightAt(wx, wy))
+  end surfaceHeightAt
+
+  /** Smoothed terrain reference height for flying units so they glide smoothly over cliffs without dipping in water. */
   def airFloorAt(wx: Double, wy: Double): Double =
     if isFlat then 0.0
     else
-      val center: Double = heightAt(wx, wy)
+      def floorAt(px: Double, py: Double): Double = math.max(0.0, heightAt(px, py))
+      val center: Double = floorAt(wx, wy)
       val avg: Double = (
         center +
-          heightAt(wx + AirSampleRadius, wy) +
-          heightAt(wx - AirSampleRadius, wy) +
-          heightAt(wx, wy + AirSampleRadius) +
-          heightAt(wx, wy - AirSampleRadius)
+          floorAt(wx + AirSampleRadius, wy) +
+          floorAt(wx - AirSampleRadius, wy) +
+          floorAt(wx, wy + AirSampleRadius) +
+          floorAt(wx, wy - AirSampleRadius)
       ) * 0.2
       math.max(center, avg)
   end airFloorAt
@@ -105,9 +111,8 @@ final class TerrainHeight private (
     else
       val floorZ: Double = math.min(0.0, math.max(WaterLevel, minHeight))
       val tTop: Double = math.max(0.0, (maxHeight - oz) / safeDz)
-      val tEnd: Double = math.max(tTop, (floorZ - oz) / safeDz)
-      def pickSurfaceAt(rx: Double, ry: Double): Double = math.max(WaterLevel, heightAt(rx, ry))
-      if oz + tTop * safeDz <= pickSurfaceAt(ox + tTop * dx, oy + tTop * dy) then
+      val tEnd: Double = math.max(tTop, (floorZ - RayFloorEpsilon - oz) / safeDz)
+      if oz + tTop * safeDz <= surfaceHeightAt(ox + tTop * dx, oy + tTop * dy) then
         (ox + tTop * dx, oy + tTop * dy)
       else
         val horizSpeed: Double = math.hypot(dx, dy)
@@ -122,7 +127,7 @@ final class TerrainHeight private (
           val rx: Double = ox + currT * dx
           val ry: Double = oy + currT * dy
           val rz: Double = oz + currT * safeDz
-          if rz <= pickSurfaceAt(rx, ry) then hit = true
+          if rz <= surfaceHeightAt(rx, ry) then hit = true
           else
             prevT = currT
             currT = math.min(tEnd, currT + dt)
@@ -134,7 +139,7 @@ final class TerrainHeight private (
           var iter: Int = 0
           while iter < BinaryRefineSteps do
             val mid: Double = (lo + hi) * 0.5
-            if oz + mid * safeDz <= pickSurfaceAt(ox + mid * dx, oy + mid * dy) then hi = mid
+            if oz + mid * safeDz <= surfaceHeightAt(ox + mid * dx, oy + mid * dy) then hi = mid
             else lo = mid
             iter += 1
           val bestT: Double = (lo + hi) * 0.5
@@ -159,6 +164,7 @@ object TerrainHeight:
   private inline val RayStepTiles = 0.22
   private inline val MinRaySteps = 8.0
   private inline val MinRayParamStep = 1e-4
+  private inline val RayFloorEpsilon = 1e-3
   private inline val BinaryRefineSteps = 12
   private inline val LowMargin = 0.12
   private inline val SingleTileCliffShare = 0.66

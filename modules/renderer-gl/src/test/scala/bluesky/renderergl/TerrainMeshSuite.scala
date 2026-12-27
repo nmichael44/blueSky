@@ -66,6 +66,18 @@ final class TerrainMeshSuite extends FunSuite:
       val mesh: TerrainMesh = TerrainMesh.build(map, terrain, scenario.theme, basePos, scenario.landmarks)
       assert(mesh.propVertexCount > 0, s"Expected 3D props on ${scenario.id}")
 
+      // No terrain vertex may ever match the shader's prop predicate (wCliff > 0.99 && metaZ >= 0.9)
+      var tv: Int = 0
+      while tv < mesh.terrainVertexCount do
+        val off: Int = tv * TerrainMesh.FloatsPerVertex
+        val wCliff: Float = mesh.vertices(off + 9)
+        val metaZ: Float = mesh.vertices(off + 12)
+        assert(
+          !(wCliff > 0.99f && metaZ >= 0.9f),
+          s"${scenario.id}: terrain vertex $tv matches prop check (wCliff=$wCliff, metaZ=$metaZ)",
+        )
+        tv += 1
+
       // Verify every boulder, tree, spire, and landmark vertex lies strictly inside a solid non-water Blocked tile
       var pv: Int = mesh.terrainVertexCount
       while pv < mesh.totalVertexCount do

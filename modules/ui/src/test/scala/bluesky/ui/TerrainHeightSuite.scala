@@ -133,5 +133,36 @@ final class TerrainHeightSuite extends FunSuite:
     assertEqualsDouble(terrain.heightAt(0.5, 0.5), 0.0, StrictTol)
     assertEqualsDouble(terrain.heightAt(2.0, 4.0), 0.0, StrictTol)
     assert(terrain.heightAt(4.0, 4.0) < TerrainHeight.WaterLevel, "Lagoon center must sink below water level")
+    assertEqualsDouble(terrain.surfaceHeightAt(4.0, 4.0), TerrainHeight.WaterLevel, StrictTol)
+    assert(terrain.airFloorAt(4.0, 4.0) >= 0.0, s"Air units must not dip over water: ${terrain.airFloorAt(4.0, 4.0)}")
+
+  test("Camera dragGround and zoomAt stay anchored over deep water without southward drift"):
+    val map: StaticMap = StaticMap.fromBuilder(24, 24): (x, y) =>
+      if x >= 4 && x <= 19 && y >= 4 && y <= 19 then Tile.Water else Tile.Open
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+    val cam: Camera = Camera(12.0, 12.0, Camera.DefaultDistance, viewport)
+
+    // Verify water center is genuinely sunken below WaterLevel
+    assert(terrain.heightAt(12.0, 12.0) < TerrainHeight.WaterLevel - 0.5)
+
+    // Zero-motion drag over deep water must leave the camera stationary
+    val waterPt: (Double, Double) = cam.worldToScreen(12.0, 12.0, terrain)
+    val zeroDragged: Camera = cam.dragGround(waterPt._1, waterPt._2, waterPt._1, waterPt._2, terrain)
+    assertEqualsDouble(zeroDragged.focusX, cam.focusX, Tol)
+    assertEqualsDouble(zeroDragged.focusY, cam.focusY, Tol)
+
+    // Real drag over deep water keeps the grabbed water surface point under the cursor
+    val dropX: Double = waterPt._1 + 90.0
+    val dropY: Double = waterPt._2 - 60.0
+    val dragged: Camera = cam.dragGround(waterPt._1, waterPt._2, dropX, dropY, terrain)
+    val (afterDragX, afterDragY) = dragged.screenToWorld(dropX, dropY, terrain)
+    assertEqualsDouble(afterDragX, 12.0, Tol)
+    assertEqualsDouble(afterDragY, 12.0, Tol)
+
+    // Zooming over deep water keeps the water surface point anchored under the cursor
+    val zoomed: Camera = cam.zoomAt(1.35, waterPt._1, waterPt._2, terrain)
+    val (afterZoomX, afterZoomY) = zoomed.screenToWorld(waterPt._1, waterPt._2, terrain)
+    assertEqualsDouble(afterZoomX, 12.0, Tol)
+    assertEqualsDouble(afterZoomY, 12.0, Tol)
 
 end TerrainHeightSuite

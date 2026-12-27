@@ -446,6 +446,9 @@ object Reducer:
                     case None          => OrderQueue.Empty
                 case _ =>
                   var prevPos: Vec2 = spawnPosition
+                  def snapRally(pos: Vec2): Vec2 =
+                    if spec.layer == MovementLayer.Ground then rules.map.snapToWalkable(pos) else pos
+                  end snapRally
                   val resolved: Vector[UnitOrder] = initialOrders.orders.flatMap: order =>
                     (order.tag: @switch) match
                       case UnitOrder.GatherTag =>
@@ -457,15 +460,18 @@ object Reducer:
                         if spec.isWorker then Some(order) else patchPos.map(UnitOrder.MoveTo(_))
                       case UnitOrder.PatrolTag =>
                         val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
+                        val snapped: Vec2 = snapRally(patrol.target)
                         val origin: Vec2 = patrol.returnPoint.getOrElse(prevPos)
-                        prevPos = patrol.target
-                        Some(UnitOrder.Patrol(patrol.target, Some(origin)))
+                        prevPos = snapped
+                        Some(UnitOrder.Patrol(snapped, Some(origin)))
                       case UnitOrder.MoveToTag =>
-                        prevPos = order.asInstanceOf[UnitOrder.MoveTo].target
-                        Some(order)
+                        val snapped: Vec2 = snapRally(order.asInstanceOf[UnitOrder.MoveTo].target)
+                        prevPos = snapped
+                        Some(UnitOrder.MoveTo(snapped))
                       case UnitOrder.AttackMoveTag =>
-                        prevPos = order.asInstanceOf[UnitOrder.AttackMove].target
-                        Some(order)
+                        val snapped: Vec2 = snapRally(order.asInstanceOf[UnitOrder.AttackMove].target)
+                        prevPos = snapped
+                        Some(UnitOrder.AttackMove(snapped))
                       case _ =>
                         Some(order)
                   OrderQueue(resolved)

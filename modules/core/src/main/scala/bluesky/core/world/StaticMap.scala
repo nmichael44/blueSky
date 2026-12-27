@@ -125,6 +125,49 @@ final class StaticMap private (
     Vec2(Fixed.fromInt(coord.x) + Fixed.Half, Fixed.fromInt(coord.y) + Fixed.Half)
   end tileCenter
 
+  /** Returns the Euclidean-nearest statically walkable tile to `goal` (deterministic tie-break by `(distSq, y, x)`). */
+  def nearestWalkableTile(goal: TileCoord): Option[TileCoord] =
+    val gx: Int = Math.clamp(goal.x, MinCoord, width - CoordStep)
+    val gy: Int = Math.clamp(goal.y, MinCoord, height - CoordStep)
+    if isWalkable(gx, gy) then Some(TileCoord(gx, gy))
+    else
+      val maxRing: Int = math.max(math.max(gx, width - CoordStep - gx), math.max(gy, height - CoordStep - gy))
+      var bestDistSq: Int = Int.MaxValue
+      var bestX: Int = -1
+      var bestY: Int = -1
+      var ring: Int = 1
+      while ring <= maxRing && (bestDistSq == Int.MaxValue || ring * ring <= bestDistSq) do
+        val dyMin: Int = math.max(-ring, -gy)
+        val dyMax: Int = math.min(ring, height - CoordStep - gy)
+        val dxMin: Int = math.max(-ring, -gx)
+        val dxMax: Int = math.min(ring, width - CoordStep - gx)
+        var dy: Int = dyMin
+        while dy <= dyMax do
+          val y: Int = gy + dy
+          val isEdgeRow: Boolean = math.abs(dy) == ring
+          var dx: Int = dxMin
+          while dx <= dxMax do
+            if isEdgeRow || math.abs(dx) == ring then
+              val x: Int = gx + dx
+              if walkable(indexOf(x, y)) then
+                val d2: Int = dx * dx + dy * dy
+                if d2 < bestDistSq || (d2 == bestDistSq && (y < bestY || (y == bestY && x < bestX))) then
+                  bestDistSq = d2
+                  bestX = x
+                  bestY = y
+            dx += 1
+          dy += 1
+        ring += 1
+      if bestX >= 0 then Some(TileCoord(bestX, bestY)) else None
+  end nearestWalkableTile
+
+  /** Returns `pos` unchanged if its tile is walkable, otherwise the center of the nearest statically walkable tile. */
+  def snapToWalkable(pos: Vec2): Vec2 =
+    val tile: TileCoord = worldToTile(pos)
+    if isWalkable(tile) then pos
+    else nearestWalkableTile(tile).fold(pos)(tileCenter)
+  end snapToWalkable
+
   def clampToBounds(pos: Vec2, radius: Fixed): Vec2 =
     val minX: Fixed = Fixed.min(radius, widthFixed)
     val maxX: Fixed = Fixed.max(minX, widthFixed - radius)
