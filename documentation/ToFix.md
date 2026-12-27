@@ -594,3 +594,44 @@ Idle units never walk toward an enemy, they only shoot at what is already in ran
 - `EconomySuite` / `MovementSuite`: harvesting workers pass cleanly through blocking ground units and each other without deflecting or pushing `Gathering`/`Waiting` workers out of harvest reach.
 - `MovementSuite`: idle or move-ordered workers (not in `state.harvesters`) still separate normally from other ground units.
 - `ScenarioRegistrySuite`: 2-worker mineral saturation and 3-worker gas saturation tests remain green, and determinism (`StateHash` replay) holds.
+
+## Shells still hop over rock walls at real weapon ranges
+
+**Problem:** A shell fired across a rock wall gets pushed up sharply as it reaches the wall instead of flying over it in one smooth arc. A 6-tile shot over a two-tile wall still changes height by about 0.8 tiles within half a tile of travel (calculated from the formulas, not measured in the game). Before the arcs were added it was about 1.2.
+
+**Cause:** `ProjectileArcCache.sampleArc` sets the arc's peak only from the distance (`ArcBoostPerTile = 0.14` per tile, at most `MaxArcBoost = 1.6`). A 6-tile shot peaks about 1.4 tiles above low ground, but wall crests reach up to about 2.0. The minimum clearance above the terrain (`MinTerrainClearance`) then takes over, so the shell follows the shape of the wall.
+
+The test in `TerrainHeightSuite` does not notice this, because it fires an 11.5-tile shot, whose higher arc clears the wall. The longest range of a projectile weapon is 8.
+
+**Wanted:** Choose the arc's peak from the highest terrain between the launch point and the target, so the whole arc clears it. Compute it once per shell and keep it in `LaunchOrigin`, and only again if a moving target changes the path noticeably. Keep the minimum clearance as a safety net.
+
+**Where:** `ProjectileArcCache.sampleArc`.
+
+**Tests to add:**
+- `TerrainHeightSuite`: shots of 6 and 8 tiles over a two-tile wall, both centered on it and fired from right beside it, change height smoothly when sampled every 0.05 tiles, and the minimum clearance never has to lift them.
+
+## Shells coming out of the fog start their arc in the wrong place
+
+**Problem:** An enemy shell that is first seen in the middle of its flight starts a new, low arc from the point where it left the fog, instead of continuing the arc from where it was fired.
+
+**Cause:** `BattlefieldPacker.packCombatVfx` calls `ProjectileArcCache.sampleArc` only for shells that are visible (`FogFilter.isPointVisible`), and that call is also what records the launch point. So the first visible position is taken for the launch point.
+
+**Wanted:** Record the launch point of every shell in `frame.current.projectiles` before the visibility check, and keep drawing only the visible ones.
+
+**Where:** `BattlefieldPacker.packCombatVfx` and `ProjectileArcCache` (a separate method for recording the launch point).
+
+**Tests to add:**
+- `InstanceBatchAndPackerSuite`: a shell fired in the fog and seen later is drawn at the same height as one that was visible all the way.
+
+## Default arguments can hide a forgotten terrain height or arc cache
+
+**Problem:** Two parameters have defaults that compile without a warning but give wrong results when a caller forgets them. All callers in the game pass them correctly today, so nothing is broken yet.
+
+- **`Minimap.jumpCameraTo(maxGroundHeight = 0.0)`:** without it, clicking the minimap cannot bring the camera far enough north on high ground, so the HUD bar can cover buildings there. This bug was already fixed once in #128.
+- **`BattlefieldPacker.pack(projectileArcs = new ProjectileArcCache())`:** without it, every frame gets an empty cache, so every shell starts its arc again on each frame.
+
+**Wanted:** Remove both defaults, so the compiler finds every caller that leaves them out, and pass the values explicitly in the tests.
+
+**Where:** `Minimap.jumpCameraTo`, `BattlefieldPacker.pack`, and their callers in `MinimapSuite` and `InstanceBatchAndPackerSuite`.
+
+**Tests to add:** None, the compiler checks it.
