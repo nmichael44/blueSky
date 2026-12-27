@@ -44,14 +44,14 @@ final class MinimapSuite extends FunSuite:
   test("jumpCameraTo focuses the clicked world position on large maps and respects elevated northern headroom"):
     val rect: MinimapRect = Minimap.layoutFor(1280.0, 820.0, mapWidth = 100, mapHeight = 100)
     val (mx, my) = Minimap.worldToMinimap(50.0, 48.0, rect)
-    val jumped: Camera = Minimap.jumpCameraTo(mx, my, rect, 100, 100, Camera.Initial)
+    val jumped: Camera = Minimap.jumpCameraTo(mx, my, rect, 100, 100, Camera.Initial, maxGroundHeight = 0.0)
     assertEqualsDouble(jumped.focusX, 50.0, Tolerance)
     assertEqualsDouble(jumped.focusY, 48.0, Tolerance)
 
     // Clicking the northern edge with maxGroundHeight > 0 reaches further north than with flat ground
     val camWithHud: Camera = Camera(50.0, 50.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, 40.0))
     val (topX, topY) = Minimap.worldToMinimap(50.0, 0.0, rect)
-    val flatJump: Camera = Minimap.jumpCameraTo(topX, topY, rect, 100, 100, camWithHud)
+    val flatJump: Camera = Minimap.jumpCameraTo(topX, topY, rect, 100, 100, camWithHud, maxGroundHeight = 0.0)
     val highJump: Camera = Minimap.jumpCameraTo(topX, topY, rect, 100, 100, camWithHud, maxGroundHeight = 1.5)
     assert(highJump.focusY < flatJump.focusY, s"Expected further north focus: ${highJump.focusY} vs ${flatJump.focusY}")
     val topBuilding: ScreenPoint = highJump.project(50.0, 0.0, 1.5 + 2.0)
