@@ -460,4 +460,43 @@ final class ScenarioRegistrySuite extends FunSuite:
         s"${scenario.id}: found $unreachable sealed walkable tiles (first at $firstUnreachable)",
       )
 
+  test("StandardUnits build times follow unit, building, and producer-vs-unit ordering"):
+    val byKind: Map[UnitKindId, UnitSpec] = StandardUnits.Specs.map(spec => spec.kind -> spec).toMap
+    def ticksOf(kind: UnitKindId): Int =
+      byKind.getOrElse(kind, fail(s"Missing spec for $kind")).buildTicks
+    end ticksOf
+
+    StandardUnits.Specs.foreach: spec =>
+      assert(spec.buildTicks > 0, s"${spec.name} buildTicks must be positive, got ${spec.buildTicks}")
+
+    val workerTicks: Int = ticksOf(UnitKinds.Worker)
+    val marineTicks: Int = ticksOf(UnitKinds.Marine)
+    val scoutTicks: Int = ticksOf(UnitKinds.Scout)
+    val tankTicks: Int = ticksOf(UnitKinds.ArtilleryTank)
+    assert(
+      workerTicks < marineTicks && marineTicks < scoutTicks && scoutTicks < tankTicks,
+      s"Expected Worker ($workerTicks) < Marine ($marineTicks) < Scout ($scoutTicks) < Tank ($tankTicks)",
+    )
+
+    val depotTicks: Int = ticksOf(UnitKinds.SupplyDepot)
+    val refineryTicks: Int = ticksOf(UnitKinds.Refinery)
+    val barracksTicks: Int = ticksOf(UnitKinds.Barracks)
+    val factoryTicks: Int = ticksOf(UnitKinds.Factory)
+    val baseTicks: Int = ticksOf(UnitKinds.CommandBase)
+    assert(
+      depotTicks < refineryTicks && refineryTicks < barracksTicks && barracksTicks < factoryTicks &&
+        factoryTicks < baseTicks,
+      s"Expected Depot ($depotTicks) < Refinery ($refineryTicks) < Barracks ($barracksTicks) < " +
+        s"Factory ($factoryTicks) < Command Base ($baseTicks)",
+    )
+
+    StandardUnits.Specs.foreach: building =>
+      building.trainableKinds.headOption.foreach: firstUnitKind =>
+        val firstUnitTicks: Int = ticksOf(firstUnitKind)
+        assert(
+          building.buildTicks > firstUnitTicks,
+          s"${building.name} (${building.buildTicks}) must take longer than its first unit " +
+            s"${byKind(firstUnitKind).name} ($firstUnitTicks)",
+        )
+
 end ScenarioRegistrySuite
