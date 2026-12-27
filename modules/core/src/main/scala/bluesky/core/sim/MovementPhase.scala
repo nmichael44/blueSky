@@ -74,6 +74,8 @@ object MovementPhase:
   private val OverlapNudgeNorthEast: Vec2 = Vec2(OverlapNudgeSouthEast.x, -OverlapNudgeSouthEast.y)
   private val OverlapNudgeNorthWest: Vec2 = -OverlapNudgeSouthEast
   private val OverlapNudgeSouthWest: Vec2 = -OverlapNudgeNorthEast
+  private val NegUnitX: Vec2 = -Vec2.UnitX
+  private val NegUnitY: Vec2 = -Vec2.UnitY
 
   /** Collects the distinct destination tiles of each player's moving ground units, in deterministic `(y, x)` order. */
   def collectGoals(state: GameState, rules: GameRules): IntMap[Vector[TileCoord]] =
@@ -365,6 +367,7 @@ object MovementPhase:
           base.transform.radius,
           spec.layer,
           rules.map,
+          state.dynamicBlocked,
           routes.get(base.owner.value),
         )
       val dir: Vec2 =
@@ -493,6 +496,7 @@ object MovementPhase:
     radius: Fixed,
     layer: MovementLayer,
     map: StaticMap,
+    dynamicBlocked: BitSet,
     routes: Option[PlayerRoutes],
   ): Vec2 =
     (layer.tag: @switch) match
@@ -500,19 +504,74 @@ object MovementPhase:
         (target - pos).normalized
       case MovementLayer.GroundTag =>
         val currentTile: TileCoord = map.worldToTile(pos)
-        val goalTile: TileCoord = map.worldToTile(target)
-        if currentTile == goalTile then (target - pos).normalized
+        if dynamicBlocked.contains(map.indexOf(currentTile.x, currentTile.y)) then
+          nearestBuildingExit(pos, currentTile, map, dynamicBlocked).getOrElse((target - pos).normalized)
         else
-          val waypoint: Option[Vec2] =
-            for
-              known <- routes
-              field <- known.fields.get(goalTile)
-              nextTile <- field.nextTileFrom(currentTile)
-            yield adjustedTileCenter(nextTile, radius, map, known.blocked)
-          (waypoint.getOrElse(target) - pos).normalized
+          val goalTile: TileCoord = map.worldToTile(target)
+          if currentTile == goalTile then (target - pos).normalized
+          else
+            val waypoint: Option[Vec2] =
+              for
+                known <- routes
+                field <- known.fields.get(goalTile)
+                nextTile <- field.nextTileFrom(currentTile)
+              yield adjustedTileCenter(nextTile, radius, map, known.blocked)
+            (waypoint.getOrElse(target) - pos).normalized
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end computeMoveDirection
+
+  /** Cardinal unit direction toward the nearest open tile outside the building(s) covering `tile`, or `None` if all
+    * four cardinal directions hit static walls or map borders before an open tile.
+    */
+  private def nearestBuildingExit(
+    pos: Vec2,
+    tile: TileCoord,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Option[Vec2] =
+    val distWest: Fixed = exitDistance(pos.x, tile.x, tile.y, -1, 0, map, dynamicBlocked)
+    val distEast: Fixed = exitDistance(pos.x, tile.x, tile.y, 1, 0, map, dynamicBlocked)
+    val distNorth: Fixed = exitDistance(pos.y, tile.x, tile.y, 0, -1, map, dynamicBlocked)
+    val distSouth: Fixed = exitDistance(pos.y, tile.x, tile.y, 0, 1, map, dynamicBlocked)
+
+    var bestDist: Fixed = Fixed.MaxValue
+    var bestDir: Vec2 = Vec2.Zero
+    if distWest < bestDist then
+      bestDist = distWest
+      bestDir = NegUnitX
+    if distEast < bestDist then
+      bestDist = distEast
+      bestDir = Vec2.UnitX
+    if distNorth < bestDist then
+      bestDist = distNorth
+      bestDir = NegUnitY
+    if distSouth < bestDist then
+      bestDist = distSouth
+      bestDir = Vec2.UnitY
+    if bestDir.isZero then None else Some(bestDir)
+  end nearestBuildingExit
+
+  private def exitDistance(
+    coord: Fixed,
+    startX: Int,
+    startY: Int,
+    dx: Int,
+    dy: Int,
+    map: StaticMap,
+    dynamicBlocked: BitSet,
+  ): Fixed =
+    var tx: Int = startX + dx
+    var ty: Int = startY + dy
+    while map.isWalkable(tx, ty) && dynamicBlocked.contains(map.indexOf(tx, ty)) do
+      tx += dx
+      ty += dy
+    if !map.isWalkable(tx, ty) then Fixed.MaxValue
+    else if dx < 0 then coord - Fixed.fromInt(tx + 1)
+    else if dx > 0 then Fixed.fromInt(tx) - coord
+    else if dy < 0 then coord - Fixed.fromInt(ty + 1)
+    else Fixed.fromInt(ty) - coord
+  end exitDistance
 
   /** Shifts a flow-field tile center away from adjacent walls/buildings for wide units (`radius > 0.5`).
     *
