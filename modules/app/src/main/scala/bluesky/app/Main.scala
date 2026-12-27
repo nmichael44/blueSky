@@ -107,6 +107,9 @@ object Main extends IOApp:
         glDebug = glDebug,
         windowed = windowed,
         voiceLanguage = voice,
+        mapTheme = scenario.theme,
+        mainBasePositions = scenario.basePositions.valuesIterator.map(p => (p.x.toDouble, p.y.toDouble)).toVector,
+        landmarks = scenario.landmarks,
       ).guarantee(aiFiber.cancel >> simFiber.cancel)
       finalState <- engine.currentState
       replayLog <- recorder.snapshotLog
@@ -185,6 +188,9 @@ object Main extends IOApp:
           glDebug = glDebug,
           windowed = windowed,
           voiceLanguage = voice,
+          mapTheme = scenario.theme,
+          mainBasePositions = scenario.basePositions.valuesIterator.map(p => (p.x.toDouble, p.y.toDouble)).toVector,
+          landmarks = scenario.landmarks,
         ).guarantee(simFiber.cancel)
         finalState <- engine.currentState
         replayLog <- recorder.snapshotLog

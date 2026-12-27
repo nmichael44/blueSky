@@ -10,6 +10,8 @@ trait Scenario:
   def id: String
   def name: String
   def maxPlayers: Int
+  def theme: MapTheme = MapTheme.FrontierCanyon
+  def landmarks: Vector[MapLandmark] = Vector.empty
   def rules: GameRules
   def rulesHash: Long
   def basePositions: IntMap[Vec2]
@@ -70,8 +72,8 @@ end Scenario
 
 /** Pure registry mapping wire `scenarioId` strings to deterministic `Scenario` blueprints. */
 object ScenarioRegistry:
-  val Default: Scenario = Skirmish160x160
-  val All: Vector[Scenario] = Vector(Skirmish160x160, Skirmish80x56)
+  val Default: Scenario = EmeraldAtoll
+  val All: Vector[Scenario] = Vector(EmeraldAtoll, ObsidianCaldera, FrostpeakFjord, Skirmish160x160, Skirmish80x56)
 
   private val byId: Map[String, Scenario] = All.iterator.map(s => s.id -> s).toMap
 

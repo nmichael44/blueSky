@@ -125,4 +125,13 @@ final class TerrainHeightSuite extends FunSuite:
     cache.prune(Skirmish80x56.buildInitialState(Scenario.DefaultSeed))
     assertEquals(cache.trackedCount, 0)
 
+  test("TerrainHeight sinks Tile.Water below WaterLevel while keeping adjacent land flat"):
+    val map: StaticMap = StaticMap.fromBuilder(8, 8): (x, y) =>
+      if x >= 2 && x <= 5 && y >= 2 && y <= 5 then Tile.Water else Tile.Open
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+    assert(terrain.minHeight < TerrainHeight.WaterLevel)
+    assertEqualsDouble(terrain.heightAt(0.5, 0.5), 0.0, StrictTol)
+    assertEqualsDouble(terrain.heightAt(2.0, 4.0), 0.0, StrictTol)
+    assert(terrain.heightAt(4.0, 4.0) < TerrainHeight.WaterLevel, "Lagoon center must sink below water level")
+
 end TerrainHeightSuite

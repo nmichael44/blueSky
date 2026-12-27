@@ -31,6 +31,12 @@ final class TerrainAndFogDataSuite extends FunSuite:
     assertEquals(bytes(12) & 0xff, TerrainData.BlockedCode)
     assertEquals(bytes(15) & 0xff, 255)
 
+    // Water tile encodes WaterCode
+    val waterMap: StaticMap = StaticMap.fromBuilder(2, 1)((x, _) => if x == 0 then Tile.Water else Tile.Open)
+    val waterBytes: Array[Byte] = TerrainData.encodeRgbaBytes(waterMap)
+    assertEquals(waterBytes(0) & 0xff, TerrainData.WaterCode)
+    assertEquals(waterBytes(4) & 0xff, TerrainData.WalkableCode)
+
   test("FogTextureData encodes Visible, Shroud, and Unexplored states cleanly"):
     val p1: PlayerId = PlayerId(1)
     val spec: UnitSpec = UnitSpec(

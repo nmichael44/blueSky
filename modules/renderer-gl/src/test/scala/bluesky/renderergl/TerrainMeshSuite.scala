@@ -1,6 +1,6 @@
 package bluesky.renderergl
 
-import bluesky.core.scenario.{ Skirmish160x160, Skirmish80x56 }
+import bluesky.core.scenario.{ EmeraldAtoll, FrostpeakFjord, ObsidianCaldera, Scenario, Skirmish160x160, Skirmish80x56 }
 import bluesky.core.world.{ StaticMap, TerrainKind, Tile }
 import bluesky.ui.TerrainHeight
 import munit.FunSuite
@@ -50,18 +50,23 @@ final class TerrainMeshSuite extends FunSuite:
     assertEqualsDouble(mesh.vertices(highVertIdx + 5).toDouble, 1.0, Tol)
     assertEqualsDouble(mesh.vertices(highVertIdx + 7).toDouble, 1.0, Tol)
 
-    // Sloped ramp interior vertex has uphill direction pointing west (-1, 0)
+    // Sloped ramp interior vertex has active ramp weight and tilted surface normal pointing east (+X)
     val rampVertIdx: Int = (7 * terrain.gridWidth + 10) * TerrainMesh.FloatsPerVertex
     assert(mesh.vertices(rampVertIdx + 8) > 0.9f, "Ramp weight should be active")
-    assert(mesh.vertices(rampVertIdx + 12) < -0.9f, s"Expected uphill -X, got ${mesh.vertices(rampVertIdx + 12)}")
+    assert(mesh.vertices(rampVertIdx + 3) > 0.4f, s"Expected downhill +X normal, got ${mesh.vertices(rampVertIdx + 3)}")
 
-  test("TerrainMesh builds cleanly for both Skirmish80x56 and Skirmish160x160 with cliff boulders on Blocked tiles"):
-    Vector(Skirmish80x56.rules.map, Skirmish160x160.rules.map).foreach: map =>
+  test("TerrainMesh builds cleanly for all 5 scenarios with every 3D prop strictly on solid Blocked tiles"):
+    val scenarios: Vector[Scenario] =
+      Vector(Skirmish80x56, Skirmish160x160, EmeraldAtoll, ObsidianCaldera, FrostpeakFjord)
+    scenarios.foreach: scenario =>
+      val map: StaticMap = scenario.rules.map
       val terrain: TerrainHeight = TerrainHeight.fromMap(map)
-      val mesh: TerrainMesh = TerrainMesh.build(map, terrain)
-      assert(mesh.propVertexCount > 0, "Expected procedural cliff boulders on Blocked ridges")
+      val basePos: Vector[(Double, Double)] =
+        scenario.basePositions.valuesIterator.map(p => (p.x.toDouble, p.y.toDouble)).toVector
+      val mesh: TerrainMesh = TerrainMesh.build(map, terrain, scenario.theme, basePos, scenario.landmarks)
+      assert(mesh.propVertexCount > 0, s"Expected 3D props on ${scenario.id}")
 
-      // Verify every single boulder and foliage vertex lies strictly inside a Blocked tile
+      // Verify every boulder, tree, spire, and landmark vertex lies strictly inside a solid non-water Blocked tile
       var pv: Int = mesh.terrainVertexCount
       while pv < mesh.totalVertexCount do
         val off: Int = pv * TerrainMesh.FloatsPerVertex
@@ -69,22 +74,22 @@ final class TerrainMeshSuite extends FunSuite:
         val y: Float = mesh.vertices(off + 1)
         val tx: Int = math.floor(x.toDouble).toInt
         val ty: Int = math.floor(y.toDouble).toInt
-        assert(map.inBounds(tx, ty), s"Prop vertex ($x, $y) outside map bounds")
+        assert(map.inBounds(tx, ty), s"${scenario.id}: prop vertex ($x, $y) outside map bounds")
+        val tile: Tile = map.tiles(map.indexOf(tx, ty))
         assertEquals(
-          map.tiles(map.indexOf(tx, ty)).terrain,
+          tile.terrain,
           TerrainKind.Blocked,
-          s"Prop vertex ($x, $y) encroaches on non-Blocked tile ($tx, $ty)",
+          s"${scenario.id}: prop vertex ($x, $y) encroaches on non-Blocked tile ($tx, $ty)",
         )
-        // Cliff weight is 1.0 for every prop vertex
+        assert(!tile.isWater, s"${scenario.id}: prop vertex ($x, $y) sits on Water tile ($tx, $ty)")
         assertEqualsDouble(mesh.vertices(off + 9).toDouble, 1.0, Tol)
         pv += 1
 
-      // Verify flat unbuildable chokes in Skirmish80x56 have zero ramp slope direction
+      // Verify flat unbuildable chokes in Skirmish80x56 have straight-up normals
       if map.width == Skirmish80x56.ArenaWidth then
         val chokeVert: Int = (56 * terrain.gridWidth + 80) * TerrainMesh.FloatsPerVertex
         val tile = map.tiles(map.indexOf(40, 28))
         assertEquals(tile.terrain, TerrainKind.Unbuildable)
-        assertEqualsDouble(mesh.vertices(chokeVert + 12).toDouble, 0.0, Tol)
-        assertEqualsDouble(mesh.vertices(chokeVert + 13).toDouble, 0.0, Tol)
+        assertEqualsDouble(mesh.vertices(chokeVert + 5).toDouble, 1.0, Tol)
 
 end TerrainMeshSuite

@@ -21,10 +21,11 @@ final class TerrainHeight private (
   val gridHeight: Int,
   private val heights: IArray[Float],
   val maxHeight: Double,
+  val minHeight: Double,
 ):
   import TerrainHeight.*
 
-  def isFlat: Boolean = maxHeight <= 0.0
+  def isFlat: Boolean = maxHeight <= 0.0 && minHeight >= 0.0
 
   /** Height at grid vertex `(gx, gy)` where `gx in [0..gridWidth-1]`, `gy in [0..gridHeight-1]`. */
   def vertexHeight(gx: Int, gy: Int): Double =
@@ -89,7 +90,7 @@ final class TerrainHeight private (
       math.max(center, avg)
   end airFloorAt
 
-  /** Intersects a downward ray `(origin + t * dir)` with the heightfield and returns world `(wx, wy)`. */
+  /** Intersects a downward ray `(origin + t * dir)` with the heightfield (or water surface) and returns `(wx, wy)`. */
   def intersectRay(
     ox: Double,
     oy: Double,
@@ -102,9 +103,11 @@ final class TerrainHeight private (
     val tGround: Double = (0.0 - oz) / safeDz
     if isFlat then (ox + tGround * dx, oy + tGround * dy)
     else
+      val floorZ: Double = math.min(0.0, math.max(WaterLevel, minHeight))
       val tTop: Double = math.max(0.0, (maxHeight - oz) / safeDz)
-      val tEnd: Double = math.max(tTop, tGround)
-      if oz + tTop * safeDz <= heightAt(ox + tTop * dx, oy + tTop * dy) then
+      val tEnd: Double = math.max(tTop, (floorZ - oz) / safeDz)
+      def pickSurfaceAt(rx: Double, ry: Double): Double = math.max(WaterLevel, heightAt(rx, ry))
+      if oz + tTop * safeDz <= pickSurfaceAt(ox + tTop * dx, oy + tTop * dy) then
         (ox + tTop * dx, oy + tTop * dy)
       else
         val horizSpeed: Double = math.hypot(dx, dy)
@@ -119,7 +122,7 @@ final class TerrainHeight private (
           val rx: Double = ox + currT * dx
           val ry: Double = oy + currT * dy
           val rz: Double = oz + currT * safeDz
-          if rz <= heightAt(rx, ry) then hit = true
+          if rz <= pickSurfaceAt(rx, ry) then hit = true
           else
             prevT = currT
             currT = math.min(tEnd, currT + dt)
@@ -131,7 +134,7 @@ final class TerrainHeight private (
           var iter: Int = 0
           while iter < BinaryRefineSteps do
             val mid: Double = (lo + hi) * 0.5
-            if oz + mid * safeDz <= heightAt(ox + mid * dx, oy + mid * dy) then hi = mid
+            if oz + mid * safeDz <= pickSurfaceAt(ox + mid * dx, oy + mid * dy) then hi = mid
             else lo = mid
             iter += 1
           val bestT: Double = (lo + hi) * 0.5
@@ -144,6 +147,12 @@ object TerrainHeight:
   inline val Subdivisions = 2
   inline val ElevationStepHeight = 1.5
   inline val WallRidgeHeight = 1.5
+  inline val WaterLevel = -0.22
+  private inline val WaterShallowDepth = -0.46
+  private inline val WaterMidDepth = -0.82
+  private inline val WaterDeepDepth = -1.16
+  private inline val WaterBedCragAmp = 0.06
+  private inline val WaterSmoothPasses = 4
   private inline val AirSampleRadius = 0.85
   private inline val RelaxIterations = 56
   private inline val MinDownwardSlope = 1e-3
@@ -173,10 +182,11 @@ object TerrainHeight:
   private inline val KindWalkable = 0
   private inline val KindRamp = 1
   private inline val KindBlocked = 2
+  private inline val KindWater = 3
 
   /** Flat zero-height field used by unit tests and flat-ground callers. */
   val Flat: TerrainHeight =
-    new TerrainHeight(1, 1, 3, 3, IArray.fill(9)(0.0f), 0.0)
+    new TerrainHeight(1, 1, 3, 3, IArray.fill(9)(0.0f), 0.0, 0.0)
 
   /** Builds a continuous 3D heightfield from `map`. */
   def fromMap(map: StaticMap): TerrainHeight =
@@ -199,6 +209,8 @@ object TerrainHeight:
 
         var hasWalkable: Boolean = false
         var hasRamp: Boolean = false
+        var hasSolidBlocked: Boolean = false
+        var hasWater: Boolean = false
         var minWalkableElev: Int = Int.MaxValue
         var maxTileElev: Int = 0
 
@@ -208,11 +220,14 @@ object TerrainHeight:
           while tx <= txMax do
             val tile: Tile = map.tiles(map.indexOf(tx, ty))
             if tile.elevation > maxTileElev then maxTileElev = tile.elevation
-            val tag: Int = tile.terrain.tag
-            if tag == TerrainKind.WalkableTag then
-              hasWalkable = true
-              if tile.elevation < minWalkableElev then minWalkableElev = tile.elevation
-            else if tag == TerrainKind.UnbuildableTag then hasRamp = true
+            if tile.isWater then hasWater = true
+            else
+              val tag: Int = tile.terrain.tag
+              if tag == TerrainKind.WalkableTag then
+                hasWalkable = true
+                if tile.elevation < minWalkableElev then minWalkableElev = tile.elevation
+              else if tag == TerrainKind.UnbuildableTag then hasRamp = true
+              else hasSolidBlocked = true
             tx += 1
           ty += 1
 
@@ -224,13 +239,19 @@ object TerrainHeight:
         else if hasRamp then
           kind(idx) = KindRamp.toByte
           h(idx) = maxTileElev.toDouble * ElevationStepHeight
-        else
+        else if hasSolidBlocked then
           kind(idx) = KindBlocked.toByte
+          h(idx) = 0.0
+        else if hasWater then
+          kind(idx) = KindWater.toByte
+          h(idx) = WaterShallowDepth
+        else
+          kind(idx) = KindWalkable.toByte
           h(idx) = 0.0
         gx += 1
       gy += 1
 
-    // Step 2: Smoothly interpolate ramp vertices via harmonic relaxation over non-blocked neighbors.
+    // Step 2: Smoothly interpolate ramp vertices via harmonic relaxation over walkable & ramp neighbors.
     val nextH: Array[Double] = h.clone()
     var iter: Int = 0
     while iter < RelaxIterations do
@@ -243,16 +264,16 @@ object TerrainHeight:
           if kind(idx) == KindRamp then
             var sum: Double = 0.0
             var nCount: Int = 0
-            if rx > 0 && kind(idx - 1) != KindBlocked then
+            if rx > 0 && (kind(idx - 1) == KindWalkable || kind(idx - 1) == KindRamp) then
               sum += h(idx - 1)
               nCount += 1
-            if rx + 1 < gw && kind(idx + 1) != KindBlocked then
+            if rx + 1 < gw && (kind(idx + 1) == KindWalkable || kind(idx + 1) == KindRamp) then
               sum += h(idx + 1)
               nCount += 1
-            if ry > 0 && kind(idx - gw) != KindBlocked then
+            if ry > 0 && (kind(idx - gw) == KindWalkable || kind(idx - gw) == KindRamp) then
               sum += h(idx - gw)
               nCount += 1
-            if ry + 1 < gh && kind(idx + gw) != KindBlocked then
+            if ry + 1 < gh && (kind(idx + gw) == KindWalkable || kind(idx + gw) == KindRamp) then
               sum += h(idx + gw)
               nCount += 1
             if nCount > 0 then nextH(idx) = sum / nCount.toDouble
@@ -261,13 +282,16 @@ object TerrainHeight:
       System.arraycopy(nextH, 0, h, 0, count)
       iter += 1
 
-    // Step 3: Sculpt cliff faces, plateau rims, and low-ground rock ridges on blocked interior vertices.
+    // Step 3: Sculpt cliff faces, plateau rims, low-ground rock ridges, and sunken water/lava basins.
     gy = 0
     while gy < gh do
       var gx: Int = 0
       while gx < gw do
         val idx: Int = gy * gw + gx
-        if kind(idx) == KindBlocked then
+        val vKind: Byte = kind(idx)
+        val crag: Double = signedHash(gx, gy)
+        val broad: Double = smoothRidgeNoise(gx.toDouble / Subdivisions, gy.toDouble / Subdivisions)
+        if vKind == KindBlocked then
           val topTarget: Double =
             if baseElev(idx) > 0 then baseElev(idx).toDouble * ElevationStepHeight else WallRidgeHeight
           var touchesLower: Boolean = false
@@ -283,45 +307,94 @@ object TerrainHeight:
                 val nx: Int = gx + dx
                 if (dx != 0 || dy != 0) && nx >= 0 && nx < gw then
                   val nIdx: Int = ny * gw + nx
-                  if kind(nIdx) != KindBlocked then
-                    val nh: Double = h(nIdx)
+                  val nk: Byte = kind(nIdx)
+                  if nk != KindBlocked then
+                    val nh: Double = if nk == KindWater then 0.0 else h(nIdx)
                     if nh < minNonBlocked then minNonBlocked = nh
                     if nh < topTarget - LowMargin then touchesLower = true
-                    else if kind(nIdx) == KindWalkable && nh >= topTarget - LowMargin then touchesHighWalkable = true
+                    else if nk == KindWalkable && nh >= topTarget - LowMargin then touchesHighWalkable = true
                 dx += 1
             dy += 1
 
-          val crag: Double = signedHash(gx, gy)
-          val broad: Double = smoothRidgeNoise(gx.toDouble / Subdivisions, gy.toDouble / Subdivisions)
           val sculpted: Double =
             if touchesLower && touchesHighWalkable then
-              // 1-tile cliff wall directly between high ground and low ground
               topTarget * SingleTileCliffShare + crag * SingleTileCragAmp
             else if touchesLower then
-              // Outer slope of a 2+ tile cliff or low-ground rock barrier (also forms retaining walls along ramps)
               val raw: Double = math.max(minNonBlocked + RampWallClearance, topTarget * OuterCliffShare) +
                 crag * OuterCragAmp
               math.min(topTarget + OuterTopOvershoot, raw)
             else if touchesHighWalkable then
-              // Crisp rocky rim bordering a high-ground plateau
               topTarget + PlateauRimLift + crag * PlateauRimCragAmp
             else
-              // Interior mesa / rock ridge crest
               topTarget + MesaBaseLift + broad * MesaBroadAmp + crag * MesaCragAmp
           h(idx) = math.max(0.0, sculpted)
+        else if vKind == KindWater then
+          var distToShore: Int = 3
+          var dy: Int = -2
+          while dy <= 2 do
+            val ny: Int = gy + dy
+            if ny >= 0 && ny < gh then
+              var dx: Int = -2
+              while dx <= 2 do
+                val nx: Int = gx + dx
+                if nx >= 0 && nx < gw && kind(ny * gw + nx) != KindWater then
+                  val cheb: Int = math.max(math.abs(dx), math.abs(dy))
+                  if cheb < distToShore then distToShore = cheb
+                dx += 1
+            dy += 1
+          h(idx) =
+            if distToShore <= 1 then WaterShallowDepth + crag * WaterBedCragAmp
+            else if distToShore == 2 then WaterMidDepth + crag * WaterBedCragAmp
+            else WaterDeepDepth + (broad - 0.5) * 0.18
         gx += 1
       gy += 1
 
+    // Step 4: Smooth sunken water beds against shoreline neighbors for curved organic beaches (land stays flat).
+    var pass: Int = 0
+    while pass < WaterSmoothPasses do
+      System.arraycopy(h, 0, nextH, 0, count)
+      var wy: Int = 0
+      while wy < gh do
+        val rowOff: Int = wy * gw
+        var wx: Int = 0
+        while wx < gw do
+          val idx: Int = rowOff + wx
+          if kind(idx) == KindWater then
+            var sum: Double = h(idx) * 2.0
+            var weight: Double = 2.0
+            var dy: Int = -1
+            while dy <= 1 do
+              val ny: Int = wy + dy
+              if ny >= 0 && ny < gh then
+                var dx: Int = -1
+                while dx <= 1 do
+                  val nx: Int = wx + dx
+                  if (dx != 0 || dy != 0) && nx >= 0 && nx < gw then
+                    val nIdx: Int = ny * gw + nx
+                    val w: Double = if dx == 0 || dy == 0 then 1.0 else 0.7
+                    val nh: Double = if kind(nIdx) == KindWater then h(nIdx) else 0.0
+                    sum += nh * w
+                    weight += w
+                  dx += 1
+              dy += 1
+            nextH(idx) = math.min(WaterLevel - 0.04, sum / weight)
+          wx += 1
+        wy += 1
+      System.arraycopy(nextH, 0, h, 0, count)
+      pass += 1
+
     val floats: Array[Float] = new Array[Float](count)
     var maxH: Double = 0.0
+    var minH: Double = 0.0
     var i: Int = 0
     while i < count do
       val v: Double = h(i)
       if v > maxH then maxH = v
+      if v < minH then minH = v
       floats(i) = v.toFloat
       i += 1
 
-    new TerrainHeight(map.width, map.height, gw, gh, IArray.unsafeFromArray(floats), maxH)
+    new TerrainHeight(map.width, map.height, gw, gh, IArray.unsafeFromArray(floats), maxH, minH)
   end fromMap
 
   /** Deterministic signed noise in `[-1.0, 1.0]` for rugged cliff facets. */

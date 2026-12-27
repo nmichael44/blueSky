@@ -22,13 +22,109 @@ final class ScenarioRegistrySuite extends FunSuite:
   private inline val GeyserHalfTiles = 1
   private inline val BaseFootprint = 4
 
-  test("ScenarioRegistry resolves default 160x160 and legacy 80x56 scenarios and rejects unknown ids"):
-    assertEquals(ScenarioRegistry.Default, Skirmish160x160)
-    assertEquals(ScenarioRegistry.find(Skirmish160x160.ScenarioId), Some(Skirmish160x160))
-    assertEquals(ScenarioRegistry.find(Skirmish80x56.ScenarioId), Some(Skirmish80x56))
+  test("ScenarioRegistry resolves default EmeraldAtoll, new biome maps, and legacy arenas, rejecting unknown ids"):
+    assertEquals(ScenarioRegistry.Default, EmeraldAtoll)
+    Vector(EmeraldAtoll, ObsidianCaldera, FrostpeakFjord, Skirmish160x160, Skirmish80x56).foreach: scenario =>
+      assertEquals(ScenarioRegistry.find(scenario.id), Some(scenario))
+      assert(ScenarioRegistry.availableIds.contains(scenario.id))
     assertEquals(ScenarioRegistry.find("non-existent-map"), None)
-    assert(ScenarioRegistry.availableIds.contains(Skirmish160x160.ScenarioId))
-    assert(ScenarioRegistry.availableIds.contains(Skirmish80x56.ScenarioId))
+
+  test("EmeraldAtoll, ObsidianCaldera, and FrostpeakFjord have symmetry, valid bases, water, and paths"):
+    val organicMaps: Vector[(Scenario, Vector[TileCoord], Vector[TileCoord])] = Vector(
+      (EmeraldAtoll, EmeraldAtoll.ExpansionAnchors, EmeraldAtoll.AllBaseAnchors),
+      (ObsidianCaldera, ObsidianCaldera.ExpansionAnchors, ObsidianCaldera.AllBaseAnchors),
+      (FrostpeakFjord, FrostpeakFjord.ExpansionAnchors, FrostpeakFjord.AllBaseAnchors),
+    )
+    organicMaps.foreach: (scenario, expansions, allAnchors) =>
+      val state1: GameState = scenario.buildInitialState(SampleSeed)
+      val state2: GameState = scenario.buildInitialState(SampleSeed)
+      assertEquals(state1, state2, s"${scenario.id} must be deterministic")
+      assertEquals(StateHash.compute(state1), StateHash.compute(state2))
+      assertEquals(scenario.rulesHash, StateHash.rulesHash(scenario.rules))
+
+      val map: StaticMap = scenario.rules.map
+      assertEquals(map.width, 160)
+      assertEquals(map.height, 160)
+      assert(map.hasElevation, s"${scenario.id} must have elevated plateaus")
+      assert(map.hasWater, s"${scenario.id} must have water/liquid features")
+      assert(scenario.landmarks.nonEmpty, s"${scenario.id} must have scenic landmarks")
+
+      // Exact 180-degree rotational symmetry across all 25,600 tiles
+      var y: Int = 0
+      while y < map.height do
+        var x: Int = 0
+        while x < map.width do
+          val mx: Int = map.width - 1 - x
+          val my: Int = map.height - 1 - y
+          assertEquals(
+            map.tileAt(x, y),
+            map.tileAt(mx, my),
+            s"${scenario.id} terrain mismatch at ($x, $y) vs ($mx, $my)",
+          )
+          x += 1
+        y += 1
+
+      // Exact 180-degree symmetry in units and 80 minerals + 20 geysers
+      val mapWFixed: Fixed = Fixed.fromInt(map.width)
+      val mapHFixed: Fixed = Fixed.fromInt(map.height)
+      def mirrored(p: Vec2): Vec2 = Vec2(mapWFixed - p.x, mapHFixed - p.y)
+      val p1Units = state1.entities.valuesIterator
+        .collect { case b if b.owner == PlayerId(1) => (b.kind, b.transform.position) }
+        .toSet
+      val p2Units = state1.entities.valuesIterator
+        .collect { case b if b.owner == PlayerId(2) => (b.kind, b.transform.position) }
+        .toSet
+      assertEquals(p1Units.map((k, p) => (k, mirrored(p))), p2Units, s"${scenario.id} unit symmetry failed")
+
+      val resources = state1.resources.iterator
+        .map((id, node) => (node.kind, node.remaining, state1.entities(id).transform.position))
+        .toSet
+      assertEquals(resources.count(_._1 == ResourceKind.Minerals), 80, s"${scenario.id} mineral count")
+      assertEquals(resources.count(_._1 == ResourceKind.Gas), 20, s"${scenario.id} geyser count")
+      assertEquals(resources.map((k, amt, p) => (k, amt, mirrored(p))), resources, s"${scenario.id} resource symmetry")
+
+      // Every geyser fits a 3x3 Refinery, every expansion fits a 4x4 Command Base, all keep >= 3 tile clearance
+      val baseSpec: UnitSpec = scenario.rules.specOf(UnitKinds.CommandBase).get
+      val refinerySpec: UnitSpec = scenario.rules.specOf(UnitKinds.Refinery).get
+      state1.resources.foreach: (id, node) =>
+        if node.kind == ResourceKind.Gas then
+          val at: Vec2 = state1.entities(id).transform.position
+          val anchor: TileCoord = TileCoord(at.x.floorInt - GeyserHalfTiles, at.y.floorInt - GeyserHalfTiles)
+          assert(
+            Placement.canPlace(state1, map, refinerySpec, anchor),
+            s"${scenario.id}: Refinery blocked at (${at.x.toDouble}, ${at.y.toDouble})",
+          )
+
+      assertEquals(expansions.size, 8)
+      expansions.foreach: anchor =>
+        assert(Placement.canPlace(state1, map, baseSpec, anchor), s"${scenario.id}: Expansion blocked at $anchor")
+
+      allAnchors.foreach: anchor =>
+        val bMinX: Int = anchor.x
+        val bMaxX: Int = anchor.x + BaseFootprint - 1
+        val bMinY: Int = anchor.y
+        val bMaxY: Int = anchor.y + BaseFootprint - 1
+        state1.resources.foreach: (id, node) =>
+          val pos: Vec2 = state1.entities(id).transform.position
+          val half: Int = if node.kind == ResourceKind.Gas then GeyserHalfTiles else 0
+          val gapX: Int = math.max(bMinX - (pos.x.floorInt + half) - 1, (pos.x.floorInt - half) - bMaxX - 1)
+          val gapY: Int = math.max(bMinY - (pos.y.floorInt + half) - 1, (pos.y.floorInt - half) - bMaxY - 1)
+          assert(math.max(gapX, gapY) >= MinBaseResourceClearance, s"${scenario.id}: clearance failed at $anchor")
+
+      // Ground pathfinding connects P1 main to P2 main and all 8 expansions (testing static map + buildings)
+      val p1Home: TileCoord = map.worldToTile(scenario.homeBaseFor(PlayerId(1)))
+      val p2Home: TileCoord = map.worldToTile(scenario.homeBaseFor(PlayerId(2)))
+      val p1Goal: TileCoord = TileCoord(p1Home.x + 3, p1Home.y)
+      val p2Start: TileCoord = TileCoord(p2Home.x - 3, p2Home.y)
+      val field: FlowField = FlowField.compute(map, state1.dynamicBlocked, p1Goal)
+      assert(field.isReachable(p2Start), s"${scenario.id}: P2 main must be reachable on foot from P1 main")
+      expansions.foreach: anchor =>
+        assert(field.isReachable(anchor), s"${scenario.id}: Expansion $anchor must be reachable on foot from P1 main")
+
+      // Every landmark sits on a solid non-water Blocked tile
+      scenario.landmarks.foreach: lm =>
+        val tile = map.tiles(map.indexOf(lm.tile.x, lm.tile.y))
+        assert(!tile.isWalkable && !tile.isWater, s"${scenario.id}: landmark ${lm.tile} must sit on solid Blocked tile")
 
   test("Skirmish160x160 is deterministic with exact 180-degree rotational symmetry in terrain, units, and resources"):
     val state1: GameState = Skirmish160x160.buildInitialState(SampleSeed)

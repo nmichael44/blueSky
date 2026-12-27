@@ -5,6 +5,7 @@ layout(binding = 1) uniform sampler2DShadow uShadowMap;
 layout(location = 0) uniform vec2 uMapSize;
 layout(location = 2) uniform mat4 uLightViewProj;
 layout(location = 3) uniform float uShadowStrength; // 0 for the minimap
+layout(location = 4) uniform int uTheme;            // 0=Frontier, 1=Emerald, 2=Volcanic, 3=Alpine
 out vec4 FragColor;
 
 #include "shadow_sample.glsl"
@@ -14,7 +15,7 @@ vec4 sampleTile(ivec2 tc) {
   return texelFetch(uTerrainTex, clamped, 0);
 }
 
-// Top-down minimap terrain shader matching the 3D frontier canyon biome palette.
+// Top-down minimap terrain shader matching each MapTheme's biome palette.
 void main() {
   ivec2 tc = ivec2(floor(vWorldPos));
   vec2 f = fract(vWorldPos);
@@ -25,15 +26,47 @@ void main() {
 
   vec3 col;
   if (kind > 0.75) {
-    // Sculpted rock cliffs and canyon walls
-    col = vec3(0.14, 0.12, 0.10) + vec3(elev * 0.04) + vec3(vari * 0.5);
-  } else if (kind > 0.25) {
-    // Ramps and passes
-    col = vec3(0.39, 0.34, 0.26) + vec3(elev * 0.08) + vec3(vari);
+    // Cliffs, rock ridges & forest islands
+    if (uTheme == 1) col = vec3(0.11, 0.24, 0.09);
+    else if (uTheme == 2) col = vec3(0.09, 0.08, 0.09);
+    else if (uTheme == 3) col = vec3(0.12, 0.19, 0.21);
+    else col = vec3(0.14, 0.12, 0.10);
+    col += vec3(elev * 0.04) + vec3(vari * 0.5);
+  } else if (kind > 0.38) {
+    // Ramps and passes (128 / 255 ~= 0.50)
+    if (uTheme == 1) col = vec3(0.45, 0.46, 0.38);
+    else if (uTheme == 2) col = vec3(0.32, 0.24, 0.19);
+    else if (uTheme == 3) col = vec3(0.48, 0.54, 0.60);
+    else col = vec3(0.39, 0.34, 0.26);
+    col += vec3(elev * 0.08) + vec3(vari);
+  } else if (kind > 0.19) {
+    // Water / Molten Lava / Glacial Fjord (64 / 255 ~= 0.25)
+    if (uTheme == 2) col = vec3(0.86, 0.30, 0.06) + vec3(vari * 1.2);
+    else if (uTheme == 3) col = vec3(0.18, 0.52, 0.68) + vec3(vari * 0.8);
+    else col = vec3(0.16, 0.64, 0.82) + vec3(vari * 0.8);
+  } else if (kind > 0.06) {
+    // Armored Main Base Citadel (32 / 255 ~= 0.125)
+    if (uTheme == 2) col = vec3(0.24, 0.22, 0.24);
+    else if (uTheme == 3) col = vec3(0.36, 0.42, 0.48);
+    else col = vec3(0.26, 0.30, 0.33);
+    col += vec3(vari * 0.4);
   } else {
-    // Rich olive-earth low ground vs warm sandstone high-ground plateaus
-    vec3 lowBase = vec3(0.24, 0.26, 0.19);
-    vec3 highBase = vec3(0.42, 0.38, 0.30);
+    // Open ground (low vs high ground)
+    vec3 lowBase;
+    vec3 highBase;
+    if (uTheme == 1) {
+      lowBase = vec3(0.34, 0.48, 0.26);
+      highBase = vec3(0.46, 0.56, 0.34);
+    } else if (uTheme == 2) {
+      lowBase = vec3(0.24, 0.18, 0.15);
+      highBase = vec3(0.38, 0.26, 0.18);
+    } else if (uTheme == 3) {
+      lowBase = vec3(0.62, 0.68, 0.74);
+      highBase = vec3(0.74, 0.80, 0.86);
+    } else {
+      lowBase = vec3(0.24, 0.26, 0.19);
+      highBase = vec3(0.42, 0.38, 0.30);
+    }
     col = mix(lowBase, highBase, clamp(elev * 1.8, 0.0, 1.0)) + vec3(vari);
   }
 
