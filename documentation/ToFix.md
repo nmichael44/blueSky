@@ -190,26 +190,6 @@ Done in English and Greek, see `tools/voices/README.md`. Still open:
 - **Lobby:** Players joining, leaving or getting ready, once the lobby has a UI.
 - **Captions:** Alarms and notices only have a voice, so players who mute it or cannot hear miss them.
 
-## A unit inside a building can get stuck when ordered across it
-
-**Problem:** A unit standing inside a building's footprint, for example because the building was placed on top of it, may never get out when its target is on the far side of the building.
-
-**Seen with:** A worker at `(21, 18)`, on the edge of a 2x2 Supply Depot centered at `(21, 19)`, was ordered to build at tile `(20, 20)`, directly south of that depot. It had not arrived after 400 ticks. Starting outside the depot, it arrives normally.
-
-**Likely cause** (from reading `MovementPhase`, not confirmed by debugging):
-
-- The unit's tile is blocked, so the flow field has no next tile for it and `computeMoveDirection` heads straight for the target, through the building.
-- `computeSeparation` treats the building as a neighbor to keep away from. Its push grows toward the building's center, and with `SeparationWeight` (1.5) it becomes stronger than the pull toward the target, so the unit is pushed back.
-
-**Possible fixes:**
-
-- Ignore a building in `computeSeparation` while the unit is inside its footprint.
-- Or make a unit inside a building first walk out by the nearest side, then follow the flow field as usual. `ConstructionPhase.nearestWayOut` already does this for builders at work.
-
-**Test to add:** Units starting at several points inside a building reach targets on all four sides of it.
-
-**Priority:** Low once "Buildings can be placed on top of units" (below) is fixed, because units then no longer end up inside a building that way. The worker in the example stood exactly on the edge of the depot, which may still happen.
-
 ## Show how many workers mine at each base and refinery
 
 **Missing:** The player cannot see whether a base or refinery has too few or too many workers.
@@ -267,7 +247,7 @@ Sources: [Blizzard's SC2 guide](https://news.blizzard.com/en-us/article/4552955/
 
 ## Buildings can be placed on top of units
 
-**Problem:** A building can be started while units stand on its site. They end up inside it and can get stuck, see "A unit inside a building can get stuck when ordered across it".
+**Problem:** A building can be started while units stand on its site, so they end up inside it until they walk back out.
 
 **Cause:** `Placement.canPlace` checks the terrain, other buildings and resources, but not units. A worker that reaches the site starts the building at once.
 
