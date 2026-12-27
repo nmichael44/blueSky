@@ -2,7 +2,8 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.world.{ StaticMap, Tile }
+import bluesky.core.scenario.StandardUnits
+import bluesky.core.world.{ Footprint, StaticMap, Tile }
 import munit.FunSuite
 
 final class MovementSuite extends FunSuite:
@@ -720,5 +721,201 @@ final class MovementSuite extends FunSuite:
       s"Marine stuck on corner sea instead of reaching queued $queuedTarget: $finalPos",
     )
     assertEquals(afterSea.orders.get(marineId.value), Some(OrderQueue.Empty))
+
+  test("worker on the north edge of a 2x2 Supply Depot reaches a build site directly south of it"):
+    val openMap: StaticMap = StaticMap.open(40, 40)
+    val stdRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs, openMap)
+    val startState: GameState = GameState.initial(Seed, Vector(PlayerState(player1, 500, 0, 0, 100, 0)))
+    val depotCenter: Vec2 = Vec2.fromInts(21, 19)
+    val workerStart: Vec2 = Vec2.fromInts(21, 18)
+    val buildAnchor: TileCoord = TileCoord(20, 20)
+    val workerId: EntityId = EntityId.First.next
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, depotCenter)),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.Worker, workerStart)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.PlaceBuilding(workerId, UnitKinds.SupplyDepot, buildAnchor, queued = false),
+        ),
+      ),
+    )
+
+    val (afterRun, eventsA) = Simulation.runScript(startState, stdRules, script, 100L)
+    val buildings: Vector[EntityId] = afterRun.buildings.getOrElse(player1.value, Vector.empty)
+    assertEquals(buildings.size, 2, s"Worker at $workerStart did not start the depot at $buildAnchor within 100 ticks")
+    assert(afterRun.dynamicBlocked.contains(openMap.indexOf(buildAnchor.x, buildAnchor.y)))
+
+    // Determinism: running the exact same script twice yields identical StateHash and events
+    val (afterReplay, eventsB) = Simulation.runScript(startState, stdRules, script, 100L)
+    assertEquals(StateHash.compute(afterReplay), StateHash.compute(afterRun))
+    assertEquals(eventsB, eventsA)
+
+  test("units starting inside 2x2, 3x3 and 4x4 buildings exit cleanly, reach all four sides, and never re-enter"):
+    val openMap: StaticMap = StaticMap.open(40, 40)
+    val stdRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs, openMap)
+    val startState: GameState = GameState.initial(Seed, Vector(PlayerState(player1, 500, 0, 0, 100, 0)))
+    val anchor: TileCoord = TileCoord(18, 18)
+    val unitId: EntityId = EntityId.First.next
+    val maxTicks: Long = 150L
+    val buildingCases: Vector[(UnitKindId, Int, String)] = Vector(
+      (UnitKinds.SupplyDepot, 2, "2x2"),
+      (UnitKinds.Barracks, 3, "3x3"),
+      (UnitKinds.CommandBase, 4, "4x4"),
+    )
+
+    buildingCases.foreach: (buildingKind, size, label) =>
+      val footprint: Footprint = Footprint(anchor, size)
+      val halfSpan: Fixed = Fixed.fromRatio(size.toLong, 2L)
+      val cx: Fixed = Fixed.fromInt(anchor.x) + halfSpan
+      val cy: Fixed = Fixed.fromInt(anchor.y) + halfSpan
+      val center: Vec2 = Vec2(cx, cy)
+      val offCenter: Vec2 = Vec2(cx - Fixed.fromRatio(7L, 20L), cy + Fixed.fromRatio(1L, 4L))
+      val northEdge: Vec2 = Vec2(cx, Fixed.fromInt(anchor.y))
+      val westEdge: Vec2 = Vec2(Fixed.fromInt(anchor.x), cy)
+      val nwCorner: Vec2 = Vec2.fromInts(anchor.x, anchor.y)
+
+      val starts: Vector[(String, Vec2)] = Vector(
+        ("center", center),
+        ("off-center", offCenter),
+        ("north-edge", northEdge),
+        ("west-edge", westEdge),
+        ("nw-corner", nwCorner),
+      )
+      val targets: Vector[(String, Vec2)] = Vector(
+        ("north", Vec2(cx, Fixed.fromInt(anchor.y - 4))),
+        ("south", Vec2(cx, Fixed.fromInt(anchor.y + size + 4))),
+        ("west", Vec2(Fixed.fromInt(anchor.x - 4), cy)),
+        ("east", Vec2(Fixed.fromInt(anchor.x + size + 4), cy)),
+      )
+
+      for
+        (startName, startPos) <- starts
+        (sideName, target) <- targets
+      do
+        val clue: String = s"$label building, start=$startName ($startPos), target=$sideName ($target)"
+        val script: Map[Tick, Vector[PlayerCommand]] = Map(
+          Tick(0L) -> Vector(
+            PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(buildingKind, center)),
+            PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.Worker, startPos)),
+          ),
+          Tick(1L) -> Vector(
+            PlayerCommand(
+              Tick(1L),
+              player1,
+              CommandPayload.IssueOrder(Vector(unitId), UnitOrder.MoveTo(target), queued = false),
+            ),
+          ),
+        )
+
+        var current: GameState = startState
+        var leftBuilding: Boolean = false
+        var t: Long = 0L
+        while t < maxTicks && !(t > 1L && current.orders.get(unitId.value).forall(_.isEmpty)) do
+          val (next, _) = Simulation.step(current, script.getOrElse(current.tick, Vector.empty), stdRules)
+          next.entityOf(unitId).foreach: base =>
+            val inBuilding: Boolean = footprint.contains(openMap.worldToTile(base.transform.position))
+            if !inBuilding then leftBuilding = true
+            else assert(!leftBuilding, s"$clue: re-entered building at ${base.transform.position} on tick $t")
+          current = next
+          t += 1L
+
+        val finalPos: Vec2 = current.entityOf(unitId).get.transform.position
+        assert(leftBuilding, s"$clue: never left building (at $finalPos)")
+        assert(
+          finalPos.distanceTo(target) <= Fixed.fromInt(ArrivalTolerance),
+          s"$clue: did not reach target within $maxTicks ticks (at $finalPos)",
+        )
+        assertEquals(current.orders.get(unitId.value), Some(OrderQueue.Empty), clue)
+
+  test("unit in the north half of a walled-in row of 2x2 depots exits south past the center"):
+    val wallMap: StaticMap = StaticMap.fromBuilder(32, 32): (_, y) =>
+      if y == 17 then Tile.Wall else Tile.Open
+    val wallRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs, wallMap)
+    val startState: GameState = GameState.initial(Seed, Vector(PlayerState(player1, 500, 0, 0, 100, 0)))
+    val unitId: EntityId = EntityId(4)
+    val maxTicks: Long = 120L
+
+    val starts: Vector[(String, Vec2)] = Vector(
+      ("above-center", Vec2(Fixed.fromInt(21), Fixed.fromRatio(91L, 5L))),
+      ("north-edge", Vec2.fromInts(21, 18)),
+      ("off-center-nw", Vec2(Fixed.fromRatio(103L, 5L), Fixed.fromRatio(183L, 10L))),
+    )
+    val targets: Vector[(String, Vec2)] = Vector(
+      ("south", Vec2.fromInts(21, 24)),
+      ("south-west", Vec2.fromInts(16, 24)),
+      ("south-east", Vec2.fromInts(26, 24)),
+    )
+
+    for
+      (startName, startPos) <- starts
+      (sideName, target) <- targets
+    do
+      val clue: String = s"depot row, start=$startName ($startPos), target=$sideName ($target)"
+      val script: Map[Tick, Vector[PlayerCommand]] = Map(
+        Tick(0L) -> Vector(
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, Vec2.fromInts(19, 19))),
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, Vec2.fromInts(21, 19))),
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, Vec2.fromInts(23, 19))),
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.Worker, startPos)),
+        ),
+        Tick(1L) -> Vector(
+          PlayerCommand(
+            Tick(1L),
+            player1,
+            CommandPayload.IssueOrder(Vector(unitId), UnitOrder.MoveTo(target), queued = false),
+          ),
+        ),
+      )
+
+      var current: GameState = startState
+      var leftRow: Boolean = false
+      var t: Long = 0L
+      while t < maxTicks && !(t > 1L && current.orders.get(unitId.value).forall(_.isEmpty)) do
+        val (next, _) = Simulation.step(current, script.getOrElse(current.tick, Vector.empty), wallRules)
+        next.entityOf(unitId).foreach: base =>
+          val tile: TileCoord = wallMap.worldToTile(base.transform.position)
+          val inRow: Boolean = next.dynamicBlocked.contains(wallMap.indexOf(tile.x, tile.y))
+          if !inRow then leftRow = true
+          else assert(!leftRow, s"$clue: re-entered depot row at ${base.transform.position} on tick $t")
+        current = next
+        t += 1L
+
+      val finalPos: Vec2 = current.entityOf(unitId).get.transform.position
+      assert(leftRow, s"$clue: never left depot row (at $finalPos)")
+      assert(
+        finalPos.distanceTo(target) <= Fixed.fromInt(ArrivalTolerance),
+        s"$clue: did not reach target within $maxTicks ticks (at $finalPos)",
+      )
+      assertEquals(current.orders.get(unitId.value), Some(OrderQueue.Empty), clue)
+
+  test("idle unit inside a building without an order is still pushed out by separation"):
+    val openMap: StaticMap = StaticMap.open(40, 40)
+    val stdRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs, openMap)
+    val startState: GameState = GameState.initial(Seed, Vector(PlayerState(player1, 500, 0, 0, 100, 0)))
+    val depotFootprint: Footprint = Footprint(TileCoord(20, 18), 2)
+    val workerId: EntityId = EntityId.First.next
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, Vec2.fromInts(21, 19))),
+        PlayerCommand(
+          Tick(0L),
+          player1,
+          CommandPayload.SpawnUnit(UnitKinds.Worker, Vec2(Fixed.fromInt(21), Fixed.fromRatio(37L, 2L))),
+        ),
+      ),
+    )
+
+    val (afterIdle, _) = Simulation.runScript(startState, stdRules, script, 60L)
+    val pos: Vec2 = afterIdle.entityOf(workerId).get.transform.position
+    assert(
+      !depotFootprint.contains(openMap.worldToTile(pos)),
+      s"Idle unit was not pushed out of depot footprint: $pos",
+    )
 
 end MovementSuite

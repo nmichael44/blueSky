@@ -104,6 +104,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       tracers = tracers,
       splashes = Vector.empty,
       headings = new HeadingCache(),
+      projectileArcs = new ProjectileArcCache(),
     )
     (ground, models, overlay)
   end packed
@@ -183,6 +184,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       splashes = Vector.empty,
       headings = new HeadingCache(),
       terrain = terrain,
+      projectileArcs = new ProjectileArcCache(),
     )
     // Player 1's Command Base sits on the elevation-1 plateau at z = ElevationStepHeight
     val baseZ: Float = models.batchFor(ModelLibrary.CommandBase).rawFloatAt(2)

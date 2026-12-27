@@ -61,3 +61,6 @@ replays/
 
 ### Python (Blender asset scripts) ###
 __pycache__/
+
+### AI Discussions (local review logs) ###
+/AI-discussions/

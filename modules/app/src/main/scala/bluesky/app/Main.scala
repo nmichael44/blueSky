@@ -1,14 +1,13 @@
 package bluesky.app
 
 import bluesky.ai.{ BotConfig, SkirmishBot }
-import bluesky.core.math.Vec2
 import bluesky.core.model.{ GameState, PlayerId }
 import bluesky.core.scenario.{ Scenario, ScenarioRegistry }
 import bluesky.core.sim.StateHash
 import bluesky.engine.*
 import bluesky.protocol.ReplayFile
-import bluesky.renderergl.{ GlClient, GlHudRenderer }
-import bluesky.ui.{ Camera, TerrainHeight, Viewport, VoiceLanguage }
+import bluesky.renderergl.GlClient
+import bluesky.ui.VoiceLanguage
 import cats.effect.{ ExitCode, IO, IOApp }
 import cats.syntax.applicativeError.*
 import java.nio.file.{ Files, Path }
@@ -36,15 +35,6 @@ object Main extends IOApp:
         val available: String = ScenarioRegistry.availableIds.mkString(", ")
         IO.raiseError(IllegalArgumentException(s"Unknown scenario '$scenarioId'. Available: $available"))
   end resolveScenario
-
-  private def cameraForPlayer(scenario: Scenario, playerId: PlayerId): Camera =
-    val focus: Vec2 = scenario.homeBaseFor(playerId)
-    val viewport: Viewport =
-      Viewport(GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
-    val maxTerrainZ: Double = TerrainHeight.fromMap(scenario.rules.map).maxHeight
-    Camera(focus.x.toDouble, focus.y.toDouble, Camera.DefaultDistance, viewport)
-      .clampedToMap(scenario.rules.map.width, scenario.rules.map.height, maxTerrainZ)
-  end cameraForPlayer
 
   override def run(args: List[String]): IO[ExitCode] =
     ClientCliConfig.parse(args) match
@@ -102,7 +92,7 @@ object Main extends IOApp:
         rules = scenario.rules,
         controlledPlayer = player1,
         networkStatus = None,
-        initialCamera = cameraForPlayer(scenario, player1),
+        initialCamera = MatchCamera.forPlayer(scenario, player1),
         windowTitle = s"BlueSky RTS — ${scenario.name} (Player 1 vs AI)",
         glDebug = glDebug,
         windowed = windowed,
@@ -183,7 +173,7 @@ object Main extends IOApp:
           rules = scenario.rules,
           controlledPlayer = session.localPlayerId,
           networkStatus = Some(netSource.status),
-          initialCamera = cameraForPlayer(scenario, session.localPlayerId),
+          initialCamera = MatchCamera.forPlayer(scenario, session.localPlayerId),
           windowTitle = title,
           glDebug = glDebug,
           windowed = windowed,
