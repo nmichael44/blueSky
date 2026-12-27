@@ -703,3 +703,24 @@ Measured with a single unit in simulation:
 **Tests to add:**
 - `CombatAndVisionSuite`: a unit ordered to attack an own unit or building destroys it. Without that order, own units next to each other never shoot at each other, also on attack-move, patrol and hold position. An order to attack oneself does nothing.
 - `WorldPickingSuite`: the new picker finds own units and buildings, prefers enemies, and ignores resources.
+
+## The placement preview looks almost the same on valid and invalid locations
+
+**Problem:** While choosing where to put a building, the player can hardly see whether the location is valid. They only find out from the refusal after clicking.
+
+**Cause:** `BattlefieldPacker.packPlacementPreview` does color the tiles of the site green or red, but the see-through building (`packGhost`, 80% opaque) stands on top and covers most of them. The building itself always looks the same, in the normal colors of the player.
+
+**Wanted:** The difference is obvious at a glance, before clicking:
+
+- **Building:** On an invalid location the whole preview building turns red. On a valid one it keeps its normal look, or gets a light green tint.
+- **Tiles:** The tile colors stay visible around and through the building, for example with a border around the site and a more transparent building. Red tiles show which part of the site is the problem.
+- **Not only color:** Add a sign that does not depend on telling red from green, for example a cross over the site or a "not allowed" cursor.
+- **Same rule as the click:** The look of the building follows `PlayerKnowledge.canPlace`, which the click uses too, so the preview never promises something that is then refused. It must not reveal buildings hidden in the fog of war.
+- **Planned buildings:** The previews of buildings that are already ordered (`packPlannedBuildings`) also use `packGhost` and keep their normal look.
+
+**Where:** `BattlefieldPacker.packPlacementPreview` and `packGhost`, and `model.vert` / `model.frag` for the tint. The model instance record in `ModelBatches` still has an unused value that can carry it. For the cursor, `syncCursorShape` in `GlClient`.
+
+**Related:** "A Command Base can be built right next to minerals and geysers" and "Buildings can be placed on top of units" add more reasons why a location is invalid. The preview has to show those too.
+
+**Tests to add:**
+- `InstanceBatchAndPackerSuite`: the preview building is marked invalid on blocked ground, on resources, partly outside the map, and for a Refinery away from a geyser. It is not marked on a valid location, on a building hidden in the fog of war, or for planned buildings.
