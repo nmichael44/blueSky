@@ -60,10 +60,8 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
   def clampLength(maxLength: Fixed): Vec2 =
     val lenSq: Fixed = lengthSquared
     val maxSq: Fixed = maxLength * maxLength
-    if lenSq <= maxSq || lenSq.isZero then this
-    else
-      val len: Fixed = lenSq.sqrt
-      Vec2((x * maxLength) / len, (y * maxLength) / len)
+    // The root of `lenSq` would be too inexact for short vectors.
+    if lenSq <= maxSq || lenSq.isZero then this else normalized * maxLength
   end clampLength
 
 end Vec2

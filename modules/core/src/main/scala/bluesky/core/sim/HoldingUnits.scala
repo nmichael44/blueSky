@@ -9,7 +9,7 @@ import bluesky.core.model.*
 private[sim] final class HoldingUnits(state: GameState):
   import HoldingUnits.*
 
-  private val isEmpty: Boolean = !HoldingUnits.anyIn(state)
+  val nonEmpty: Boolean = HoldingUnits.anyIn(state)
 
   /** Where `unit` gets to with `step` if it slides along the holding units in its way. `move` gives the position
     * after a step without regard to them.
@@ -43,7 +43,7 @@ private[sim] final class HoldingUnits(state: GameState):
 
   private def existsKnown(unit: EntityBase, at: Vec2, margin: Fixed): Boolean =
     var found: Boolean = false
-    if !isEmpty then
+    if nonEmpty then
       state.spatialGrid.foreachInRadius(at, unit.transform.radius + margin, state.entities): (otherId, other, _) =>
         if !found && (other ne unit) && isHolding(otherId, other, state) && isKnownTo(unit.owner, other, state) then
           found = true
@@ -52,7 +52,7 @@ private[sim] final class HoldingUnits(state: GameState):
 
   /** The nearest holding unit that `unit` would run into at `to`. A unit that already overlaps one may still leave. */
   private def obstacleAt(unit: EntityBase, to: Vec2): Option[EntityBase] =
-    if isEmpty then None
+    if !nonEmpty then None
     else
       var nearest: Option[EntityBase] = None
       var nearestDistSq: Fixed = Fixed.MaxValue

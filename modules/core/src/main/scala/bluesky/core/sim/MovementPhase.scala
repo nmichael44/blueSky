@@ -281,7 +281,7 @@ object MovementPhase:
     private val parkedCrowds: ParkedCrowds = ParkedCrowds(state, includesHolding = true)
     private val stoppedCrowds: ParkedCrowds = ParkedCrowds(state, includesHolding = false)
     private val holdingUnits: HoldingUnits = HoldingUnits(state)
-    private val anyHolding: Boolean = HoldingUnits.anyIn(state)
+    private val anyHolding: Boolean = holdingUnits.nonEmpty
 
     def stepEntity(rawId: Int): Unit =
       state.entities.get(rawId) match
@@ -442,7 +442,7 @@ object MovementPhase:
         wasMoving || !hasTimeLeft(rawId, queue)
       else
         val gotCloser: Boolean = moveToward(rawId, base, target, toTargetDistSq)
-        if !gotCloser && !state.harvesters.contains(rawId) && holdingUnits.isNextTo(base) then
+        if !gotCloser && anyHolding && !state.harvesters.contains(rawId) && holdingUnits.isNextTo(base) then
           !hasTimeLeft(rawId, queue)
         else
           if queue.blockedTicks > 0 then orderUpdates += (rawId -> queue.copy(blockedTicks = 0))
@@ -460,7 +460,7 @@ object MovementPhase:
       * hold their position, and is closer to `target`.
       */
     private def isBehindStoppedUnits(rawId: Int, base: EntityBase, target: Vec2): Boolean =
-      !state.harvesters.contains(rawId) && isCutOff(base, target) &&
+      isCutOff(base, target) && !state.harvesters.contains(rawId) &&
         directRoutesOf(base)
           .flatMap(_.fields.get(rules.map.worldToTile(target)))
           .exists: field =>
@@ -493,11 +493,16 @@ object MovementPhase:
         else
           val radius: Fixed = base.transform.radius
           // Without room at the target, units end up next to it. In the corner of two walls that is sqrt(2) * radius.
-          val slack: Fixed = if fitsAt(base, target) then Fixed.Zero else radius * CrampedSlackScale
-          (!slack.isZero && toTargetDistSq <= (radius + slack).squared) ||
-          parkedCrowds.isCovered(base.owner, base.spec.layer, target, slack) &&
-          parkedCrowds.hasJoined(rawId, base, target, toTargetDistSq): member =>
-            member.transform.position.distanceSquaredTo(target) <= (member.transform.radius + slack).squared
+          val maxSlack: Fixed = radius * CrampedSlackScale
+          val isNear: Boolean = toTargetDistSq <= (radius + maxSlack).squared
+          // Most units are still far away from a target that nobody is at. This is cheaper than looking for room there.
+          (isNear || parkedCrowds.isCovered(base.owner, base.spec.layer, target, maxSlack)) && {
+            val slack: Fixed = if fitsAt(base, target) then Fixed.Zero else maxSlack
+            (isNear && !slack.isZero) ||
+            parkedCrowds.isCovered(base.owner, base.spec.layer, target, slack) &&
+            parkedCrowds.hasJoined(rawId, base, target, toTargetDistSq): member =>
+              member.transform.position.distanceSquaredTo(target) <= (member.transform.radius + slack).squared
+          }
     end hasArrived
 
     /** Whether a unit has room at `target`, as far as its player knows. */
@@ -597,7 +602,8 @@ object MovementPhase:
           state.dynamicBlocked,
         )
       // Like in SC2, harvesting workers pass through everybody.
-      val isStoppable: Boolean = base.spec.layer == MovementLayer.Ground && !state.harvesters.contains(rawId)
+      val isStoppable: Boolean =
+        anyHolding && base.spec.layer == MovementLayer.Ground && !state.harvesters.contains(rawId)
       val movedPos: Vec2 =
         if isStoppable then holdingUnits.stepAround(base, stepVec, hasWay)(move) else move(stepVec)
       val actualVel: Vec2 = movedPos - base.transform.position
@@ -799,9 +805,9 @@ object MovementPhase:
               !(ignoreBuildings && otherBase.spec.isBuilding) &&
               otherBase.spec.layer == selfLayer
           val isOneParked: Boolean =
-            sameLayer && otherBase.owner == selfBase.owner && otherBase.spec.moveSpeed.isPositive &&
-              ParkedCrowds.isParked(otherId, otherBase, state) != isSelfParked
-          if sameLayer && (isSelfParked || !isOneParked) then
+            sameLayer && otherBase.owner == selfBase.owner &&
+              isOnlyOneParked(isSelfParked, otherId, otherBase, state)
+          if sameLayer && (!isOneParked || isSelfParked) then
             if distSq.isZero then
               // Also true for units up to 255 raw units apart on each axis, whose squared distance rounds to 0.
               val pushDir: Vec2 = deterministicOverlapNudge(selfId, otherId)
@@ -812,17 +818,22 @@ object MovementPhase:
               val diffY: Fixed = selfPos.y - otherBase.transform.position.y
               val dist: Fixed = distSq.sqrt
               val overlapRatio: Fixed = (minDist - dist) / minDist
-              if isOneParked then
-                val course: Vec2 = state.velocities.getOrElse(otherId, Vec2.Zero).normalized
-                val push: Vec2 = makeWayDirection(Vec2(diffX / dist, diffY / dist), course) * MakeWayWeight
-                forceX = forceX + (push.x * overlapRatio)
-                forceY = forceY + (push.y * overlapRatio)
-              else
-                forceX = forceX + ((diffX / dist) * overlapRatio)
-                forceY = forceY + ((diffY / dist) * overlapRatio)
+              val away: Vec2 = Vec2(diffX / dist, diffY / dist)
+              val push: Vec2 = if isOneParked then makeWayPush(away, otherId, state) else away
+              forceX = forceX + (push.x * overlapRatio)
+              forceY = forceY + (push.y * overlapRatio)
 
     Vec2(forceX, forceY)
   end computeSeparation
+
+  /** Whether exactly one of two units is parked. */
+  private def isOnlyOneParked(isSelfParked: Boolean, otherId: Int, other: EntityBase, state: GameState): Boolean =
+    other.spec.moveSpeed.isPositive && ParkedCrowds.isParked(otherId, other, state) != isSelfParked
+  end isOnlyOneParked
+
+  private def makeWayPush(away: Vec2, otherId: Int, state: GameState): Vec2 =
+    makeWayDirection(away, state.velocities.getOrElse(otherId, Vec2.Zero).normalized) * MakeWayWeight
+  end makeWayPush
 
   /** Which way a parked unit steps to make way for one that is headed along `course`. `away` leads straight away from
     * that unit. In front of it this would mean running ahead of it, so the parked unit mostly steps to the side.

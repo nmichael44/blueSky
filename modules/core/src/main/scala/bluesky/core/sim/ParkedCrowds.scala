@@ -105,8 +105,11 @@ private[sim] object ParkedCrowds:
     * times, but is not parked.
     */
   def isParked(rawId: Int, base: EntityBase, state: GameState): Boolean =
-    base.spec.moveSpeed.isPositive && !state.harvesters.contains(rawId) &&
-      state.orders.get(rawId).flatMap(_.current).forall(_.tag == UnitOrder.HoldPositionTag)
+    // Most units have an order, so this is asked first.
+    val hasNowhereToGo: Boolean = state.orders.get(rawId) match
+      case Some(queue) => queue.isEmpty || queue.orders.head.tag == UnitOrder.HoldPositionTag
+      case None        => true
+    hasNowhereToGo && base.spec.moveSpeed.isPositive && !state.harvesters.contains(rawId)
   end isParked
 
   /** `radiusSqSum` adds up the squared radius of all members, as a measure of the ground they cover. */
