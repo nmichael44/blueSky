@@ -6,7 +6,7 @@ import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.sim.{ Reducer, WorldDelta }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.{ Camera, HeadingCache, Rotation, SpriteKind, Viewport }
+import bluesky.ui.{ Camera, HeadingCache, ProjectileArcCache, Rotation, SpriteKind, Viewport }
 import java.nio.FloatBuffer
 import munit.FunSuite
 import scala.collection.immutable.IntMap
@@ -95,6 +95,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       tracers = tracers,
       splashes = Vector.empty,
       headings = new HeadingCache(),
+      projectileArcs = new ProjectileArcCache(),
     )
     (ground, models, overlay)
   end packed
@@ -174,6 +175,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       splashes = Vector.empty,
       headings = new HeadingCache(),
       terrain = terrain,
+      projectileArcs = new ProjectileArcCache(),
     )
     // Player 1's Command Base sits on the elevation-1 plateau at z = ElevationStepHeight
     val baseZ: Float = models.batchFor(ModelLibrary.CommandBase).rawFloatAt(2)

@@ -92,7 +92,7 @@ object BattlefieldPacker:
     splashes: Vector[GlSplash],
     headings: HeadingCache,
     terrain: TerrainHeight = TerrainHeight.Flat,
-    projectileArcs: ProjectileArcCache = new ProjectileArcCache(),
+    projectileArcs: ProjectileArcCache,
   ): Unit =
     ground.clear()
     models.clear()
