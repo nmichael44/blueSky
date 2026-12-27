@@ -339,28 +339,6 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
 - **Short timeout:** About 50 ms, so that `stopRequested` and new events are still handled quickly.
 - **Check by hand:** Minimize and restore, both in a window and in full screen. The zoom and position of the camera stay the same (`Camera.clampedToMap` takes care of this since PR #120), and a match that ends while minimized shows its result afterwards.
 
-## The bot does not defend its Barracks, army and ramp on `Skirmish160x160`
-
-**Problem:** On the 160x160 map (PR #122, the new default) a player can walk up the ramp of the bot's main base and destroy its Barracks and army bit by bit. The bot gives no order to defend them.
-
-**Cause:** `SkirmishBot.decide` only reacts to enemies within `BaseDefenseRadiusTiles` (12) of its Command Base, which was enough for the small map:
-
-| Distance from the Command Base | `Skirmish80x56` | `Skirmish160x160` |
-| :--- | :--- | :--- |
-| Barracks | about 8 tiles | 12.7 tiles |
-| Marines at the start | about 6 to 10 tiles | 15 to 18 tiles |
-| Middle of the ramp | about 14 tiles | about 25 tiles |
-
-Idle units never walk toward an enemy, they only shoot at what is already in range. So without an order only the units closest to the fight take part. Attack waves are also turned off in `Main` for testing (`attackWaveSize = Int.MaxValue`), so the bot never fights in any other way.
-
-**Wanted:** The bot sends its idle army against visible enemies near any of its buildings, not only near a Command Base. This also covers expansions and other maps.
-
-- **How far:** About 16 tiles around each building. The middle of the ramp is 12.7 tiles away from the Barracks, so 12 is just too little.
-- **Several threats:** Decide which one comes first, for example the one nearest to a building.
-- **Afterwards:** The army stays where the fight ended. Check whether it should return to the base.
-- **Where:** `baseThreatOpt` in `SkirmishBot.decide`.
-- **Tests:** An enemy next to the Barracks, but more than 12 tiles away from the Command Base, makes the idle army attack it. An enemy far away from all buildings does not. `SkirmishBotSuite` has no test for defending yet.
-
 ## The bot never trains workers on `Skirmish160x160`
 
 **Problem:** The bot's income never grows on the 160x160 map. It only trains workers while it has fewer than `BotConfig.DefaultTargetWorkers` (6), but starts with 8 there. On `Skirmish80x56` it starts with 4.
