@@ -2,6 +2,7 @@ package bluesky.server
 
 import bluesky.core.model.{ PlayerId, Tick }
 import bluesky.core.sim.PlayerCommand
+import bluesky.core.util.VectorConcat
 import bluesky.protocol.*
 import cats.effect.{ Ref, Sync }
 import cats.effect.std.Random
@@ -290,7 +291,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
         )
         val updatedSession: ClientSession[F] = session.copy(roomCode = Some(code), playerId = Some(assignedId))
         val outbound: Vector[Outbound[F]] =
-          reply(session, ServerMessage.RoomCreated(code, assignedId)) ++ broadcastRoomUpdated(room)
+          VectorConcat.concat(reply(session, ServerMessage.RoomCreated(code, assignedId)), broadcastRoomUpdated(room))
         (
           st.copy(sessions = st.sessions.updated(connId, updatedSession), rooms = st.rooms.updated(code, room)),
           outbound,
@@ -414,7 +415,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
         rooms = st.rooms.updated(code, room),
         recordedMatches = st.recordedMatches.updated(code, initialRecord),
       ),
-      roomUpdates ++ matchStarts,
+      VectorConcat.concat(roomUpdates, matchStarts),
     )
   end startMatch
 
@@ -569,7 +570,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
       val updatedRoom: Room[F] = room.copy(members = updatedMembers)
       (
         baseState.copy(rooms = baseState.rooms.updated(code, updatedRoom)),
-        notifications ++ broadcastRoomUpdated(updatedRoom),
+        VectorConcat.concat(notifications, broadcastRoomUpdated(updatedRoom)),
         None,
       )
     else if updatedMembers.size < RelaySettings.MinPlayersPerRoom then
@@ -581,7 +582,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
         (baseState.copy(rooms = baseState.rooms.updated(code, updatedRoom)), notifications, None)
       else
         val (drainedState, drainedOutbound) = drainReadyTurns(baseState, code, updatedRoom, nowNanos)
-        (drainedState, notifications ++ drainedOutbound, None)
+        (drainedState, VectorConcat.concat(notifications, drainedOutbound), None)
   end applyMemberDeparture
 
   private def resolveUnassignedSession(

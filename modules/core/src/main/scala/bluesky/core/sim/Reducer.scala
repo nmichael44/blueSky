@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ DeterministicRng, Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.util.VectorConcat
 import bluesky.core.world.{ FlowFieldCache, SpatialGrid, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
@@ -298,7 +299,10 @@ object Reducer:
             case Some(existing) =>
               val updated: ProductionQueue =
                 if d.queued then
-                  existing.withRally(existing.rallyPoint.orElse(d.rallyPoint), existing.rallyOrders ++ d.orders)
+                  existing.withRally(
+                    existing.rallyPoint.orElse(d.rallyPoint),
+                    VectorConcat.concat(existing.rallyOrders, d.orders),
+                  )
                 else
                   existing.withRally(d.rallyPoint, d.orders)
               producers = producers.updated(d.buildingId.value, updated)

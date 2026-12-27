@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.util.VectorConcat
 import bluesky.core.world.VisionGrid
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
@@ -132,7 +133,7 @@ object CombatPhase:
     val allIds: Vector[Int] = state.entities.keysIterator.toVector
     val unitResult: CombatShardResult = runUnitShard(allIds, state, rules, preAcquiredTargets)
     val (projDeltas, projEvents) = stepProjectiles(state)
-    (unitResult.deltas ++ projDeltas, unitResult.events ++ projEvents)
+    (VectorConcat.concat(unitResult.deltas, projDeltas), VectorConcat.concat(unitResult.events, projEvents))
   end run
 
   /** Finds the nearest visible living enemy within `searchRange` of `base` (using zero-allocation `SpatialGrid`). */

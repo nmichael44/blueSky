@@ -2,6 +2,7 @@ package bluesky.ui
 
 import bluesky.core.model.*
 import bluesky.core.sim.CommandPhase
+import bluesky.core.util.VectorConcat
 import scala.annotation.switch
 
 /** Action triggered by clicking a Command Card button or pressing its hotkey. */
@@ -224,7 +225,7 @@ object CommandCard:
                         action = CardAction.CancelProduction(producerId, queuedCount - 1),
                       ),
                     )
-                (s"${bSpec.name} (Train)", trainButtons ++ cancelButtons)
+                (s"${bSpec.name} (Train)", VectorConcat.concat(trainButtons, cancelButtons))
 
               case None if hasWorkers && selectedOwned.forall((id, _, _) => state.isConstructing(id)) =>
                 val haltBtn: CardButton = CardButton(

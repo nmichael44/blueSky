@@ -3,6 +3,7 @@ package bluesky.core.scenario
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.*
+import bluesky.core.util.VectorConcat
 import bluesky.core.world.{ StaticMap, Tile }
 import scala.collection.immutable.IntMap
 
@@ -137,7 +138,7 @@ object Skirmish80x56 extends Scenario:
         spawnGeyser(8, 5),
         spawnGeyser(8, 49),
       )
-      northMin ++ southMin ++ expGas
+      VectorConcat.concat(northMin, southMin, expGas)
 
     val p2Expansions: Vector[PlayerCommand] =
       val northMin: Vector[PlayerCommand] = Vector.tabulate(MineralPatchCount): i =>
@@ -148,7 +149,7 @@ object Skirmish80x56 extends Scenario:
         spawnGeyser(71, 5),
         spawnGeyser(71, 49),
       )
-      northMin ++ southMin ++ expGas
+      VectorConcat.concat(northMin, southMin, expGas)
 
     val p1Buildings: Vector[PlayerCommand] = Vector(
       PlayerCommand(Tick.Zero, Player1, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(P1BaseTileX, P1BaseTileY))),
@@ -188,9 +189,13 @@ object Skirmish80x56 extends Scenario:
     val p2Tanks: Vector[PlayerCommand] = Vector.tabulate(InitialTanks): i =>
       PlayerCommand(Tick.Zero, Player2, CommandPayload.SpawnUnit(tankKind, Vec2.fromInts(62, 26 + i * 3)))
 
-    p1Minerals ++ p1Gas ++ p2Minerals ++ p2Gas ++ p1Expansions ++ p2Expansions ++
-      p1Buildings ++ p1Workers ++ p1Marines ++ p1Scouts ++ p1Tanks ++
-      p2Buildings ++ p2Workers ++ p2Marines ++ p2Scouts ++ p2Tanks
+    val resourceSpawns: Vector[PlayerCommand] =
+      VectorConcat.concat(p1Minerals, p1Gas, p2Minerals, p2Gas, p1Expansions, p2Expansions)
+    val p1Spawns: Vector[PlayerCommand] =
+      VectorConcat.concat(p1Buildings, p1Workers, p1Marines, p1Scouts, p1Tanks)
+    val p2Spawns: Vector[PlayerCommand] =
+      VectorConcat.concat(p2Buildings, p2Workers, p2Marines, p2Scouts, p2Tanks)
+    VectorConcat.concat(resourceSpawns, p1Spawns, p2Spawns)
 
   override def buildInitialState(seed: Long): GameState =
     val middleY: Int = FirstMineralY + (MineralPatchCount / 2) * MineralSpacing

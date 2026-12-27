@@ -1,4 +1,4 @@
-package bluesky.core.model
+package bluesky.core.util
 
 import munit.ScalaCheckSuite
 import org.scalacheck.Gen

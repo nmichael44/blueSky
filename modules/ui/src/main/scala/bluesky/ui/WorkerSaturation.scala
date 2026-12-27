@@ -2,6 +2,7 @@ package bluesky.ui
 
 import bluesky.core.math.Fixed
 import bluesky.core.model.*
+import bluesky.core.util.VectorConcat
 import scala.collection.immutable.IntMap
 
 /** Saturation state of a Command Base's mineral line or a Refinery's gas geyser. */
@@ -56,7 +57,7 @@ object WorkerSaturation:
       commandBaseBadges(state, player, camera, spriteKinds, workersByNode)
     val refineryBadges: Vector[SaturationBadge] =
       gasRefineryBadges(state, player, camera, spriteKinds, workersByNode)
-    baseBadges ++ refineryBadges
+    VectorConcat.concat(baseBadges, refineryBadges)
   end badgesFor
 
   private def countWorkersByNode(state: GameState, player: PlayerId): IntMap[Int] =

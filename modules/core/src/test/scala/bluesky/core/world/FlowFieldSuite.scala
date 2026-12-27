@@ -4,6 +4,7 @@ import bluesky.core.math.Vec2
 import bluesky.core.model.*
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.sim.*
+import bluesky.core.util.SortedVector
 import munit.ScalaCheckSuite
 import org.scalacheck.{ Gen, Prop }
 import scala.collection.immutable.{ BitSet, IntMap }
