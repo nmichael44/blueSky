@@ -452,4 +452,40 @@ final class SkirmishBotSuite extends CatsEffectSuite:
       SkirmishBot.decide(FogView.forPlayer(unfinishedState, player2), defenseConfig(player2), defenseRules)
     assertEquals(attackMoveOrders(unfinishedDecisions), Vector((Vector(EntityId(2)), unfinishedEnemyPos)))
 
+  private def rememberedEnemyBaseView: (GameState, EntityId, Vec2, EntityId) =
+    val enemyBasePos: Vec2 = Vec2.fromInts(22, 10)
+    val enemyBaseId: EntityId = EntityId(1)
+    val scoutId: EntityId = EntityId(3)
+    val defenderId: EntityId = EntityId(4)
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(baseKind, enemyBasePos)),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(19, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(6, 10))),
+    )
+    val (seen, _) = Simulation.step(freshMatch, spawns, defenseRules)
+    val scout: EntityBase = seen.entities(scoutId.value)
+    val home: EntityBase = scout.copy(transform = scout.transform.copy(position = Vec2.fromInts(6, 14)))
+    val (fogged, _) =
+      Simulation.step(seen.copy(entities = seen.entities.updated(scoutId.value, home)), Vector.empty, defenseRules)
+    (FogView.forPlayer(fogged, player2), enemyBaseId, enemyBasePos, defenderId)
+  end rememberedEnemyBaseView
+
+  test("SkirmishBot.decide does not send a defense order for a remembered enemy building in fog"):
+    val (view, enemyBaseId, enemyBasePos, _) = rememberedEnemyBaseView
+    assert(view.entities.contains(enemyBaseId.value))
+    assert(view.fogOfWar.get(player2.value).exists(!_.isPositionVisible(enemyBasePos)))
+
+    val decisions: Vector[PlayerCommand] = SkirmishBot.decide(view, defenseConfig(player2), defenseRules)
+    assertEquals(attackMoveOrders(decisions), Vector.empty)
+
+  test("SkirmishBot.decide still targets a remembered enemy building in fog when launching an attack wave"):
+    val (view, enemyBaseId, enemyBasePos, defenderId) = rememberedEnemyBaseView
+    assert(view.entities.contains(enemyBaseId.value))
+    assert(view.fogOfWar.get(player2.value).exists(!_.isPositionVisible(enemyBasePos)))
+
+    val cfg: BotConfig = defenseConfig(player2).copy(attackWaveSize = 1)
+    val decisions: Vector[PlayerCommand] = SkirmishBot.decide(view, cfg, defenseRules)
+    assertEquals(attackMoveOrders(decisions), Vector((Vector(defenderId), enemyBasePos)))
+
 end SkirmishBotSuite

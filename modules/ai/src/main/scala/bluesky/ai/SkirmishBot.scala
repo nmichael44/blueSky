@@ -143,16 +143,11 @@ object SkirmishBot:
             cmds += PlayerCommand(tick, playerId, CommandPayload.TrainUnit(id, unitSpec.kind))
 
     // 3. Defend any own building or launch coordinated AttackMove wave
-    val visionOpt: Option[VisionGrid] = view.fogOfWar.get(playerId.value)
-
-    val visibleEnemies: Vector[(EntityId, EntityBase)] =
+    val knownEnemies: Vector[(EntityId, EntityBase)] =
       view.entities.iterator
         .collect:
           case (rawId, base)
-              if !base.owner.isNeutral &&
-                base.owner != playerId &&
-                view.vitals.get(rawId).exists(_.isAlive) &&
-                visionOpt.forall(_.isPositionVisible(base.transform.position)) =>
+              if !base.owner.isNeutral && base.owner != playerId && view.vitals.get(rawId).exists(_.isAlive) =>
             (EntityId(rawId), base)
         .toVector
 
@@ -167,12 +162,12 @@ object SkirmishBot:
 
     if idleCombatIds.nonEmpty then
       val baseThreatOpt: Option[Vec2] =
-        if visibleEnemies.isEmpty then None
+        if knownEnemies.isEmpty then None
         else
           val friendlyBuildingPositions: Vector[Vec2] =
             friendlyUnits.collect:
               case (_, base, spec) if spec.isBuilding => base.transform.position
-          nearestBaseThreat(friendlyBuildingPositions, visibleEnemies)
+          nearestBaseThreat(friendlyBuildingPositions, knownEnemies, view.fogOfWar.get(playerId.value))
 
       baseThreatOpt match
         case Some(threatPos) =>
@@ -183,7 +178,7 @@ object SkirmishBot:
           )
         case None if idleCombatIds.size >= config.attackWaveSize =>
           val attackPos: Vec2 =
-            visibleEnemies.headOption.map(_._2.transform.position).getOrElse(config.attackTargetFallback)
+            knownEnemies.headOption.map(_._2.transform.position).getOrElse(config.attackTargetFallback)
           cmds += PlayerCommand(
             tick,
             playerId,
@@ -197,6 +192,7 @@ object SkirmishBot:
   private def nearestBaseThreat(
     buildingPositions: Vector[Vec2],
     enemies: Vector[(EntityId, EntityBase)],
+    visionOpt: Option[VisionGrid],
   ): Option[Vec2] =
     if buildingPositions.isEmpty || enemies.isEmpty then None
     else
@@ -207,19 +203,20 @@ object SkirmishBot:
       while e < enemies.length do
         val (enemyId, enemyBase) = enemies(e)
         val enemyPos: Vec2 = enemyBase.transform.position
-        var b: Int = 0
-        while b < buildingPositions.length do
-          val distSq: Fixed = enemyPos.distanceSquaredTo(buildingPositions(b))
-          if distSq <= BaseDefenseRadiusSq then
-            val isBetter: Boolean =
-              bestIndex == NoThreatIndex ||
-                distSq < bestDistSq ||
-                (distSq == bestDistSq && enemyId.value < bestId)
-            if isBetter then
-              bestIndex = e
-              bestDistSq = distSq
-              bestId = enemyId.value
-          b += 1
+        if visionOpt.forall(_.isPositionVisible(enemyPos)) then
+          var b: Int = 0
+          while b < buildingPositions.length do
+            val distSq: Fixed = enemyPos.distanceSquaredTo(buildingPositions(b))
+            if distSq <= BaseDefenseRadiusSq then
+              val isBetter: Boolean =
+                bestIndex == NoThreatIndex ||
+                  distSq < bestDistSq ||
+                  (distSq == bestDistSq && enemyId.value < bestId)
+              if isBetter then
+                bestIndex = e
+                bestDistSq = distSq
+                bestId = enemyId.value
+            b += 1
         e += 1
       if bestIndex != NoThreatIndex then Some(enemies(bestIndex)._2.transform.position)
       else None
