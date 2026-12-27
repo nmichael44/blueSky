@@ -30,15 +30,16 @@ object StandardUnits:
   private inline val FactoryMineralCost = 150
   private inline val FactoryGasCost = 50
   private inline val RefineryMineralCost = 75
-  private inline val WorkerBuildTicks = 60
-  private inline val MarineBuildTicks = 80
-  private inline val ScoutBuildTicks = 100
-  private inline val TankBuildTicks = 140
-  private inline val BaseBuildTicks = 360
-  private inline val BarracksBuildTicks = 240
-  private inline val DepotBuildTicks = 160
-  private inline val FactoryBuildTicks = 280
-  private inline val RefineryBuildTicks = 200
+  // Build and train times in ticks at 20 Hz (Tick.TicksPerSecond)
+  private inline val WorkerBuildTicks = 160
+  private inline val MarineBuildTicks = 240
+  private inline val ScoutBuildTicks = 400
+  private inline val TankBuildTicks = 480
+  private inline val BaseBuildTicks = 1000
+  private inline val BarracksBuildTicks = 560
+  private inline val DepotBuildTicks = 300
+  private inline val FactoryBuildTicks = 640
+  private inline val RefineryBuildTicks = 360
   private inline val BaseSupplyProvided = 40
   private inline val DepotSupplyProvided = 12
   private inline val BaseFootprint = 4
