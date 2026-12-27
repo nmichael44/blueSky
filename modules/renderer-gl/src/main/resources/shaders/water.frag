@@ -17,48 +17,18 @@ out vec4 FragColor;
 
 #include "fog_sample.glsl"
 #include "shadow_sample.glsl"
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm3(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-  for (int i = 0; i < 3; i++) {
-    v += a * vnoise(p);
-    p = rot * p * 2.05 + vec2(11.3, 27.1);
-    a *= 0.5;
-  }
-  return v;
-}
-
-vec3 tonemap(vec3 c) {
-  return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
-}
+#include "sunlight.glsl"
+#include "noise.glsl"
 
 void main() {
   vec2 xy = vWorldPos.xy;
-  vec2 uv = (xy * 2.0 + 0.5) / uHeightGridSize;
+  // 4 = TerrainHeight.Subdivisions
+  vec2 uv = (xy * 4.0 + 0.5) / uHeightGridSize;
   float bedZ = texture(uHeightTex, uv).r;
   float rawDepth = vWorldPos.z - bedZ;
   if (rawDepth <= 0.001) discard;
   // Subtle organic shoreline contour variation so lake & lava banks curve smoothly
-  float coastWarp = (fbm3(xy * 0.52 + vec2(4.7, 9.1)) - 0.5) * 0.11;
+  float coastWarp = (fbm(xy * 0.52 + vec2(4.7, 9.1)) - 0.5) * 0.11;
   float depth = rawDepth + coastWarp * smoothstep(0.0, 0.14, rawDepth);
   if (depth <= 0.002) discard;
 
@@ -70,32 +40,31 @@ void main() {
   float alpha = 1.0;
 
   if (uTheme == 2) {
-    // === MOLTEN LAVA (VolcanicCaldera): glowing magma fissures beneath drifting dark basalt crust ===
-    vec2 flowA = xy * 0.32 + vec2(uTime * 0.07, -uTime * 0.05);
-    vec2 flowB = xy * 0.64 + vec2(-uTime * 0.05, uTime * 0.08);
-    float swirl = fbm3(flowA) * 0.62 + fbm3(flowB) * 0.38;
-    float crack = 1.0 - abs(vnoise(xy * 0.82 + vec2(swirl * 1.9, uTime * 0.11)) * 2.0 - 1.0);
-    float magmaHeat = pow(clamp(crack, 0.0, 1.0), 2.5);
-    float shoreHeat = smoothstep(0.28, 0.02, depth);
+    // === MOLTEN LAVA (VolcanicCaldera): dark crust plates drifting on glowing magma ===
+    vec2 drift = vec2(uTime * 0.035, -uTime * 0.022);
+    vec2 warp = vec2(vnoise(xy * 0.9 + drift * 2.0), vnoise(xy * 0.9 + 31.0 - drift * 2.0)) - 0.5;
+    vec4 plate = cells(xy * 0.62 + drift + warp * 0.85);
+    vec4 shard = cells(xy * 1.9 + drift * 3.0 + warp);
+    float stream = fbm(xy * 0.24 - drift * 1.5 + 8.0);
+    float pulse = 0.85 + 0.15 * sin(uTime * 0.9 + plate.w * 20.0);
+    float shoreHeat = smoothstep(0.30, 0.02, depth);
+    float open = 0.05 + 0.32 * smoothstep(0.46, 0.68, stream) + 0.10 * shoreHeat;
+    float heat = smoothstep(open + 0.10, open * 0.35, plate.x);
+    heat = max(heat, smoothstep(0.045, 0.0, shard.x) * 0.55 * smoothstep(0.30, 0.55, stream));
 
-    vec3 crustDark = vec3(0.025, 0.018, 0.022);
-    vec3 crimsonGlow = vec3(0.92, 0.11, 0.015);
-    vec3 orangeMagma = vec3(1.65, 0.48, 0.035);
-    vec3 whiteHot = vec3(2.45, 1.70, 0.48);
-
-    vec3 lava = mix(crustDark, crimsonGlow, smoothstep(0.38, 0.64, swirl * 0.68 + magmaHeat * 0.58));
-    lava = mix(lava, orangeMagma, smoothstep(0.56, 0.82, magmaHeat + shoreHeat * 0.32));
-    lava = mix(lava, whiteHot, smoothstep(0.84, 0.97, magmaHeat));
-    lava += vec3(0.95, 0.25, 0.02) * shoreHeat * 0.55;
-    linearColor = lava;
+    vec3 crust = vec3(0.030, 0.022, 0.022) * (0.6 + plate.w * 0.8) * (0.8 + 0.4 * shard.w);
+    crust += vec3(0.20, 0.022, 0.004) * smoothstep(open + 0.28, open, plate.x);
+    vec3 magma = mix(vec3(0.42, 0.030, 0.004), vec3(1.05, 0.170, 0.012), smoothstep(0.25, 0.85, heat));
+    magma = mix(magma, vec3(1.55, 0.52, 0.055), smoothstep(0.80, 1.0, heat) * smoothstep(0.42, 0.70, fbm(xy * 1.3 - drift * 4.0)));
+    linearColor = mix(crust, magma * pulse, smoothstep(0.05, 0.45, heat));
     alpha = smoothstep(0.0, 0.08, depth);
   } else {
     // === CRYSTAL TURQUOISE WATER (EmeraldArchipelago) or GLACIAL FJORD WATER (AlpineFjord) ===
     float t = uTime * 0.45;
     vec2 w1 = xy * 0.55 + vec2(t * 0.42, t * 0.24);
     vec2 w2 = xy * 0.95 + vec2(-t * 0.30, t * 0.38);
-    float n1 = fbm3(w1);
-    float n2 = fbm3(w2);
+    float n1 = fbm(w1);
+    float n2 = fbm(w2);
     float wave = n1 * 0.6 + n2 * 0.4;
 
     // Perturbed water normal for sky reflection & sparkling sun specular

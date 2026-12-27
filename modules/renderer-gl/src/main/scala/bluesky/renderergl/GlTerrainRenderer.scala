@@ -1,16 +1,16 @@
 package bluesky.renderergl
 
-import bluesky.core.scenario.{ MapLandmark, MapTheme }
+import bluesky.core.scenario.MapTheme
 import bluesky.core.world.StaticMap
 import bluesky.ui.{ Camera, TerrainHeight }
 import java.nio.FloatBuffer
 import org.lwjgl.opengl.GL46C.*
 import org.lwjgl.system.MemoryUtil
 
-/** OpenGL 4.6 Core renderer for the 3D heightfield terrain mesh, cliff props, animated water/lava, and height texture.
+/** OpenGL 4.6 Core renderer for the 3D heightfield terrain mesh, animated water/lava, and height texture.
   *
-  * Renders both into the sun shadow map (so cliffs, spires, and 3D forest trees cast real shadows across low ground and
-  * water) and into the main color/depth buffer with linear PBR lighting, theme biome splatting, and projected FoW.
+  * Renders both into the sun shadow map (so cliffs cast real shadows across low ground and water) and into the main
+  * color/depth buffer with linear PBR lighting, theme materials, and projected FoW.
   */
 final class GlTerrainRenderer private (
   sceneProgram: Int,
@@ -19,7 +19,7 @@ final class GlTerrainRenderer private (
   vao: Int,
   vertexBuffer: Int,
   indexBuffer: Int,
-  indexCount: Int,
+  chunks: Vector[TerrainChunk],
   val hasWater: Boolean,
   val theme: MapTheme,
   val heightTexture: Int,
@@ -28,8 +28,8 @@ final class GlTerrainRenderer private (
 ):
   import GlTerrainRenderer.*
 
-  /** Renders terrain, cliff boulders, spires, and 3D trees into the currently bound shadow framebuffer. */
-  def renderShadows(lightMatrix: Array[Float]): Unit =
+  /** Renders the terrain in `area` into the currently bound shadow framebuffer. */
+  def renderShadows(lightMatrix: Array[Float], area: MapArea): Unit =
     glEnable(GL_DEPTH_TEST)
     glDepthFunc(GL_LESS)
     glDisable(GL_BLEND)
@@ -37,15 +37,14 @@ final class GlTerrainRenderer private (
     glPolygonOffset(ShadowSlopeBias, ShadowConstantBias)
     glProgramUniformMatrix4fv(shadowProgram, ViewProjLoc, false, lightMatrix)
     glUseProgram(shadowProgram)
-    glBindVertexArray(vao)
-    glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0L)
-    glBindVertexArray(0)
+    drawChunks(area)
     glDisable(GL_POLYGON_OFFSET_FILL)
   end renderShadows
 
-  /** Renders the lit, shadowed, and fog-projected 3D terrain mesh into the active framebuffer. */
+  /** Renders the lit, shadowed, and fog-projected 3D terrain in `area` into the active framebuffer. */
   def renderScene(
     camera: Camera,
+    area: MapArea,
     worldMatrix: Array[Float],
     lightMatrix: Array[Float],
     fogTexture: Int,
@@ -72,10 +71,16 @@ final class GlTerrainRenderer private (
     glBindTextureUnit(FogTextureUnit, fogTexture)
     glBindTextureUnit(ShadowTextureUnit, shadowTexture)
     glUseProgram(sceneProgram)
-    glBindVertexArray(vao)
-    glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0L)
-    glBindVertexArray(0)
+    drawChunks(area)
   end renderScene
+
+  private def drawChunks(area: MapArea): Unit =
+    glBindVertexArray(vao)
+    chunks.foreach: chunk =>
+      if chunk.area.overlaps(area) then
+        glDrawElements(GL_TRIANGLES, chunk.indexCount, GL_UNSIGNED_INT, chunk.firstIndex.toLong * IndexBytes)
+    glBindVertexArray(0)
+  end drawChunks
 
   /** Renders animated translucent turquoise water, glacial fjords, or molten lava over the terrain bed. */
   def renderWater(
@@ -148,6 +153,7 @@ object GlTerrainRenderer:
   private inline val QuadIndexCount = 6
   private inline val VertexBinding = 0
   private inline val FloatBytes = 4
+  private inline val IndexBytes = 4
   private inline val ShadowSlopeBias = 2.0f
   private inline val ShadowConstantBias = 4.0f
   private inline val IdleGridStrength = 0.0f
@@ -156,16 +162,15 @@ object GlTerrainRenderer:
   def create(
     map: StaticMap,
     terrainHeight: TerrainHeight,
-    theme: MapTheme = MapTheme.FrontierCanyon,
-    mainBasePositions: Vector[(Double, Double)] = Vector.empty,
-    landmarks: Vector[MapLandmark] = Vector.empty,
+    theme: MapTheme,
+    mainBasePositions: Vector[(Double, Double)],
   ): GlTerrainRenderer =
     val scene: Int = GlShaders.compileProgram(GlShaders.Terrain3dVert, GlShaders.Terrain3dFrag, "terrain3d")
     val shadow: Int =
       GlShaders.compileProgram(GlShaders.Terrain3dShadowVert, GlShaders.Terrain3dShadowFrag, "terrain3d shadow")
     val water: Int = GlShaders.compileProgram(GlShaders.WaterVert, GlShaders.WaterFrag, "water")
 
-    val mesh: TerrainMesh = TerrainMesh.build(map, terrainHeight, theme, mainBasePositions, landmarks)
+    val mesh: TerrainMesh = TerrainMesh.build(map, terrainHeight, theme, mainBasePositions)
 
     val vertexBuffer: Int = glCreateBuffers()
     glNamedBufferStorage(vertexBuffer, mesh.vertices, 0)
@@ -190,7 +195,7 @@ object GlTerrainRenderer:
       vao = vao,
       vertexBuffer = vertexBuffer,
       indexBuffer = indexBuffer,
-      indexCount = mesh.indices.length,
+      chunks = mesh.chunks,
       hasWater = map.hasWater,
       theme = theme,
       heightTexture = heightTex,

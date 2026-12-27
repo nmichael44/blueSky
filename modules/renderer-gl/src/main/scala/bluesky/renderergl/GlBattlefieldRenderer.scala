@@ -32,6 +32,7 @@ final class GlBattlefieldRenderer private (
   terrainTex: Int,
   fogTex: Int,
   modelRenderer: GlModelRenderer,
+  doodadRenderer: GlDoodadRenderer,
 ):
   import GlBattlefieldRenderer.*
 
@@ -41,7 +42,8 @@ final class GlBattlefieldRenderer private (
   private inline val OverlayBatchIndex = 1
   private inline val MinimapBatchIndex = 2
   private inline val FirstModelBatchIndex = 3
-  private inline val BatchesPerFrame = FirstModelBatchIndex + ModelLibrary.Count
+  private inline val FirstDoodadBatchIndex = FirstModelBatchIndex + ModelLibrary.Count
+  private inline val BatchesPerFrame = FirstDoodadBatchIndex + DoodadLibrary.Count
 
   private val fogScratch: Array[Byte] = new Array[Byte](mapWidth * mapHeight)
   private val fogBuffer: ByteBuffer = MemoryUtil.memAlloc(mapWidth * mapHeight)
@@ -81,6 +83,7 @@ final class GlBattlefieldRenderer private (
     glDepthMask(true)
 
     val worldMatrix: Array[Float] = camera.viewProjection
+    val visibleArea: MapArea = MapArea.around(camera)
     val lightMatrix: Array[Float] = SunLight.viewProjection(camera.groundFootprint, terrainHeight.maxHeight)
     val screenMatrix: Array[Float] = flatProjection(0.0, 0.0, 1.0, camera.viewport)
     val minimapMatrix: Array[Float] =
@@ -95,32 +98,53 @@ final class GlBattlefieldRenderer private (
     while model < ModelLibrary.Count do
       frameBatches(FirstModelBatchIndex + model) = models.batchFor(model)
       model += 1
+    doodadRenderer.collectVisible(visibleArea)
+    var doodad: Int = 0
+    while doodad < DoodadLibrary.Count do
+      frameBatches(FirstDoodadBatchIndex + doodad) = doodadRenderer.batchFor(doodad)
+      doodad += 1
     instanceRing.uploadFrame(frameBatches)
     glVertexArrayVertexBuffer(quadVao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
     glVertexArrayVertexBuffer(groundVao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
     modelRenderer.attachInstances(instanceRing.vbo)
+    doodadRenderer.attachInstances(instanceRing.vbo)
 
-    // Pass 1: terrain, cliff boulders, and model depths as seen from the sun
+    // Pass 1: terrain, decoration, and model depths as seen from the sun
     modelRenderer.renderShadows(
       lightMatrix,
       models,
       modelBaseInstance,
-      () => terrainRenderer.renderShadows(lightMatrix),
+      () =>
+        terrainRenderer.renderShadows(lightMatrix, visibleArea)
+        doodadRenderer.renderShadows(lightMatrix, timeSeconds, doodadBaseInstance),
     )
 
     glViewport(0, 0, fbWidth, fbHeight)
     glClearColor(0.025f, 0.032f, 0.045f, 1.0f)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
 
-    // Pass 2a: 3D heightfield terrain, forests & cliff props with PBR lighting, shadows, and projected Fog of War
+    // Pass 2a: 3D heightfield terrain and its decoration with PBR lighting, shadows, and projected Fog of War
     terrainRenderer.renderScene(
       camera = camera,
+      area = visibleArea,
       worldMatrix = worldMatrix,
       lightMatrix = lightMatrix,
       fogTexture = fogTex,
       shadowTexture = modelRenderer.shadowTexture,
       fogEnabled = fogEnabled,
       placingBuilding = placingBuilding,
+      mapWidth = mapWidth,
+      mapHeight = mapHeight,
+    )
+    doodadRenderer.renderScene(
+      camera = camera,
+      worldMatrix = worldMatrix,
+      lightMatrix = lightMatrix,
+      baseInstanceOf = doodadBaseInstance,
+      fogTexture = fogTex,
+      shadowTexture = modelRenderer.shadowTexture,
+      fogEnabled = fogEnabled,
+      timeSeconds = timeSeconds,
       mapWidth = mapWidth,
       mapHeight = mapHeight,
     )
@@ -190,6 +214,8 @@ final class GlBattlefieldRenderer private (
 
   private def modelBaseInstance(model: Int): Int = instanceRing.baseInstanceOf(FirstModelBatchIndex + model)
 
+  private def doodadBaseInstance(model: Int): Int = instanceRing.baseInstanceOf(FirstDoodadBatchIndex + model)
+
   /** Draws one map-sized quad (minimap terrain or fog program) sampling `texture` with the given projection matrix. */
   private def drawMapQuad(program: Int, texture: Int, matrix: Array[Float]): Unit =
     glProgramUniform2f(program, MapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
@@ -250,6 +276,7 @@ final class GlBattlefieldRenderer private (
     glDeleteTextures(terrainTex)
     glDeleteTextures(fogTex)
     modelRenderer.dispose()
+    doodadRenderer.dispose()
     instanceRing.dispose()
     glDeleteBuffers(groundGridEbo)
     glDeleteBuffers(groundGridVbo)
@@ -362,7 +389,7 @@ object GlBattlefieldRenderer:
     val spriteProg: Int = GlShaders.compileProgram(GlShaders.SpriteVert, GlShaders.SpriteFrag, "sprite")
     val fogProg: Int = GlShaders.compileProgram(GlShaders.FogVert, GlShaders.FogFrag, "fog")
     val terrainRenderer: GlTerrainRenderer =
-      GlTerrainRenderer.create(map, terrainHeight, theme, mainBasePositions, landmarks)
+      GlTerrainRenderer.create(map, terrainHeight, theme, mainBasePositions)
 
     // Immutable static geometry: flags = 0 means "never written by the CPU again".
     val quadVbo: Int = glCreateBuffers()
@@ -384,7 +411,7 @@ object GlBattlefieldRenderer:
     val terrainBuf: ByteBuffer = MemoryUtil.memAlloc(map.width * map.height * TerrainData.ChannelsPerTile)
     try
       val citadelCenters: Vector[(Double, Double)] =
-        if theme.tag == MapTheme.FrontierCanyonTag then Vector.empty else mainBasePositions
+        if TerrainMesh.hasArmoredBases(theme) then mainBasePositions else Vector.empty
       TerrainData.writeIntoBuffer(map, terrainBuf, citadelCenters)
       glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
       glTextureSubImage2D(terrainTex, 0, 0, 0, map.width, map.height, GL_RGBA, GL_UNSIGNED_BYTE, terrainBuf)
@@ -412,7 +439,11 @@ object GlBattlefieldRenderer:
       instanceRing = instanceRing,
       terrainTex = terrainTex,
       fogTex = fogTex,
-      modelRenderer = GlModelRenderer.create(ModelLibrary.loadAll()),
+      modelRenderer = GlModelRenderer.create(ModelLibrary.loadAll(), theme),
+      doodadRenderer = GlDoodadRenderer.create(
+        DoodadLayout.build(map, terrainHeight, theme, mainBasePositions, landmarks),
+        theme,
+      ),
     )
   end create
 

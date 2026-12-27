@@ -6,7 +6,7 @@ layout(location = 3) in vec4 aParams; // cos and sin of the heading, shape id, s
 
 layout(binding = 0) uniform sampler2D uHeightTex;
 layout(location = 1) uniform mat4 uViewProj;
-layout(location = 2) uniform vec2 uHeightGridSize; // (mapWidth * 2 + 1, mapHeight * 2 + 1)
+layout(location = 2) uniform vec2 uHeightGridSize; // (mapWidth * 4 + 1, mapHeight * 4 + 1)
 layout(location = 3) uniform float uWaterLevel;
 
 out vec2 vLocal;
@@ -29,7 +29,8 @@ void main() {
   vec2 rotated = vec2(scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c);
   vec2 worldXY = aRect.xy + rotated;
   vWorldXY = worldXY;
-  vec2 uv = (worldXY * 2.0 + 0.5) / uHeightGridSize;
+  // 4 = TerrainHeight.Subdivisions
+  vec2 uv = (worldXY * 4.0 + 0.5) / uHeightGridSize;
   float groundZ = max(uWaterLevel, texture(uHeightTex, uv).r);
   gl_Position = uViewProj * vec4(worldXY, groundZ + GroundDecalLift, 1.0);
 }

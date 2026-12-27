@@ -19,11 +19,19 @@ final class ModelMesh(
 end ModelMesh
 
 object ModelMesh:
-  /** position 3, normal 3, color 3, team mask 1, metallic 1, roughness 1, emission 1, yaw weight 1 */
+  /** position 3, normal 3, color 3, tint mask 1, metallic 1, roughness 1, emission 1, yaw weight 1 */
   inline val FloatsPerVertex = 14
   inline val BytesPerVertex = FloatsPerVertex * 4
 
+  // Values of the tint mask: what the color of an instance applies to
+  inline val Untinted = 0.0f
+  inline val TeamColored = 1.0f
+  inline val Leaf = 2.0f
+  inline val Stone = 3.0f
+
   private inline val TeamMaterial = "Team"
+  private inline val LeafMaterialPrefix = "Leaf"
+  private inline val StoneMaterialPrefix = "Stone"
   private inline val EmissiveExtension = "KHR_materials_emissive_strength"
   private inline val GlbMagic = 0x46546c67
   private inline val HeaderBytes = 12
@@ -42,7 +50,7 @@ object ModelMesh:
     r: Float,
     g: Float,
     b: Float,
-    team: Float,
+    tintMask: Float,
     metallic: Float,
     roughness: Float,
     emission: Float,
@@ -124,7 +132,7 @@ object ModelMesh:
         vertices += material.r
         vertices += material.g
         vertices += material.b
-        vertices += material.team
+        vertices += material.tintMask
         vertices += material.metallic
         vertices += material.roughness
         vertices += material.emission
@@ -176,12 +184,19 @@ object ModelMesh:
         r = color(0).toFloat,
         g = color(1).toFloat,
         b = color(2).toFloat,
-        team = if material("name").asString == TeamMaterial then 1.0f else 0.0f,
+        tintMask = tintMaskOf(material("name").asString),
         metallic = pbr.get("metallicFactor").fold(DefaultFactor)(_.asDouble).toFloat,
         roughness = pbr.get("roughnessFactor").fold(DefaultFactor)(_.asDouble).toFloat,
         emission = emission.toFloat,
       )
     end readMaterial
+
+    private def tintMaskOf(materialName: String): Float =
+      if materialName == TeamMaterial then TeamColored
+      else if materialName.startsWith(LeafMaterialPrefix) then Leaf
+      else if materialName.startsWith(StoneMaterialPrefix) then Stone
+      else Untinted
+    end tintMaskOf
 
   end Reader
 
