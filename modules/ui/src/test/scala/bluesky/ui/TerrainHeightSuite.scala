@@ -109,4 +109,20 @@ final class TerrainHeightSuite extends FunSuite:
     val highest: ScreenPoint = north.project(40.0, 0.0, maxH + 2.0)
     assert(highest.y >= viewport.topInsetPx - Tol, s"Covered by HUD bar: ${highest.y}")
 
+  test("ProjectileArcCache flies smoothly over a rock wall without sharp jumps and prunes finished shells"):
+    val map: StaticMap = StaticMap.fromBuilder(16, 6): (x, _) =>
+      if x == 7 || x == 8 then Tile.Wall else Tile.Open
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+    val cache: ProjectileArcCache = new ProjectileArcCache()
+    val samples: Vector[Double] = (2 to 13).toVector.map: step =>
+      val (zNow, _, _, _) = cache.sampleArc(rawId = 99, sx = step.toDouble, sy = 3.0, tx = 13.5, ty = 3.0, terrain)
+      assert(zNow > terrain.heightAt(step.toDouble, 3.0), s"Projectile dipped into terrain at x=$step")
+      zNow
+    // Height changes smoothly per tile instead of jumping ~1.5 tiles when crossing the wall
+    samples.sliding(2).foreach: pair =>
+      assert(math.abs(pair(1) - pair(0)) < 0.75, s"Abrupt projectile jump: $samples")
+    assertEquals(cache.trackedCount, 1)
+    cache.prune(Skirmish80x56.buildInitialState(Scenario.DefaultSeed))
+    assertEquals(cache.trackedCount, 0)
+
 end TerrainHeightSuite

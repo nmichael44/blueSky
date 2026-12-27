@@ -14,6 +14,7 @@ object GlShaders:
   private inline val Terrain3dShadowVertPath = "/shaders/terrain3d_shadow.vert"
   private inline val Terrain3dShadowFragPath = "/shaders/terrain3d_shadow.frag"
   private inline val GroundSpriteVertPath = "/shaders/ground_sprite.vert"
+  private inline val GroundSpriteFragPath = "/shaders/ground_sprite.frag"
   private inline val SpriteVertPath = "/shaders/sprite.vert"
   private inline val SpriteFragPath = "/shaders/sprite.frag"
   private inline val FogFragPath = "/shaders/fog.frag"
@@ -29,6 +30,7 @@ object GlShaders:
   val Terrain3dShadowVert: String = loadResource(Terrain3dShadowVertPath)
   val Terrain3dShadowFrag: String = loadResource(Terrain3dShadowFragPath)
   val GroundSpriteVert: String = loadResource(GroundSpriteVertPath)
+  val GroundSpriteFrag: String = loadResource(GroundSpriteFragPath)
   val SpriteVert: String = loadResource(SpriteVertPath)
   val SpriteFrag: String = loadResource(SpriteFragPath)
   val FogVert: String = TerrainVert

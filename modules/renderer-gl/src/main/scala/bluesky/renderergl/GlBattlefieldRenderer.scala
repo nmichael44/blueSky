@@ -24,6 +24,9 @@ final class GlBattlefieldRenderer private (
   quadVao: Int,
   quadVbo: Int,
   quadEbo: Int,
+  groundVao: Int,
+  groundGridVbo: Int,
+  groundGridEbo: Int,
   instanceRing: InstanceRingBuffer,
   terrainTex: Int,
   fogTex: Int,
@@ -92,6 +95,7 @@ final class GlBattlefieldRenderer private (
       model += 1
     instanceRing.uploadFrame(frameBatches)
     glVertexArrayVertexBuffer(quadVao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
+    glVertexArrayVertexBuffer(groundVao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
     modelRenderer.attachInstances(instanceRing.vbo)
 
     // Pass 1: terrain, cliff boulders, and model depths as seen from the sun
@@ -119,14 +123,17 @@ final class GlBattlefieldRenderer private (
       mapHeight = mapHeight,
     )
 
-    // Pass 3: ground markings draped onto the heightfield (depth-tested against cliffs, depth writes off)
-    glBindVertexArray(quadVao)
+    // Pass 3: ground markings tessellated over the heightfield (depth-tested against cliffs, fog-dimmed)
+    glBindVertexArray(groundVao)
     glEnable(GL_DEPTH_TEST)
     glDepthFunc(GL_LEQUAL)
     glDepthMask(false)
+    glEnable(GL_POLYGON_OFFSET_FILL)
+    glPolygonOffset(GroundDecalSlopeOffset, GroundDecalUnitOffset)
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-    drawGroundBatch(groundBatch, GroundBatchIndex, worldMatrix)
+    drawGroundBatch(groundBatch, GroundBatchIndex, worldMatrix, fogEnabled)
+    glDisable(GL_POLYGON_OFFSET_FILL)
     glDepthMask(true)
 
     // Pass 4: 3D models sharing the depth buffer with the 3D terrain and applying the same projected fog
@@ -175,9 +182,15 @@ final class GlBattlefieldRenderer private (
     glDrawElements(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L)
   end drawMapQuad
 
-  /** Draws world-space ground decals sampling `terrainRenderer.heightTexture` in the vertex shader. */
-  private def drawGroundBatch(batch: InstanceBatch, batchIndex: Int, matrix: Array[Float]): Unit =
+  /** Draws tessellated world-space ground decals sampling `heightTexture` in vertex and `fogTex` in fragment. */
+  private def drawGroundBatch(
+    batch: InstanceBatch,
+    batchIndex: Int,
+    matrix: Array[Float],
+    fogEnabled: Boolean,
+  ): Unit =
     if batch.count > 0 then
+      glProgramUniform2f(groundSpriteProgram, MapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
       glProgramUniformMatrix4fv(groundSpriteProgram, ViewProjLoc, false, matrix)
       glProgramUniform2f(
         groundSpriteProgram,
@@ -185,10 +198,19 @@ final class GlBattlefieldRenderer private (
         terrainRenderer.heightGridWidth.toFloat,
         terrainRenderer.heightGridHeight.toFloat,
       )
+      glProgramUniform1i(groundSpriteProgram, FogEnabledLoc, if fogEnabled then 1 else 0)
       glBindTextureUnit(MapTextureUnit, terrainRenderer.heightTexture)
+      glBindTextureUnit(GroundFogTextureUnit, fogTex)
       glUseProgram(groundSpriteProgram)
       val baseInstance: Int = instanceRing.baseInstanceOf(batchIndex)
-      glDrawElementsInstancedBaseInstance(GL_TRIANGLES, QuadIndexCount, GL_UNSIGNED_INT, 0L, batch.count, baseInstance)
+      glDrawElementsInstancedBaseInstance(
+        GL_TRIANGLES,
+        GroundGridIndexCount,
+        GL_UNSIGNED_INT,
+        0L,
+        batch.count,
+        baseInstance,
+      )
   end drawGroundBatch
 
   private def drawInstancedBatch(batch: InstanceBatch, batchIndex: Int, matrix: Array[Float]): Unit =
@@ -211,6 +233,9 @@ final class GlBattlefieldRenderer private (
     glDeleteTextures(fogTex)
     modelRenderer.dispose()
     instanceRing.dispose()
+    glDeleteBuffers(groundGridEbo)
+    glDeleteBuffers(groundGridVbo)
+    glDeleteVertexArrays(groundVao)
     glDeleteBuffers(quadEbo)
     glDeleteBuffers(quadVbo)
     glDeleteVertexArrays(quadVao)
@@ -233,13 +258,19 @@ object GlBattlefieldRenderer:
   private inline val ViewProjLoc = 1
   private inline val HeightGridSizeLoc = 2
   private inline val ShadowStrengthLoc = 3
+  private inline val FogEnabledLoc = 6
   private inline val MapTextureUnit = 0
+  private inline val GroundFogTextureUnit = 1
 
   private inline val CornerComponents = 2
   private inline val CornerStrideBytes = 8
   private inline val Vec4Components = 4
   private inline val Vec4Bytes = 16
   private inline val InitialInstancesPerFrame = 4096
+  private inline val GroundGridCells = 10
+  private inline val GroundGridIndexCount = GroundGridCells * GroundGridCells * 6
+  private inline val GroundDecalSlopeOffset = -1.0f
+  private inline val GroundDecalUnitOffset = -2.0f
 
   private val QuadVertices: Array[Float] = Array(
     -1.0f, -1.0f,
@@ -249,6 +280,47 @@ object GlBattlefieldRenderer:
   )
   private val QuadIndices: Array[Int] = Array(0, 1, 2, 0, 2, 3)
 
+  private val GroundGridData: (Array[Float], Array[Int]) = buildDecalGrid(GroundGridCells)
+  private val GroundGridVertices: Array[Float] = GroundGridData._1
+  private val GroundGridIndices: Array[Int] = GroundGridData._2
+
+  private def buildDecalGrid(cells: Int): (Array[Float], Array[Int]) =
+    val vertsPerSide: Int = cells + 1
+    val verts: Array[Float] = new Array[Float](vertsPerSide * vertsPerSide * 2)
+    var vPos: Int = 0
+    var gy: Int = 0
+    while gy <= cells do
+      val y: Float = -1.0f + 2.0f * (gy.toFloat / cells.toFloat)
+      var gx: Int = 0
+      while gx <= cells do
+        val x: Float = -1.0f + 2.0f * (gx.toFloat / cells.toFloat)
+        verts(vPos) = x
+        verts(vPos + 1) = y
+        vPos += 2
+        gx += 1
+      gy += 1
+    val indices: Array[Int] = new Array[Int](cells * cells * 6)
+    var iPos: Int = 0
+    var cy: Int = 0
+    while cy < cells do
+      var cx: Int = 0
+      while cx < cells do
+        val i00: Int = cy * vertsPerSide + cx
+        val i10: Int = i00 + 1
+        val i01: Int = i00 + vertsPerSide
+        val i11: Int = i01 + 1
+        indices(iPos) = i00
+        indices(iPos + 1) = i10
+        indices(iPos + 2) = i11
+        indices(iPos + 3) = i00
+        indices(iPos + 4) = i11
+        indices(iPos + 5) = i01
+        iPos += 6
+        cx += 1
+      cy += 1
+    (verts, indices)
+  end buildDecalGrid
+
   def create(map: StaticMap): GlBattlefieldRenderer =
     create(map, TerrainHeight.fromMap(map))
   end create
@@ -256,7 +328,7 @@ object GlBattlefieldRenderer:
   def create(map: StaticMap, terrainHeight: TerrainHeight): GlBattlefieldRenderer =
     val terrainProg: Int = GlShaders.compileProgram(GlShaders.TerrainVert, GlShaders.TerrainFrag, "terrain")
     val groundSpriteProg: Int =
-      GlShaders.compileProgram(GlShaders.GroundSpriteVert, GlShaders.SpriteFrag, "ground sprite")
+      GlShaders.compileProgram(GlShaders.GroundSpriteVert, GlShaders.GroundSpriteFrag, "ground sprite")
     val spriteProg: Int = GlShaders.compileProgram(GlShaders.SpriteVert, GlShaders.SpriteFrag, "sprite")
     val fogProg: Int = GlShaders.compileProgram(GlShaders.FogVert, GlShaders.FogFrag, "fog")
     val terrainRenderer: GlTerrainRenderer = GlTerrainRenderer.create(map, terrainHeight)
@@ -267,22 +339,15 @@ object GlBattlefieldRenderer:
     val quadEbo: Int = glCreateBuffers()
     glNamedBufferStorage(quadEbo, QuadIndices, 0)
 
+    val groundGridVbo: Int = glCreateBuffers()
+    glNamedBufferStorage(groundGridVbo, GroundGridVertices, 0)
+    val groundGridEbo: Int = glCreateBuffers()
+    glNamedBufferStorage(groundGridEbo, GroundGridIndices, 0)
+
     val instanceRing: InstanceRingBuffer = InstanceRingBuffer.create(InitialInstancesPerFrame)
 
-    // The VAO describes the vertex format once; buffers are attached to binding points by name.
-    val vao: Int = glCreateVertexArrays()
-    glVertexArrayElementBuffer(vao, quadEbo)
-
-    glVertexArrayVertexBuffer(vao, QuadBinding, quadVbo, 0L, CornerStrideBytes)
-    glEnableVertexArrayAttrib(vao, CornerAttrib)
-    glVertexArrayAttribFormat(vao, CornerAttrib, CornerComponents, GL_FLOAT, false, 0)
-    glVertexArrayAttribBinding(vao, CornerAttrib, QuadBinding)
-
-    glVertexArrayVertexBuffer(vao, InstanceBinding, instanceRing.vbo, 0L, InstanceBatch.BytesPerInstance)
-    glVertexArrayBindingDivisor(vao, InstanceBinding, 1) // advance once per instance, not per vertex
-    defineInstanceAttrib(vao, RectAttrib, 0)
-    defineInstanceAttrib(vao, ColorAttrib, 1)
-    defineInstanceAttrib(vao, ParamsAttrib, 2)
+    val vao: Int = createSpriteVao(quadVbo, quadEbo, instanceRing.vbo)
+    val groundVao: Int = createSpriteVao(groundGridVbo, groundGridEbo, instanceRing.vbo)
 
     val terrainTex: Int = createMapTexture(map, GL_RGBA8, GL_NEAREST)
     val terrainBuf: ByteBuffer = MemoryUtil.memAlloc(map.width * map.height * TerrainData.ChannelsPerTile)
@@ -308,6 +373,9 @@ object GlBattlefieldRenderer:
       quadVao = vao,
       quadVbo = quadVbo,
       quadEbo = quadEbo,
+      groundVao = groundVao,
+      groundGridVbo = groundGridVbo,
+      groundGridEbo = groundGridEbo,
       instanceRing = instanceRing,
       terrainTex = terrainTex,
       fogTex = fogTex,
@@ -338,6 +406,24 @@ object GlBattlefieldRenderer:
       1.0f,
     )
   end flatProjection
+
+  /** Builds a VAO binding per-vertex corner geometry and per-instance attributes from `instanceVbo`. */
+  private def createSpriteVao(vertexVbo: Int, elementEbo: Int, instanceVbo: Int): Int =
+    val vao: Int = glCreateVertexArrays()
+    glVertexArrayElementBuffer(vao, elementEbo)
+
+    glVertexArrayVertexBuffer(vao, QuadBinding, vertexVbo, 0L, CornerStrideBytes)
+    glEnableVertexArrayAttrib(vao, CornerAttrib)
+    glVertexArrayAttribFormat(vao, CornerAttrib, CornerComponents, GL_FLOAT, false, 0)
+    glVertexArrayAttribBinding(vao, CornerAttrib, QuadBinding)
+
+    glVertexArrayVertexBuffer(vao, InstanceBinding, instanceVbo, 0L, InstanceBatch.BytesPerInstance)
+    glVertexArrayBindingDivisor(vao, InstanceBinding, 1)
+    defineInstanceAttrib(vao, RectAttrib, 0)
+    defineInstanceAttrib(vao, ColorAttrib, 1)
+    defineInstanceAttrib(vao, ParamsAttrib, 2)
+    vao
+  end createSpriteVao
 
   /** Declares per-instance `vec4` attribute `attrib` as the `vec4Index`-th vec4 of each 64-byte instance record. */
   private def defineInstanceAttrib(vao: Int, attrib: Int, vec4Index: Int): Unit =

@@ -34,11 +34,11 @@ object BattlefieldPacker:
   private inline val UnitBarWidthPerRadius = 2.1f
   private inline val BuildingBarWidthShare = 0.8f
   private inline val OrderLineThickness = 0.08f
-  private inline val MaxOrderSegmentTiles = 1.5f
+  // With the 10-cell subdivided ground decal mesh, 2.5-tile segments sample terrain height every 0.25 tiles.
+  private inline val MaxOrderSegmentTiles = 2.5f
   private inline val WaypointRadiusTiles = 0.14f
   private inline val TracerThicknessTiles = 0.09f
   private inline val ProjectileRadiusTiles = 0.24f
-  private inline val ProjectileHeight = 0.6
   private inline val MinResourceScale = 0.65f
   private inline val MaxResourceAmount = 1500.0f
   private inline val GoldenAngleRad = 2.399963
@@ -92,6 +92,7 @@ object BattlefieldPacker:
     splashes: Vector[GlSplash],
     headings: HeadingCache,
     terrain: TerrainHeight = TerrainHeight.Flat,
+    projectileArcs: ProjectileArcCache = new ProjectileArcCache(),
   ): Unit =
     ground.clear()
     models.clear()
@@ -141,7 +142,20 @@ object BattlefieldPacker:
       headings,
       terrain,
     )
-    packCombatVfx(ground, overlay, camera, frame, visionOpt, alpha, tracers, splashes, nowNanos, timeSeconds, terrain)
+    packCombatVfx(
+      ground,
+      overlay,
+      camera,
+      frame,
+      visionOpt,
+      alpha,
+      tracers,
+      splashes,
+      nowNanos,
+      timeSeconds,
+      terrain,
+      projectileArcs,
+    )
   end pack
 
   private def isVisibleTo(base: EntityBase, controlledPlayer: PlayerId, visionOpt: Option[VisionGrid]): Boolean =
@@ -689,6 +703,7 @@ object BattlefieldPacker:
     nowNanos: Long,
     timeSeconds: Float,
     terrain: TerrainHeight,
+    projectileArcs: ProjectileArcCache,
   ): Unit =
     tracers.foreach: t =>
       if FogFilter.isSegmentVisible(visionOpt, t.fromX, t.fromY, t.toX, t.toY) then
@@ -713,8 +728,9 @@ object BattlefieldPacker:
       if FogFilter.isPointVisible(visionOpt, sx, sy) then
         val tx: Double = proj.targetPos.x.toDouble
         val ty: Double = proj.targetPos.y.toDouble
-        val at: ScreenPoint = camera.project(sx, sy, terrain.heightAt(sx, sy) + ProjectileHeight)
-        val target: ScreenPoint = camera.project(tx, ty, terrain.heightAt(tx, ty) + ProjectileHeight)
+        val (zNow, nx, ny, zNext) = projectileArcs.sampleArc(rawId, sx, sy, tx, ty, terrain)
+        val at: ScreenPoint = camera.project(sx, sy, zNow)
+        val ahead: ScreenPoint = camera.project(nx, ny, zNext)
         val radiusPx: Float = ProjectileRadiusTiles * at.pixelsPerTile.toFloat
         overlay.push(
           at.x.toFloat,
@@ -725,7 +741,7 @@ object BattlefieldPacker:
           0.65f,
           0.22f,
           1.0f,
-          math.atan2(target.y - at.y, target.x - at.x).toFloat,
+          math.atan2(ahead.y - at.y, ahead.x - at.x).toFloat,
           InstanceBatch.ProjectileShape,
           1.0f,
           timeSeconds,

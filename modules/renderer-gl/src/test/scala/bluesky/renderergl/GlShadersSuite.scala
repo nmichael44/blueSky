@@ -13,6 +13,7 @@ final class GlShadersSuite extends FunSuite:
       GlShaders.Terrain3dShadowVert,
       GlShaders.Terrain3dShadowFrag,
       GlShaders.GroundSpriteVert,
+      GlShaders.GroundSpriteFrag,
       GlShaders.SpriteVert,
       GlShaders.SpriteFrag,
       GlShaders.FogVert,
@@ -36,6 +37,9 @@ final class GlShadersSuite extends FunSuite:
     assert(GlShaders.Terrain3dFrag.contains("layout(location = 7) uniform float uGridStrength"))
     assert(GlShaders.GroundSpriteVert.contains("layout(binding = 0) uniform sampler2D uHeightTex"))
     assert(GlShaders.GroundSpriteVert.contains("layout(location = 2) uniform vec2 uHeightGridSize"))
+    assert(GlShaders.GroundSpriteFrag.contains("layout(binding = 1) uniform sampler2D uFogTex"))
+    assert(GlShaders.GroundSpriteFrag.contains("layout(location = 6) uniform int uFogEnabled"))
+    assert(GlShaders.GroundSpriteFrag.contains("switch (shape)"))
     assert(GlShaders.FogFrag.contains("layout(location = 0) uniform vec2 uMapSize"))
     assert(GlShaders.TerrainVert.contains("layout(location = 1) uniform mat4 uViewProj"))
     assert(GlShaders.SpriteVert.contains("layout(location = 1) uniform mat4 uViewProj"))

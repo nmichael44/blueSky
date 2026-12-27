@@ -265,6 +265,7 @@ object GlClient:
       val minimapBatch: InstanceBatch = new InstanceBatch(256)
       val pressedKeys = scala.collection.mutable.HashSet.empty[Int]
       val headings: HeadingCache = new HeadingCache()
+      val projectileArcs: ProjectileArcCache = new ProjectileArcCache()
 
       var camera: Camera = initialCamera
       var selected: Set[EntityId] = Set.empty
@@ -474,7 +475,15 @@ object GlClient:
           if minimapDragging then
             val (vw, vh) = viewportSize()
             val mmRect: MinimapRect = Minimap.layoutFor(vw, vh, rules.map.width, rules.map.height)
-            camera = Minimap.jumpCameraTo(xpos, ypos, mmRect, rules.map.width, rules.map.height, camera)
+            camera = Minimap.jumpCameraTo(
+              xpos,
+              ypos,
+              mmRect,
+              rules.map.width,
+              rules.map.height,
+              camera,
+              terrainHeight.maxHeight,
+            )
           else
             panLastScreen match
               case Some((lastX, lastY)) =>
@@ -609,7 +618,15 @@ object GlClient:
                         issueArmedTargetOrder(mode, state, wx, wy, enemy, shiftDown)
                       case _ =>
                         minimapDragging = true
-                        camera = Minimap.jumpCameraTo(cx, cy, mmRect, rules.map.width, rules.map.height, camera)
+                        camera = Minimap.jumpCameraTo(
+                          cx,
+                          cy,
+                          mmRect,
+                          rules.map.width,
+                          rules.map.height,
+                          camera,
+                          terrainHeight.maxHeight,
+                        )
                   else
                     ControlGroups.hitTestBar(cx, cy, vh, mmRect.panelRight, controlGroups) match
                       case Some(slot) =>
@@ -855,6 +872,7 @@ object GlClient:
         selected = selected.filter(id => state.entities.contains(id.value))
         if !controlGroups.isEmpty then controlGroups = controlGroups.prune(state.entities)
         headings.prune(state)
+        projectileArcs.prune(state)
         if pendingBuildKind.isDefined then
           val hasWorker: Boolean = selected.exists: id =>
             state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
@@ -942,6 +960,7 @@ object GlClient:
           splashes = splashes,
           headings = headings,
           terrain = terrainHeight,
+          projectileArcs = projectileArcs,
         )
 
         // Minimap dark frame backing

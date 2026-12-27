@@ -61,18 +61,23 @@ final class TerrainMeshSuite extends FunSuite:
       val mesh: TerrainMesh = TerrainMesh.build(map, terrain)
       assert(mesh.propVertexCount > 0, "Expected procedural cliff boulders on Blocked ridges")
 
-      // Verify boulder centers stay inside Blocked tiles (never encroaching on walkable tiles)
-      val firstPropVert: Int = mesh.terrainVertexCount
-      var tri: Int = 0
-      val propTris: Int = mesh.propVertexCount / 3
-      while tri < propTris do
-        val v0: Int = (firstPropVert + tri * 3) * TerrainMesh.FloatsPerVertex
-        val x: Float = mesh.vertices(v0)
-        val y: Float = mesh.vertices(v0 + 1)
-        assert(x >= -1.0f && x <= map.width + 1.0f && y >= -1.0f && y <= map.height + 1.0f)
-        // Cliff weight is 1.0 for every boulder vertex
-        assertEqualsDouble(mesh.vertices(v0 + 9).toDouble, 1.0, Tol)
-        tri += 1
+      // Verify every single boulder and foliage vertex lies strictly inside a Blocked tile
+      var pv: Int = mesh.terrainVertexCount
+      while pv < mesh.totalVertexCount do
+        val off: Int = pv * TerrainMesh.FloatsPerVertex
+        val x: Float = mesh.vertices(off)
+        val y: Float = mesh.vertices(off + 1)
+        val tx: Int = math.floor(x.toDouble).toInt
+        val ty: Int = math.floor(y.toDouble).toInt
+        assert(map.inBounds(tx, ty), s"Prop vertex ($x, $y) outside map bounds")
+        assertEquals(
+          map.tiles(map.indexOf(tx, ty)).terrain,
+          TerrainKind.Blocked,
+          s"Prop vertex ($x, $y) encroaches on non-Blocked tile ($tx, $ty)",
+        )
+        // Cliff weight is 1.0 for every prop vertex
+        assertEqualsDouble(mesh.vertices(off + 9).toDouble, 1.0, Tol)
+        pv += 1
 
       // Verify flat unbuildable chokes in Skirmish80x56 have zero ramp slope direction
       if map.width == Skirmish80x56.ArenaWidth then

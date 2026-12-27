@@ -50,6 +50,8 @@ object TerrainMesh:
   private inline val BoulderMaxRadiusZ = 0.50f
   private inline val BoulderRoughness = 0.26f
   private inline val CompanionScale = 0.64f
+  private inline val PropEdgeMargin = 0.05f
+  private inline val PropClampSteps = 8
   private inline val PropKindBoulder = 1.0f
   private inline val PropKindFoliage = 2.0f
 
@@ -341,6 +343,35 @@ object TerrainMesh:
       map.inBounds(tx, ty) && map.tiles(map.indexOf(tx, ty)).terrain.tag == TerrainKind.BlockedTag
     end isBlocked
 
+    /** True when `(x, y)` lies strictly inside a `Blocked` tile with `PropEdgeMargin` clearance from open tiles. */
+    def isSafeBlockedPoint(x: Float, y: Float): Boolean =
+      val tx: Int = math.floor(x.toDouble).toInt
+      val ty: Int = math.floor(y.toDouble).toInt
+      if !isBlocked(tx, ty) then false
+      else
+        val fx: Float = x - tx.toFloat
+        val fy: Float = y - ty.toFloat
+        val okW: Boolean = fx >= PropEdgeMargin || isBlocked(tx - 1, ty)
+        val okE: Boolean = fx <= 1.0f - PropEdgeMargin || isBlocked(tx + 1, ty)
+        val okN: Boolean = fy >= PropEdgeMargin || isBlocked(tx, ty - 1)
+        val okS: Boolean = fy <= 1.0f - PropEdgeMargin || isBlocked(tx, ty + 1)
+        okW && okE && okN && okS
+    end isSafeBlockedPoint
+
+    def clampToBlocked(cx: Float, cy: Float, wx: Float, wy: Float): (Float, Float) =
+      if isSafeBlockedPoint(wx, wy) then (wx, wy)
+      else
+        var lo: Float = 0.0f
+        var hi: Float = 1.0f
+        var step: Int = 0
+        while step < PropClampSteps do
+          val mid: Float = (lo + hi) * 0.5f
+          if isSafeBlockedPoint(cx + (wx - cx) * mid, cy + (wy - cy) * mid) then lo = mid
+          else hi = mid
+          step += 1
+        (cx + (wx - cx) * lo, cy + (wy - cy) * lo)
+    end clampToBlocked
+
     def isRamp(tx: Int, ty: Int): Boolean =
       map.inBounds(tx, ty) && map.tiles(map.indexOf(tx, ty)).terrain.tag == TerrainKind.UnbuildableTag
     end isRamp
@@ -357,6 +388,7 @@ object TerrainMesh:
       tint: Float,
       seed: Int,
     ): Unit =
+      if !isSafeBlockedPoint(cx, cy) then return
       val cz: Float = terrain.heightAt(cx.toDouble, cy.toDouble).toFloat - embed
       val yaw: Double = hash01(seed, 17, 1) * math.Pi * 2.0
       val cosY: Float = math.cos(yaw).toFloat
@@ -368,8 +400,9 @@ object TerrainMesh:
         val sx: Float = px * rx * jitter
         val sy: Float = py * ry * jitter
         val sz: Float = pz * rz * jitter
-        val wx: Float = cx + sx * cosY - sy * sinY
-        val wy: Float = cy + sx * sinY + sy * cosY
+        val rawX: Float = cx + sx * cosY - sy * sinY
+        val rawY: Float = cy + sx * sinY + sy * cosY
+        val (wx, wy) = clampToBlocked(cx, cy, rawX, rawY)
         val wz: Float = cz + sz
         (wx, wy, wz)
       end deform
@@ -436,29 +469,52 @@ object TerrainMesh:
             isRamp(tx - 1, ty) || isRamp(tx + 1, ty) || isRamp(tx, ty - 1) || isRamp(tx, ty + 1)
 
           if blockedNeighbors >= 2 && !nearRamp then
+            val blkW: Boolean = isBlocked(tx - 1, ty)
+            val blkE: Boolean = isBlocked(tx + 1, ty)
+            val blkN: Boolean = isBlocked(tx, ty - 1)
+            val blkS: Boolean = isBlocked(tx, ty + 1)
             val seed: Int = tx * 73856093 ^ ty * 19349663
-            val ox: Float = (hash01(tx, ty, 3).toFloat - 0.5f) * 0.34f
-            val oy: Float = (hash01(tx, ty, 4).toFloat - 0.5f) * 0.34f
-            val cx: Float = tx.toFloat + 0.5f + ox
-            val cy: Float = ty.toFloat + 0.5f + oy
+            // Shift center gently away from open walkable edges so boulders sit naturally inside the cliff
+            val biasX: Float = (if blkE then 0.10f else 0.0f) - (if blkW then 0.10f else 0.0f)
+            val biasY: Float = (if blkS then 0.10f else 0.0f) - (if blkN then 0.10f else 0.0f)
+            val ox: Float = (hash01(tx, ty, 3).toFloat - 0.5f) * 0.24f + biasX
+            val oy: Float = (hash01(tx, ty, 4).toFloat - 0.5f) * 0.24f + biasY
+            val cx: Float = Math.clamp(tx.toFloat + 0.5f + ox, tx.toFloat + 0.22f, tx.toFloat + 0.78f)
+            val cy: Float = Math.clamp(ty.toFloat + 0.5f + oy, ty.toFloat + 0.22f, ty.toFloat + 0.78f)
+            val clearW: Float = if blkW then Float.MaxValue else cx - (tx.toFloat + PropEdgeMargin)
+            val clearE: Float = if blkE then Float.MaxValue else (tx.toFloat + 1.0f - PropEdgeMargin) - cx
+            val clearN: Float = if blkN then Float.MaxValue else cy - (ty.toFloat + PropEdgeMargin)
+            val clearS: Float = if blkS then Float.MaxValue else (ty.toFloat + 1.0f - PropEdgeMargin) - cy
+            val minClear: Float = math.min(math.min(clearW, clearE), math.min(clearN, clearS))
 
             if hash01(tx, ty, 0) < BoulderSpawnChance then
-              val rx: Float =
+              val maxR: Float = minClear / (1.0f + BoulderRoughness)
+              val rawRx: Float =
                 BoulderMinRadiusXY + hash01(tx, ty, 5).toFloat * (BoulderMaxRadiusXY - BoulderMinRadiusXY)
-              val ry: Float =
+              val rawRy: Float =
                 BoulderMinRadiusXY + hash01(tx, ty, 6).toFloat * (BoulderMaxRadiusXY - BoulderMinRadiusXY)
+              val fitScale: Float = math.min(1.0f, maxR / math.max(rawRx, rawRy))
+              val rx: Float = rawRx * fitScale
+              val ry: Float = rawRy * fitScale
               val rz: Float =
-                BoulderMinRadiusZ + hash01(tx, ty, 7).toFloat * (BoulderMaxRadiusZ - BoulderMinRadiusZ)
+                (BoulderMinRadiusZ + hash01(tx, ty, 7).toFloat * (BoulderMaxRadiusZ - BoulderMinRadiusZ)) *
+                  math.max(0.75f, fitScale)
               val rockTint: Float = hash01(tx, ty, 10).toFloat * 2.0f - 1.0f
               addPropMesh(cx, cy, rx, ry, rz, BoulderEmbedDepth, BoulderRoughness, PropKindBoulder, rockTint, seed)
 
               if blockedNeighbors >= 3 && hash01(tx, ty, 8) < CompanionSpawnChance then
                 val ang: Double = hash01(tx, ty, 9) * math.Pi * 2.0
-                val dist: Float = 0.30f
+                val dist: Float = 0.26f
                 val subTint: Float = hash01(tx, ty, 11).toFloat * 2.0f - 1.0f
-                addPropMesh(
+                val (subX, subY) = clampToBlocked(
+                  cx,
+                  cy,
                   cx + math.cos(ang).toFloat * dist,
                   cy + math.sin(ang).toFloat * dist,
+                )
+                addPropMesh(
+                  subX,
+                  subY,
                   rx * CompanionScale,
                   ry * CompanionScale,
                   rz * CompanionScale,
@@ -470,14 +526,21 @@ object TerrainMesh:
                 )
             else if hash01(tx, ty, 12) < FoliageSpawnChance then
               // Stylized low-poly frontier scrub tuft nestled on cliff tops and canyon ridges
-              val r: Float = 0.24f + hash01(tx, ty, 13).toFloat * 0.20f
+              val maxFoliageR: Float = minClear / 1.30f
+              val r: Float = math.min(maxFoliageR, 0.24f + hash01(tx, ty, 13).toFloat * 0.18f)
               val h: Float = 0.18f + hash01(tx, ty, 14).toFloat * 0.16f
               val leafTint: Float = hash01(tx, ty, 15).toFloat * 2.0f - 1.0f
               addPropMesh(cx, cy, r, r * 0.92f, h, 0.06f, 0.30f, PropKindFoliage, leafTint, seed ^ 0x3c3c)
               val ang: Double = hash01(tx, ty, 16) * math.Pi * 2.0
+              val (subX, subY) = clampToBlocked(
+                cx,
+                cy,
+                cx + math.cos(ang).toFloat * r * 0.60f,
+                cy + math.sin(ang).toFloat * r * 0.60f,
+              )
               addPropMesh(
-                cx + math.cos(ang).toFloat * r * 0.65f,
-                cy + math.sin(ang).toFloat * r * 0.65f,
+                subX,
+                subY,
                 r * 0.72f,
                 r * 0.68f,
                 h * 0.78f,
