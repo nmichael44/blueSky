@@ -734,3 +734,15 @@ Measured with a single unit in simulation:
 **Wanted:** Increase the font sizes across the top banner (with minerals, gas, and supply prominent and easy to scan at a glance), grow or scale the bar height to fit comfortably (scaling with viewport height / DPI on 1440p and 4K, with a readable minimum in smaller windows), and make sure `Viewport.topInsetPx` stays in sync with the bar height so the camera clamp, saturation-badge scissor, and picking stay aligned. Also check that the right-aligned hints do not collide with the status text at narrower widths once the font is larger.
 
 **Where:** `GlHudRenderer` (`HudBarHeight`, `drawTopBar`) and `GlClient` (where `HudBarHeight` is passed into `Viewport.topInsetPx`).
+
+## The camera is not fully zoomed out when a match starts
+
+**Problem:** A match starts partly zoomed in, so the player has to zoom out first every time to see as much of the base as possible.
+
+**Cause:** `cameraForPlayer` in `Main` creates the first camera with `Camera.DefaultDistance` (28 tiles), while zooming out goes up to `Camera.MaxDistance` (40).
+
+**Wanted:** Every match, in single player and over the network, starts zoomed out as far as the player can zoom out themselves, looking at their own base.
+
+**Where:** `cameraForPlayer` in `Main`, which both kinds of match use: start with `Camera.MaxDistance`. `Camera.clampedToMap` already reduces it on maps that are too small for it. Keep `Camera.DefaultDistance`, which many tests use, or rename it if nothing in the game uses it any more.
+
+**Tests to add:** For every scenario and both players, the first camera is at the largest distance that `Camera.clampedToMap` allows, and the player's Command Base is in view below the HUD bar. `cameraForPlayer` is private in `Main`, so it has to move to a place where tests can reach it.
