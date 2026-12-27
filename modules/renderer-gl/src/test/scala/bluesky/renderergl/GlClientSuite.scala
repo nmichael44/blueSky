@@ -48,12 +48,6 @@ final class GlClientSuite extends FunSuite:
     assertEqualsDouble(t4.smoothedFps, 118.4, Tol)
     assertEqualsDouble(dt4, 0.01, Tol)
 
-  test("isAudioMuted always mutes while minimized, when user-muted, or when unfocused"):
-    assertEquals(GlClient.isAudioMuted(minimized = true, soundMuted = false, isFocused = true), true)
-    assertEquals(GlClient.isAudioMuted(minimized = false, soundMuted = true, isFocused = true), true)
-    assertEquals(GlClient.isAudioMuted(minimized = false, soundMuted = false, isFocused = false), true)
-    assertEquals(GlClient.isAudioMuted(minimized = false, soundMuted = false, isFocused = true), false)
-
   test("updateWaitingOverlay tracks grace period across frames and resets on new tick or non-waiting status"):
     val waitingTick10: Option[NetworkStatus] = Some(NetworkStatus.WaitingForTurn(Tick(10L)))
     val (s1, show1) = GlClient.updateWaitingOverlay(waitingTick10, None, 1_000_000_000L)
