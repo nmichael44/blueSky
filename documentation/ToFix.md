@@ -388,19 +388,6 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
 
 `InstanceBatch.rawFloatAt` gives access to the packed sizes.
 
-## The client keeps rendering while it is minimized
-
-**Problem:** The loop in `GlClient.runGlLoop` draws every frame as usual while the window is minimized. This wastes CPU and GPU time, and nobody sees the result.
-
-**Wanted:** While minimized, the client skips the camera, the drawing and `glfwSwapBuffers`, and waits with `glfwWaitEventsTimeout` instead of `glfwPollEvents`.
-
-- **How to tell:** Ask for `GLFW_ICONIFIED`. Do not compare the sizes with 0: `viewportSize()` and `framebufferSize()` never return less than 1.
-- **Keep the game going:** The simulation and the network run in their own fibers and must not be affected.
-- **Keep handling events:** Drain `vfxEvents` and still call `voices.onEvent`, `onState` and `onNetwork`. Events must not just be thrown away: without `MatchEnded`, `VoiceDirector` would go on making announcements after the end of the match.
-- **Keep the sound queue going:** Still call `SoundPlayer.update(muted = true)`, so that nothing old is said when the window comes back.
-- **Short timeout:** About 50 ms, so that `stopRequested` and new events are still handled quickly.
-- **Check by hand:** Minimize and restore, both in a window and in full screen. The zoom and position of the camera stay the same (`Camera.clampedToMap` takes care of this since PR #120), and a match that ends while minimized shows its result afterwards.
-
 ## The bot does not defend its Barracks, army and ramp on `Skirmish160x160`
 
 **Problem:** On the 160x160 map (PR #122, the new default) a player can walk up the ramp of the bot's main base and destroy its Barracks and army bit by bit. The bot gives no order to defend them.

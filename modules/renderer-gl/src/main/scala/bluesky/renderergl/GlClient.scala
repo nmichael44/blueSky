@@ -33,6 +33,7 @@ object GlClient:
   private inline val ZoomOutFactor = 0.89
   private inline val KeyboardPanTilesPerSec = 28.0
   private inline val MaxFrameDtSec = 0.05
+  private inline val MinimizedWaitTimeoutSec = 0.05
   private inline val NanosPerSecond = 1_000_000_000.0
   private inline val FpsSmoothing = 0.08
   private inline val InitialFps = 60.0
@@ -67,6 +68,53 @@ object GlClient:
     inline val AttackMoveTag = 0
     inline val PatrolTag = 1
   end ArmedTargetOrder
+
+  private[renderergl] final case class FrameTiming(
+    lastFrameNanos: Long,
+    smoothedFps: Double,
+    wasMinimized: Boolean,
+  )
+
+  /** Advances frame timing and smoothed FPS, freezing FPS and returning `0.0` dt while minimized and on the first
+    * restored frame so the minimized wait interval never distorts camera panning or the FPS display.
+    */
+  private[renderergl] def stepFrameTiming(
+    timing: FrameTiming,
+    nowNanos: Long,
+    minimized: Boolean,
+  ): (FrameTiming, Double) =
+    if minimized then (timing.copy(lastFrameNanos = nowNanos, wasMinimized = true), 0.0)
+    else if timing.wasMinimized then (timing.copy(lastFrameNanos = nowNanos, wasMinimized = false), 0.0)
+    else
+      val dtNanos: Long = nowNanos - timing.lastFrameNanos
+      val nextFps: Double =
+        if dtNanos > 0L then
+          val instantFps: Double = NanosPerSecond / dtNanos.toDouble
+          timing.smoothedFps * (1.0 - FpsSmoothing) + instantFps * FpsSmoothing
+        else timing.smoothedFps
+      val dtSec: Double = Math.clamp(dtNanos.toDouble / NanosPerSecond, 0.0, MaxFrameDtSec)
+      (FrameTiming(nowNanos, nextFps, wasMinimized = false), dtSec)
+  end stepFrameTiming
+
+  private[renderergl] def isAudioMuted(minimized: Boolean, soundMuted: Boolean, isFocused: Boolean): Boolean =
+    minimized || soundMuted || !isFocused
+  end isAudioMuted
+
+  private[renderergl] def updateWaitingOverlay(
+    netStatusOpt: Option[NetworkStatus],
+    waitingSinceTick: Option[(Long, Long)],
+    nowNanos: Long,
+  ): (Option[(Long, Long)], Boolean) =
+    netStatusOpt match
+      case Some(st) if st.tag == NetworkStatus.WaitingForTurnTag =>
+        val waitTick: Long = st.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
+        val sinceNanos: Long = waitingSinceTick match
+          case Some((prevTick, ts)) if prevTick == waitTick => ts
+          case _                                            => nowNanos
+        (Some((waitTick, sinceNanos)), (nowNanos - sinceNanos) >= WaitOverlayGraceNanos)
+      case _ =>
+        (None, false)
+  end updateWaitingOverlay
 
   /** Launches the GLFW/OpenGL 4.6 Core window and completes when the user closes it.
     *
@@ -863,65 +911,24 @@ object GlClient:
             case _ => (),
       )
 
-      val startNanos: Long = System.nanoTime()
-      var lastFrameNanos: Long = startNanos
-      var lastTitleNanos: Long = startNanos
-      var smoothedFps: Double = InitialFps
+      def clearTransientInput(): Unit =
+        pressedKeys.clear()
+        minimapDragging = false
+        dragStartScreen = None
+        dragCurrentScreen = None
+        pressPicked = Set.empty
+        pressResourceOpt = None
+        panLastScreen = None
+      end clearTransientInput
 
-      while !glfwWindowShouldClose(window) && !stopRequested.get() do
-        glfwPollEvents()
-
-        val nowNanos: Long = System.nanoTime()
-        val dtNanos: Long = nowNanos - lastFrameNanos
-        lastFrameNanos = nowNanos
-        if dtNanos > 0L then
-          val instantFps: Double = NanosPerSecond / dtNanos.toDouble
-          smoothedFps = smoothedFps * (1.0 - FpsSmoothing) + instantFps * FpsSmoothing
-
-        val frame: RenderFrame = latestFrameRef.get().nn
-        val state: GameState = frame.current
-        selected = selected.filter(id => state.entities.contains(id.value))
-        if !controlGroups.isEmpty then controlGroups = controlGroups.prune(state.entities)
-        headings.prune(state)
-        projectileArcs.prune(state)
-        if pendingBuildKind.isDefined then
-          val hasWorker: Boolean = selected.exists: id =>
-            state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
-          if !hasWorker then pendingBuildKind = None
-        if selected.isEmpty then armedTargetOrder = None
-        syncCursorShape()
-
-        val (vw, vh) = viewportSize()
-        val (fbW, fbH) = framebufferSize()
-        val dtSec: Double = Math.clamp(dtNanos.toDouble / NanosPerSecond, 0.0, MaxFrameDtSec)
-
-        // Keyboard + RTS edge-scroll camera panning
-        val (cardHeader, cardButtons) =
-          CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
-        val keyStep: Double = KeyboardPanTilesPerSec * dtSec
-        if (pressedKeys.contains(GLFW_KEY_W) && !cardButtons.exists(_.hotkey == UiKey.W)) ||
-          pressedKeys.contains(GLFW_KEY_UP)
-        then camera = camera.panByTiles(0.0, -keyStep)
-        if (pressedKeys.contains(GLFW_KEY_S) && selected.isEmpty) || pressedKeys.contains(GLFW_KEY_DOWN) then
-          camera = camera.panByTiles(0.0, keyStep)
-        if (pressedKeys.contains(GLFW_KEY_A) && selected.isEmpty) || pressedKeys.contains(GLFW_KEY_LEFT) then
-          camera = camera.panByTiles(-keyStep, 0.0)
-        if pressedKeys.contains(GLFW_KEY_D) || pressedKeys.contains(GLFW_KEY_RIGHT) then
-          camera = camera.panByTiles(keyStep, 0.0)
-
-        if dragStartScreen.isEmpty && panLastScreen.isEmpty && !minimapDragging then
-          val (edgeDx, edgeDy) =
-            EdgeScroll.deltaTiles(cursorScreen._1, cursorScreen._2, vw, vh, cursorInsideWindow, dtSec)
-          if edgeDx != 0.0 || edgeDy != 0.0 then camera = camera.panByTiles(edgeDx, edgeDy)
-
-        camera = camera
-          .copy(viewport = Viewport(vw, vh, GlHudRenderer.HudBarHeight))
-          .clampedToMap(rules.map.width, rules.map.height, terrainHeight.maxHeight)
-
-        // Drain combat VFX, feedback toast & voice events
-        val isOnScreen: Vec2 => Boolean = position =>
-          val (sx, sy) = camera.worldToScreen(position.x.toDouble, position.y.toDouble, terrainHeight)
-          sx >= 0.0 && sx <= vw && sy >= GlHudRenderer.HudBarHeight && sy <= vh
+      def stepEventsAndAudio(
+        state: GameState,
+        netStatusOpt: Option[NetworkStatus],
+        showWaitOverlay: Boolean,
+        nowNanos: Long,
+        minimized: Boolean,
+        isOnScreen: Vec2 => Boolean,
+      ): Unit =
         val (nextTracers, nextSplashes, nextToast) =
           drainVfxEvents(
             vfxEvents,
@@ -935,189 +942,252 @@ object GlClient:
             voices.onEvent(_, nowNanos, isOnScreen),
           )
         voices.onState(state)
+        voices.onNetwork(netStatusOpt, showWaitOverlay, nowNanos)
         tracers = nextTracers
         splashes = nextSplashes
         toastState = nextToast.filter(_._2 > nowNanos)
         inspectedResourceId = inspectedResourceId.filter(id => state.resources.contains(id.value))
+        // Like most games, stay quiet in the background. It also keeps two clients on one PC from talking at once.
+        val isFocused: Boolean = !minimized && glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE
+        soundPlayerOpt.foreach(_.update(muted = isAudioMuted(minimized, soundMuted, isFocused)))
+      end stepEventsAndAudio
 
-        // Update GPU Fog of War texture only when tick advances
-        val visionOpt: Option[VisionGrid] =
-          if fogEnabled then state.fogOfWar.get(controlledPlayer.value) else None
-        visionOpt.foreach(renderer.updateFogIfNeeded(state.tick.value, _))
+      val startNanos: Long = System.nanoTime()
+      var frameTiming: FrameTiming = FrameTiming(startNanos, InitialFps, wasMinimized = false)
+      var lastTitleNanos: Long = startNanos
 
-        val timeSeconds: Float = ((nowNanos - startNanos).toDouble / NanosPerSecond).toFloat
-        val alpha: Double = Interpolation.computeAlpha(nowNanos, frame.tickTimeNanos, tickDurationNanos)
-        val cursorWorld: (Double, Double) = camera.screenToWorld(cursorScreen._1, cursorScreen._2, terrainHeight)
-        val mmRect: MinimapRect = Minimap.layoutFor(vw, vh, rules.map.width, rules.map.height)
+      while !glfwWindowShouldClose(window) && !stopRequested.get() do
+        if frameTiming.wasMinimized then glfwWaitEventsTimeout(MinimizedWaitTimeoutSec)
+        else glfwPollEvents()
 
-        overlayBatch.clear()
-        BattlefieldPacker.pack(
-          ground = groundBatch,
-          models = models,
-          overlay = overlayBatch,
-          camera = camera,
-          frame = frame,
-          rules = rules,
-          spriteKinds = spriteKinds,
-          controlledPlayer = controlledPlayer,
-          visionOpt = visionOpt,
-          selected = selected,
-          pendingBuildKind = pendingBuildKind,
-          cursorWorld = cursorWorld,
-          alpha = alpha,
-          timeSeconds = timeSeconds,
-          nowNanos = nowNanos,
-          tracers = tracers,
-          splashes = splashes,
-          headings = headings,
-          terrain = terrainHeight,
-          projectileArcs = projectileArcs,
-        )
+        if !glfwWindowShouldClose(window) && !stopRequested.get() then
+          val minimized: Boolean = glfwGetWindowAttrib(window, GLFW_ICONIFIED) == GLFW_TRUE
+          val nowNanos: Long = System.nanoTime()
+          val (nextTiming, dtSec) = stepFrameTiming(frameTiming, nowNanos, minimized)
+          frameTiming = nextTiming
 
-        // Minimap dark frame backing
-        overlayBatch.push(
-          (mmRect.panelX + mmRect.panelW * 0.5).toFloat,
-          (mmRect.panelY + mmRect.panelH * 0.5).toFloat,
-          (mmRect.panelW * 0.5).toFloat,
-          (mmRect.panelH * 0.5).toFloat,
-          0.04f,
-          0.055f,
-          0.08f,
-          0.92f,
-          0f,
-          InstanceBatch.SolidRectShape,
-          0f,
-          0f,
-        )
-        (dragStartScreen, dragCurrentScreen) match
-          case (Some((x0, y0)), Some((x1, y1)))
-              if math.abs(x1 - x0) >= DragThresholdPx || math.abs(y1 - y0) >= DragThresholdPx =>
-            val cx: Float = ((x0 + x1) * 0.5).toFloat
-            val cy: Float = ((y0 + y1) * 0.5).toFloat
-            val hw: Float = (math.abs(x1 - x0) * 0.5).toFloat
-            val hh: Float = (math.abs(y1 - y0) * 0.5).toFloat
-            overlayBatch.push(cx, cy, hw, hh, 0.31f, 1.0f, 0.47f, 0.16f, 0f, InstanceBatch.SolidRectShape, 0f, 0f)
+          val frame: RenderFrame = latestFrameRef.get().nn
+          val state: GameState = frame.current
+          selected = selected.filter(id => state.entities.contains(id.value))
+          if !controlGroups.isEmpty then controlGroups = controlGroups.prune(state.entities)
+          headings.prune(state)
+          projectileArcs.prune(state)
+          if pendingBuildKind.isDefined then
+            val hasWorker: Boolean = selected.exists: id =>
+              state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
+            if !hasWorker then pendingBuildKind = None
+          if selected.isEmpty then armedTargetOrder = None
+
+          val netStatusOpt: Option[NetworkStatus] = latestNetRef.get()
+          val (nextWaitingSince, showWaitOverlay) = updateWaitingOverlay(netStatusOpt, waitingSinceTick, nowNanos)
+          waitingSinceTick = nextWaitingSince
+
+          if minimized then
+            clearTransientInput()
+            stepEventsAndAudio(
+              state,
+              netStatusOpt,
+              showWaitOverlay,
+              nowNanos,
+              minimized = true,
+              isOnScreen = _ => false,
+            )
+          else
+            syncCursorShape()
+
+            val (vw, vh) = viewportSize()
+            val (fbW, fbH) = framebufferSize()
+
+            // Keyboard + RTS edge-scroll camera panning
+            val (cardHeader, cardButtons) =
+              CommandCard.buttonsFor(state, rules, controlledPlayer, selected, pendingBuildKind)
+            val keyStep: Double = KeyboardPanTilesPerSec * dtSec
+            if (pressedKeys.contains(GLFW_KEY_W) && !cardButtons.exists(_.hotkey == UiKey.W)) ||
+              pressedKeys.contains(GLFW_KEY_UP)
+            then camera = camera.panByTiles(0.0, -keyStep)
+            if (pressedKeys.contains(GLFW_KEY_S) && selected.isEmpty) || pressedKeys.contains(GLFW_KEY_DOWN) then
+              camera = camera.panByTiles(0.0, keyStep)
+            if (pressedKeys.contains(GLFW_KEY_A) && selected.isEmpty) || pressedKeys.contains(GLFW_KEY_LEFT) then
+              camera = camera.panByTiles(-keyStep, 0.0)
+            if pressedKeys.contains(GLFW_KEY_D) || pressedKeys.contains(GLFW_KEY_RIGHT) then
+              camera = camera.panByTiles(keyStep, 0.0)
+
+            if dragStartScreen.isEmpty && panLastScreen.isEmpty && !minimapDragging then
+              val (edgeDx, edgeDy) =
+                EdgeScroll.deltaTiles(cursorScreen._1, cursorScreen._2, vw, vh, cursorInsideWindow, dtSec)
+              if edgeDx != 0.0 || edgeDy != 0.0 then camera = camera.panByTiles(edgeDx, edgeDy)
+
+            camera = camera
+              .copy(viewport = Viewport(vw, vh, GlHudRenderer.HudBarHeight))
+              .clampedToMap(rules.map.width, rules.map.height, terrainHeight.maxHeight)
+
+            // Drain combat VFX, feedback toast & voice events
+            val isOnScreen: Vec2 => Boolean = position =>
+              val (sx, sy) = camera.worldToScreen(position.x.toDouble, position.y.toDouble, terrainHeight)
+              sx >= 0.0 && sx <= vw && sy >= GlHudRenderer.HudBarHeight && sy <= vh
+            stepEventsAndAudio(state, netStatusOpt, showWaitOverlay, nowNanos, minimized = false, isOnScreen)
+
+            // Update GPU Fog of War texture only when tick advances
+            val visionOpt: Option[VisionGrid] =
+              if fogEnabled then state.fogOfWar.get(controlledPlayer.value) else None
+            visionOpt.foreach(renderer.updateFogIfNeeded(state.tick.value, _))
+
+            val timeSeconds: Float = ((nowNanos - startNanos).toDouble / NanosPerSecond).toFloat
+            val alpha: Double = Interpolation.computeAlpha(nowNanos, frame.tickTimeNanos, tickDurationNanos)
+            val cursorWorld: (Double, Double) = camera.screenToWorld(cursorScreen._1, cursorScreen._2, terrainHeight)
+            val mmRect: MinimapRect = Minimap.layoutFor(vw, vh, rules.map.width, rules.map.height)
+
+            overlayBatch.clear()
+            BattlefieldPacker.pack(
+              ground = groundBatch,
+              models = models,
+              overlay = overlayBatch,
+              camera = camera,
+              frame = frame,
+              rules = rules,
+              spriteKinds = spriteKinds,
+              controlledPlayer = controlledPlayer,
+              visionOpt = visionOpt,
+              selected = selected,
+              pendingBuildKind = pendingBuildKind,
+              cursorWorld = cursorWorld,
+              alpha = alpha,
+              timeSeconds = timeSeconds,
+              nowNanos = nowNanos,
+              tracers = tracers,
+              splashes = splashes,
+              headings = headings,
+              terrain = terrainHeight,
+              projectileArcs = projectileArcs,
+            )
+
+            // Minimap dark frame backing
             overlayBatch.push(
-              cx,
-              cy,
-              hw,
-              hh,
-              0.31f,
-              1.0f,
-              0.47f,
+              (mmRect.panelX + mmRect.panelW * 0.5).toFloat,
+              (mmRect.panelY + mmRect.panelH * 0.5).toFloat,
+              (mmRect.panelW * 0.5).toFloat,
+              (mmRect.panelH * 0.5).toFloat,
+              0.04f,
+              0.055f,
+              0.08f,
               0.92f,
               0f,
-              InstanceBatch.HollowRectShape,
-              DragBoxOutlinePx,
+              InstanceBatch.SolidRectShape,
+              0f,
               0f,
             )
-          case _ => ()
+            (dragStartScreen, dragCurrentScreen) match
+              case (Some((x0, y0)), Some((x1, y1)))
+                  if math.abs(x1 - x0) >= DragThresholdPx || math.abs(y1 - y0) >= DragThresholdPx =>
+                val cx: Float = ((x0 + x1) * 0.5).toFloat
+                val cy: Float = ((y0 + y1) * 0.5).toFloat
+                val hw: Float = (math.abs(x1 - x0) * 0.5).toFloat
+                val hh: Float = (math.abs(y1 - y0) * 0.5).toFloat
+                overlayBatch.push(cx, cy, hw, hh, 0.31f, 1.0f, 0.47f, 0.16f, 0f, InstanceBatch.SolidRectShape, 0f, 0f)
+                overlayBatch.push(
+                  cx,
+                  cy,
+                  hw,
+                  hh,
+                  0.31f,
+                  1.0f,
+                  0.47f,
+                  0.92f,
+                  0f,
+                  InstanceBatch.HollowRectShape,
+                  DragBoxOutlinePx,
+                  0f,
+                )
+              case _ => ()
 
-        MinimapPacker.pack(
-          batch = minimapBatch,
-          rect = mmRect,
-          camera = camera,
-          state = state,
-          rules = rules,
-          controlledPlayer = controlledPlayer,
-          visionOpt = visionOpt,
-        )
+            MinimapPacker.pack(
+              batch = minimapBatch,
+              rect = mmRect,
+              camera = camera,
+              state = state,
+              rules = rules,
+              controlledPlayer = controlledPlayer,
+              visionOpt = visionOpt,
+            )
 
-        renderer.renderFrame(
-          fbW,
-          fbH,
-          camera,
-          groundBatch,
-          models,
-          overlayBatch,
-          mmRect,
-          minimapBatch,
-          visionOpt.isDefined,
-          pendingBuildKind.isDefined,
-          timeSeconds,
-        )
+            renderer.renderFrame(
+              fbW,
+              fbH,
+              camera,
+              groundBatch,
+              models,
+              overlayBatch,
+              mmRect,
+              minimapBatch,
+              visionOpt.isDefined,
+              pendingBuildKind.isDefined,
+              timeSeconds,
+            )
 
-        val netStatusOpt: Option[NetworkStatus] = latestNetRef.get()
-        val showWaitOverlay: Boolean = netStatusOpt match
-          case Some(st) if st.tag == NetworkStatus.WaitingForTurnTag =>
-            val waitTick: Long = st.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
-            val sinceNanos: Long = waitingSinceTick match
-              case Some((prevTick, ts)) if prevTick == waitTick => ts
-              case _ =>
-                waitingSinceTick = Some((waitTick, nowNanos))
-                nowNanos
-            (nowNanos - sinceNanos) >= WaitOverlayGraceNanos
-          case _ =>
-            waitingSinceTick = None
-            false
-        voices.onNetwork(netStatusOpt, showWaitOverlay, nowNanos)
-        // Like most games, stay quiet in the background. It also keeps two clients on one PC from talking at once.
-        val isFocused: Boolean = glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE
-        soundPlayerOpt.foreach(_.update(muted = soundMuted || !isFocused))
+            val modeTag: String =
+              if pendingBuildKind.isDefined then " [BUILD]"
+              else
+                armedTargetOrder match
+                  case Some(mode) =>
+                    (mode.tag: @switch) match
+                      case ArmedTargetOrder.AttackMoveTag => " [A-MOVE]"
+                      case ArmedTargetOrder.PatrolTag     => " [PATROL]"
+                      case other => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
+                  case None => ""
 
-        val modeTag: String =
-          if pendingBuildKind.isDefined then " [BUILD]"
-          else
-            armedTargetOrder match
-              case Some(mode) =>
-                (mode.tag: @switch) match
-                  case ArmedTargetOrder.AttackMoveTag => " [A-MOVE]"
-                  case ArmedTargetOrder.PatrolTag     => " [PATROL]"
-                  case other => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
-              case None => ""
+            val selRectOpt: Option[SelectionPanelRect] = currentSelectionLayout(vw, vh, mmRect)
+            val selView: SelectionView =
+              SelectionPanel.viewFor(state, rules, spriteKinds, controlledPlayer, selected, inspectedResourceId)
+            val saturationBadges: Vector[SaturationBadge] =
+              WorkerSaturation.badgesFor(state, controlledPlayer, camera, spriteKinds, terrainHeight)
+            val pixelRatio: Float = (fbW.toDouble / math.max(1.0, vw)).toFloat
+            val fps: Int = frameTiming.smoothedFps.toInt
 
-        val selRectOpt: Option[SelectionPanelRect] = currentSelectionLayout(vw, vh, mmRect)
-        val selView: SelectionView =
-          SelectionPanel.viewFor(state, rules, spriteKinds, controlledPlayer, selected, inspectedResourceId)
-        val saturationBadges: Vector[SaturationBadge] =
-          WorkerSaturation.badgesFor(state, controlledPlayer, camera, spriteKinds, terrainHeight)
-        val pixelRatio: Float = (fbW.toDouble / math.max(1.0, vw)).toFloat
+            hudRenderer.render(
+              HudFrameData(
+                viewportWidth = vw.toFloat,
+                viewportHeight = vh.toFloat,
+                pixelRatio = pixelRatio,
+                state = state,
+                controlledPlayer = controlledPlayer,
+                selected = selected,
+                controlGroups = controlGroups,
+                minimapRect = mmRect,
+                selectionRectOpt = selRectOpt,
+                selectionView = selView,
+                cardHeader = cardHeader,
+                cardButtons = cardButtons,
+                toastOpt = toastState.map(_._1),
+                modeTag = modeTag,
+                fogEnabled = fogEnabled,
+                vsyncEnabled = vsyncEnabled,
+                cursorConfined = cursorConfined,
+                fps = fps,
+                networkStatus = netStatusOpt,
+                showWaitOverlay = showWaitOverlay,
+                saturationBadges = saturationBadges,
+              ),
+            )
 
-        hudRenderer.render(
-          HudFrameData(
-            viewportWidth = vw.toFloat,
-            viewportHeight = vh.toFloat,
-            pixelRatio = pixelRatio,
-            state = state,
-            controlledPlayer = controlledPlayer,
-            selected = selected,
-            controlGroups = controlGroups,
-            minimapRect = mmRect,
-            selectionRectOpt = selRectOpt,
-            selectionView = selView,
-            cardHeader = cardHeader,
-            cardButtons = cardButtons,
-            toastOpt = toastState.map(_._1),
-            modeTag = modeTag,
-            fogEnabled = fogEnabled,
-            vsyncEnabled = vsyncEnabled,
-            cursorConfined = cursorConfined,
-            fps = smoothedFps.toInt,
-            networkStatus = netStatusOpt,
-            showWaitOverlay = showWaitOverlay,
-            saturationBadges = saturationBadges,
-          ),
-        )
+            glfwSwapBuffers(window)
 
-        glfwSwapBuffers(window)
-
-        if nowNanos - lastTitleNanos >= TitleRefreshNanos then
-          val title: String = formatWindowTitle(
-            baseTitle = baseTitle,
-            state = state,
-            controlledPlayer = controlledPlayer,
-            selectedCount = selected.size,
-            armedTargetOrder = armedTargetOrder,
-            placingBuilding = pendingBuildKind.isDefined,
-            fogEnabled = fogEnabled,
-            vsyncEnabled = vsyncEnabled,
-            cursorConfined = cursorConfined,
-            fps = smoothedFps.toInt,
-            gpuStalls = renderer.gpuStallCount,
-            netStatus = netStatusOpt,
-          )
-          glfwSetWindowTitle(window, title)
-          lastTitleNanos = nowNanos
+            if nowNanos - lastTitleNanos >= TitleRefreshNanos then
+              val title: String = formatWindowTitle(
+                baseTitle = baseTitle,
+                state = state,
+                controlledPlayer = controlledPlayer,
+                selectedCount = selected.size,
+                armedTargetOrder = armedTargetOrder,
+                placingBuilding = pendingBuildKind.isDefined,
+                fogEnabled = fogEnabled,
+                vsyncEnabled = vsyncEnabled,
+                cursorConfined = cursorConfined,
+                fps = fps,
+                gpuStalls = renderer.gpuStallCount,
+                netStatus = netStatusOpt,
+              )
+              glfwSetWindowTitle(window, title)
+              lastTitleNanos = nowNanos
     finally
       soundPlayerOpt.foreach(_.dispose())
       hudRendererOpt.foreach(_.dispose())
