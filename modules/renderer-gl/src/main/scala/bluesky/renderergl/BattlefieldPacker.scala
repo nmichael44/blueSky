@@ -420,7 +420,7 @@ object BattlefieldPacker:
       model = ModelLibrary.modelFor(kind),
       x = cx.toFloat,
       y = cy.toFloat,
-      z = terrain.heightAt(cx, cy).toFloat,
+      z = terrain.surfaceHeightAt(cx, cy).toFloat,
       scale = 1.0f,
       team = teamColor(owner),
       opacity = GhostOpacity,

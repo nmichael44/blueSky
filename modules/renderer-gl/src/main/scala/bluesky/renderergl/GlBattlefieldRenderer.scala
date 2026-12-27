@@ -1,5 +1,6 @@
 package bluesky.renderergl
 
+import bluesky.core.scenario.{ MapLandmark, MapTheme }
 import bluesky.core.world.{ StaticMap, VisionGrid }
 import bluesky.ui.{ Camera, MinimapRect, TerrainHeight, Viewport }
 import java.nio.ByteBuffer
@@ -59,7 +60,7 @@ final class GlBattlefieldRenderer private (
       lastFogTick = tick
   end updateFogIfNeeded
 
-  /** Renders shadows, 3D terrain, ground markings, 3D models, screen-space overlays and the minimap. */
+  /** Renders shadows, 3D terrain, animated water/lava, ground markings, 3D models, overlays and the minimap. */
   def renderFrame(
     fbWidth: Int,
     fbHeight: Int,
@@ -71,6 +72,7 @@ final class GlBattlefieldRenderer private (
     minimapBatch: InstanceBatch,
     fogEnabled: Boolean,
     placingBuilding: Boolean = false,
+    timeSeconds: Float = 0.0f,
   ): Unit =
     // Reset GL state modified by NanoVG or left by the previous frame
     glDisable(GL_STENCIL_TEST)
@@ -110,7 +112,7 @@ final class GlBattlefieldRenderer private (
     glClearColor(0.025f, 0.032f, 0.045f, 1.0f)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)
 
-    // Pass 2: 3D heightfield terrain & cliff boulders with PBR lighting, shadows, and projected Fog of War
+    // Pass 2a: 3D heightfield terrain, forests & cliff props with PBR lighting, shadows, and projected Fog of War
     terrainRenderer.renderScene(
       camera = camera,
       worldMatrix = worldMatrix,
@@ -119,6 +121,20 @@ final class GlBattlefieldRenderer private (
       shadowTexture = modelRenderer.shadowTexture,
       fogEnabled = fogEnabled,
       placingBuilding = placingBuilding,
+      mapWidth = mapWidth,
+      mapHeight = mapHeight,
+    )
+
+    // Pass 2b: Animated depth-tested water / glacial fjord / molten lava surface
+    terrainRenderer.renderWater(
+      quadVao = quadVao,
+      camera = camera,
+      worldMatrix = worldMatrix,
+      lightMatrix = lightMatrix,
+      fogTexture = fogTex,
+      shadowTexture = modelRenderer.shadowTexture,
+      fogEnabled = fogEnabled,
+      timeSeconds = timeSeconds,
       mapWidth = mapWidth,
       mapHeight = mapHeight,
     )
@@ -158,6 +174,7 @@ final class GlBattlefieldRenderer private (
     // Pass 6: GPU Minimap (top-down terrainTex + fogTex with minimap projection + instanced blips)
     glDisable(GL_BLEND)
     glProgramUniform1f(terrainProgram, ShadowStrengthLoc, 0.0f)
+    glProgramUniform1i(terrainProgram, MinimapThemeLoc, terrainRenderer.theme.tag)
     drawMapQuad(terrainProgram, terrainTex, minimapMatrix)
 
     glEnable(GL_BLEND)
@@ -198,6 +215,7 @@ final class GlBattlefieldRenderer private (
         terrainRenderer.heightGridWidth.toFloat,
         terrainRenderer.heightGridHeight.toFloat,
       )
+      glProgramUniform1f(groundSpriteProgram, GroundWaterLevelLoc, TerrainHeight.WaterLevel.toFloat)
       glProgramUniform1i(groundSpriteProgram, FogEnabledLoc, if fogEnabled then 1 else 0)
       glBindTextureUnit(MapTextureUnit, terrainRenderer.heightTexture)
       glBindTextureUnit(GroundFogTextureUnit, fogTex)
@@ -258,6 +276,8 @@ object GlBattlefieldRenderer:
   private inline val ViewProjLoc = 1
   private inline val HeightGridSizeLoc = 2
   private inline val ShadowStrengthLoc = 3
+  private inline val GroundWaterLevelLoc = 3
+  private inline val MinimapThemeLoc = 4
   private inline val FogEnabledLoc = 6
   private inline val MapTextureUnit = 0
   private inline val GroundFogTextureUnit = 1
@@ -322,16 +342,27 @@ object GlBattlefieldRenderer:
   end buildDecalGrid
 
   def create(map: StaticMap): GlBattlefieldRenderer =
-    create(map, TerrainHeight.fromMap(map))
+    create(map, TerrainHeight.fromMap(map), MapTheme.FrontierCanyon, Vector.empty, Vector.empty)
   end create
 
   def create(map: StaticMap, terrainHeight: TerrainHeight): GlBattlefieldRenderer =
+    create(map, terrainHeight, MapTheme.FrontierCanyon, Vector.empty, Vector.empty)
+  end create
+
+  def create(
+    map: StaticMap,
+    terrainHeight: TerrainHeight,
+    theme: MapTheme,
+    mainBasePositions: Vector[(Double, Double)],
+    landmarks: Vector[MapLandmark],
+  ): GlBattlefieldRenderer =
     val terrainProg: Int = GlShaders.compileProgram(GlShaders.TerrainVert, GlShaders.TerrainFrag, "terrain")
     val groundSpriteProg: Int =
       GlShaders.compileProgram(GlShaders.GroundSpriteVert, GlShaders.GroundSpriteFrag, "ground sprite")
     val spriteProg: Int = GlShaders.compileProgram(GlShaders.SpriteVert, GlShaders.SpriteFrag, "sprite")
     val fogProg: Int = GlShaders.compileProgram(GlShaders.FogVert, GlShaders.FogFrag, "fog")
-    val terrainRenderer: GlTerrainRenderer = GlTerrainRenderer.create(map, terrainHeight)
+    val terrainRenderer: GlTerrainRenderer =
+      GlTerrainRenderer.create(map, terrainHeight, theme, mainBasePositions, landmarks)
 
     // Immutable static geometry: flags = 0 means "never written by the CPU again".
     val quadVbo: Int = glCreateBuffers()
@@ -352,7 +383,9 @@ object GlBattlefieldRenderer:
     val terrainTex: Int = createMapTexture(map, GL_RGBA8, GL_NEAREST)
     val terrainBuf: ByteBuffer = MemoryUtil.memAlloc(map.width * map.height * TerrainData.ChannelsPerTile)
     try
-      TerrainData.writeIntoBuffer(map, terrainBuf)
+      val citadelCenters: Vector[(Double, Double)] =
+        if theme.tag == MapTheme.FrontierCanyonTag then Vector.empty else mainBasePositions
+      TerrainData.writeIntoBuffer(map, terrainBuf, citadelCenters)
       glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
       glTextureSubImage2D(terrainTex, 0, 0, 0, map.width, map.height, GL_RGBA, GL_UNSIGNED_BYTE, terrainBuf)
     finally MemoryUtil.memFree(terrainBuf)

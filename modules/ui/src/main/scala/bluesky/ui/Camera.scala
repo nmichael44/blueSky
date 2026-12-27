@@ -49,9 +49,9 @@ final case class Camera(
     (p.x, p.y)
   end worldToScreen
 
-  /** Projects a terrain surface point `(wx, wy)` at its actual height to the screen. */
+  /** Projects a terrain or water surface point `(wx, wy)` at its visible height to the screen. */
   def worldToScreen(wx: Double, wy: Double, terrain: TerrainHeight): (Double, Double) =
-    val p: ScreenPoint = project(wx, wy, terrain.heightAt(wx, wy))
+    val p: ScreenPoint = project(wx, wy, terrain.surfaceHeightAt(wx, wy))
     (p.x, p.y)
   end worldToScreen
 
@@ -96,10 +96,10 @@ final case class Camera(
     panByTiles(x0 - x1, y0 - y1)
   end dragGround
 
-  /** Moves the camera smoothly along the height plane of the terrain point grabbed at `(fromX, fromY)`. */
+  /** Moves the camera smoothly along the height plane of the visible surface point grabbed at `(fromX, fromY)`. */
   def dragGround(fromX: Double, fromY: Double, toX: Double, toY: Double, terrain: TerrainHeight): Camera =
     val (x0, y0) = screenToWorld(fromX, fromY, terrain)
-    val planeZ: Double = terrain.heightAt(x0, y0)
+    val planeZ: Double = terrain.surfaceHeightAt(x0, y0)
     val (x1, y1) = screenToPlane(toX, toY, planeZ)
     panByTiles(x0 - x1, y0 - y1)
   end dragGround
@@ -119,10 +119,10 @@ final case class Camera(
     zoomed.panByTiles(anchorX - movedX, anchorY - movedY)
   end zoomAt
 
-  /** Zooms smoothly while keeping the 3D terrain point under `(screenX, screenY)` anchored. */
+  /** Zooms smoothly while keeping the 3D terrain or water surface point under `(screenX, screenY)` anchored. */
   def zoomAt(factor: Double, screenX: Double, screenY: Double, terrain: TerrainHeight): Camera =
     val (anchorX, anchorY) = screenToWorld(screenX, screenY, terrain)
-    val anchorZ: Double = terrain.heightAt(anchorX, anchorY)
+    val anchorZ: Double = terrain.surfaceHeightAt(anchorX, anchorY)
     val zoomed: Camera = copy(distance = Math.clamp(distance / factor, MinDistance, MaxDistance))
     val (movedX, movedY) = zoomed.screenToPlane(screenX, screenY, anchorZ)
     zoomed.panByTiles(anchorX - movedX, anchorY - movedY)

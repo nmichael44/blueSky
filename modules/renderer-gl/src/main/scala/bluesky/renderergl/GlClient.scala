@@ -2,6 +2,7 @@ package bluesky.renderergl
 
 import bluesky.core.math.Vec2
 import bluesky.core.model.*
+import bluesky.core.scenario.{ MapLandmark, MapTheme }
 import bluesky.core.sim.{ CommandPayload, GameEvent, PlayerCommand, PlayerKnowledge }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.{ NetworkStatus, RenderFrame, SimulationEngine }
@@ -90,6 +91,9 @@ object GlClient:
     glDebug: Boolean = false,
     windowed: Boolean = false,
     voiceLanguage: Option[VoiceLanguage] = None,
+    mapTheme: MapTheme = MapTheme.FrontierCanyon,
+    mainBasePositions: Vector[(Double, Double)] = Vector.empty,
+    landmarks: Vector[MapLandmark] = Vector.empty,
   ): F[Unit] =
     Dispatcher.sequential[F].use: dispatcher =>
       for
@@ -126,6 +130,9 @@ object GlClient:
               glDebug = glDebug,
               windowed = windowed,
               voiceLanguage = voiceLanguage,
+              mapTheme = mapTheme,
+              mainBasePositions = mainBasePositions,
+              landmarks = landmarks,
               submitCommand = cmd => dispatcher.unsafeRunAndForget(submitCommand(cmd)),
             ),
           ),
@@ -171,6 +178,9 @@ object GlClient:
     glDebug: Boolean,
     windowed: Boolean,
     voiceLanguage: Option[VoiceLanguage],
+    mapTheme: MapTheme,
+    mainBasePositions: Vector[(Double, Double)],
+    landmarks: Vector[MapLandmark],
     submitCommand: PlayerCommand => Unit,
   ): Unit =
     val errCallback: GLFWErrorCallback = GLFWErrorCallback.createPrint(System.err)
@@ -250,7 +260,8 @@ object GlClient:
       crosshairCursor = glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR)
 
       val terrainHeight: TerrainHeight = TerrainHeight.fromMap(rules.map)
-      val renderer: GlBattlefieldRenderer = GlBattlefieldRenderer.create(rules.map, terrainHeight)
+      val renderer: GlBattlefieldRenderer =
+        GlBattlefieldRenderer.create(rules.map, terrainHeight, mapTheme, mainBasePositions, landmarks)
       rendererOpt = Some(renderer)
       val hudRenderer: GlHudRenderer = GlHudRenderer.create()
       hudRendererOpt = Some(hudRenderer)
@@ -1023,6 +1034,7 @@ object GlClient:
           minimapBatch,
           visionOpt.isDefined,
           pendingBuildKind.isDefined,
+          timeSeconds,
         )
 
         val netStatusOpt: Option[NetworkStatus] = latestNetRef.get()

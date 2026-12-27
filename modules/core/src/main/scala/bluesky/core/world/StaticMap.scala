@@ -22,13 +22,16 @@ final case class Tile(
 ):
   def isWalkable: Boolean = terrain != TerrainKind.Blocked
   def isBuildable: Boolean = terrain == TerrainKind.Walkable
+  def isWater: Boolean = terrain.tag == TerrainKind.BlockedTag && elevation < 0
 end Tile
 
 object Tile:
   private inline val DefaultElevation = 0
+  private inline val WaterElevation = -1
 
   val Open: Tile = Tile(TerrainKind.Walkable, DefaultElevation)
   val Wall: Tile = Tile(TerrainKind.Blocked, DefaultElevation)
+  val Water: Tile = Tile(TerrainKind.Blocked, WaterElevation)
   val Ramp: Tile = Tile(TerrainKind.Unbuildable, DefaultElevation)
 
   def openAt(elevation: Int): Tile = Tile(TerrainKind.Walkable, elevation)
@@ -55,6 +58,14 @@ final class StaticMap private (
     IArray.unsafeFromArray(buf)
 
   val walkable: IArray[Boolean] = tiles.map(_.isWalkable)
+
+  val hasWater: Boolean =
+    var found: Boolean = false
+    var i: Int = 0
+    while i < tiles.length && !found do
+      if tiles(i).isWater then found = true
+      i += 1
+    found
 
   val maxElevation: Int =
     var highest: Int = Int.MinValue

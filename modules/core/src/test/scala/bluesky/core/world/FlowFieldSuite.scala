@@ -139,6 +139,20 @@ final class FlowFieldSuite extends ScalaCheckSuite:
       Vector(4, 5).flatMap(i => Vector(TileCoord(3, i), TileCoord(6, i), TileCoord(i, 3), TileCoord(i, 6)))
     assert(fieldInto(building, TileCoord(5, 5), sides).isReachable(TileCoord(StartX, StartY)))
 
+  test("a goal deep inside wide water (> 3 tiles from shore) still routes ground units to the nearest shore"):
+    val bayMap: StaticMap = StaticMap.fromBuilder(20, 20): (x, y) =>
+      if x >= 10 && y <= 9 then Tile.Water
+      else if x == 8 && y <= 14 then Tile.Wall
+      else Tile.Open
+    val deepWaterGoal: TileCoord = TileCoord(18, 1) // 9 tiles offshore from nearest land
+    val start: TileCoord = TileCoord(2, 2)
+    val field: FlowField = FlowField.compute(bayMap, BitSet.empty, deepWaterGoal)
+
+    assert(field.isReachable(start), "Ground unit must find a route to the shore for a deep-water goal")
+    val shoreEnd: TileCoord = endOfWay(field, start)
+    assert(bayMap.isWalkable(shoreEnd), s"Route ended on non-walkable tile $shoreEnd")
+    assertEquals(field.distanceAt(shoreEnd), 0)
+
   private val tiles: Gen[TileCoord] =
     Gen.zip(Gen.choose(0, GridSize - 1), Gen.choose(0, GridSize - 1)).map((x, y) => TileCoord(x, y))
 

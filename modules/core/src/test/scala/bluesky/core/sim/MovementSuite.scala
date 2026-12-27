@@ -571,4 +571,154 @@ final class MovementSuite extends FunSuite:
     GameRules.fromSpecs(Seq(spec(Fixed.Zero, MovementLayer.Ground)))
     GameRules.fromSpecs(Seq(spec(Fixed.fromInt(3), MovementLayer.Air)))
 
+  test("ground unit ordered deep into water reaches shore and runs queued orders while air flies over water"):
+    val bayMap: StaticMap = StaticMap.fromBuilder(24, 24): (x, y) =>
+      if x >= 12 && y <= 11 then Tile.Water
+      else if x == 9 && y <= 15 then Tile.Wall
+      else Tile.Open
+    val bayRules: GameRules = GameRules.fromSpecs(rules.unitSpecs.values.toSeq, bayMap)
+    val groundStart: Vec2 = Vec2.fromInts(3, 3)
+    val airStart: Vec2 = Vec2.fromInts(3, 5)
+    val deepWater: Vec2 = Vec2.fromInts(20, 2) // 9 tiles offshore
+    val followUp: Vec2 = Vec2.fromInts(12, 16) // queued walkable point south of the bay
+    val groundId: EntityId = EntityId.First
+    val airId: EntityId = groundId.next
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(groundKind, groundStart)),
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(airKind, airStart)),
+      ),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(groundId, airId), UnitOrder.MoveTo(deepWater), queued = false),
+        ),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(groundId), UnitOrder.MoveTo(followUp), queued = true),
+        ),
+      ),
+    )
+
+    val (finalState, _) = Simulation.runScript(freshState, bayRules, script, 320L)
+    val groundPos: Vec2 = finalState.entityOf(groundId).get.transform.position
+    val airPos: Vec2 = finalState.entityOf(airId).get.transform.position
+
+    assert(
+      groundPos.distanceTo(followUp) <= Fixed.fromInt(ArrivalTolerance),
+      s"Ground unit should complete shore snap and reach queued $followUp, got $groundPos",
+    )
+    assertEquals(finalState.orders.get(groundId.value), Some(OrderQueue.Empty))
+    assert(
+      airPos.distanceTo(deepWater) <= Fixed.fromInt(ArrivalTolerance),
+      s"Air unit should fly straight to $deepWater over water, got $airPos",
+    )
+
+  test("clicking a wall keeps a ground unit on its own side and patrol turns around there"):
+    // Unit on the left of walledMap's vertical wall (x = 8, gap at y = 14) clicks the wall at (8, 3)
+    val start: Vec2 = Vec2.fromInts(4, 3)
+    val wallClick: Vec2 = Vec2.fromInts(8, 3)
+    val followUp: Vec2 = Vec2.fromInts(3, 6)
+    val unitId: EntityId = EntityId.First
+
+    val moveScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(groundKind, start))),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(unitId), UnitOrder.MoveTo(wallClick), queued = false),
+        ),
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(unitId), UnitOrder.MoveTo(followUp), queued = true),
+        ),
+      ),
+    )
+    var state: GameState = freshState
+    for _ <- 0 until 80 do
+      val cmds: Vector[PlayerCommand] = moveScript.getOrElse(state.tick, Vector.empty)
+      state = Simulation.step(state, cmds, rules)._1
+      state.entityOf(unitId).foreach: b =>
+        assert(b.transform.position.x < Fixed.fromInt(8), s"Unit detoured past wall to ${b.transform.position}")
+    val afterFollowUp: Vec2 = state.entityOf(unitId).get.transform.position
+    assert(
+      afterFollowUp.distanceTo(followUp) <= Fixed.fromInt(ArrivalTolerance),
+      s"Expected queued follow-up $followUp after stopping on own side of wall, got $afterFollowUp",
+    )
+    assertEquals(state.orders.get(unitId.value), Some(OrderQueue.Empty))
+
+    // Patrol to a wall reverses on the unit's own side and returns to origin
+    val patrolScript: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(groundKind, start))),
+      Tick(1L) -> Vector(
+        PlayerCommand(
+          Tick(1L),
+          player1,
+          CommandPayload.IssueOrder(Vector(unitId), UnitOrder.Patrol(wallClick), queued = false),
+        ),
+      ),
+    )
+    var patrolState: GameState = freshState
+    var touchedWallSide: Boolean = false
+    var reversedBack: Boolean = false
+    for _ <- 0 until 90 do
+      val cmds: Vector[PlayerCommand] = patrolScript.getOrElse(patrolState.tick, Vector.empty)
+      patrolState = Simulation.step(patrolState, cmds, rules)._1
+      patrolState.entityOf(unitId).foreach: b =>
+        assert(b.transform.position.x < Fixed.fromInt(8), s"Patrol crossed wall to ${b.transform.position}")
+        if b.transform.position.x >= Fixed.fromInt(7) then touchedWallSide = true
+        if touchedWallSide && b.transform.position.x <= Fixed.fromInt(5) then reversedBack = true
+    assert(touchedWallSide, "Patrol never approached wall")
+    assert(reversedBack, "Patrol did not turn around at the wall")
+
+  test("EmeraldAtoll rim click stays inside main base and corner-sea click completes queued order"):
+    val rulesEA: GameRules = bluesky.core.scenario.EmeraldAtoll.rules
+    val initial: GameState = bluesky.core.scenario.EmeraldAtoll.buildInitialState(0L)
+    val p1: PlayerId = bluesky.core.scenario.EmeraldAtoll.Player1
+    val marineId: EntityId = initial.entities.iterator
+      .collectFirst { case (id, b) if b.owner == p1 && b.kind == UnitKinds.Marine => EntityId(id) }
+      .get
+
+    // 1. Click cliff rim (37, 10) from inside NW main base -> stays on high ground (elevation 1) and completes quickly
+    val rimCmd: PlayerCommand = PlayerCommand(
+      initial.tick,
+      p1,
+      CommandPayload.IssueOrder(Vector(marineId), UnitOrder.MoveTo(Vec2.fromInts(37, 10)), queued = false),
+    )
+    var rimState: GameState = initial
+    for i <- 0 until 80 do
+      val cmds: Vector[PlayerCommand] = if i == 0 then Vector(rimCmd) else Vector.empty
+      rimState = Simulation.step(rimState, cmds, rulesEA)._1
+      val pos: Vec2 = rimState.entityOf(marineId).get.transform.position
+      val tile: TileCoord = rulesEA.map.worldToTile(pos)
+      assertEquals(rulesEA.map.elevationAt(tile.x, tile.y), 1, s"Marine left main base to $tile on tick $i")
+    assertEquals(rimState.orders.get(marineId.value), Some(OrderQueue.Empty))
+
+    // 2. Order to corner sea (2, 2) + queued move to open tile (30, 30) -> completes sea order and reaches (30, 30)
+    val queuedTarget: Vec2 = Vec2.fromInts(30, 30)
+    val seaCmds: Vector[PlayerCommand] = Vector(
+      PlayerCommand(
+        initial.tick,
+        p1,
+        CommandPayload.IssueOrder(Vector(marineId), UnitOrder.MoveTo(Vec2.fromInts(2, 2)), queued = false),
+      ),
+      PlayerCommand(
+        initial.tick,
+        p1,
+        CommandPayload.IssueOrder(Vector(marineId), UnitOrder.MoveTo(queuedTarget), queued = true),
+      ),
+    )
+    val (afterSea, _) = Simulation.runScript(initial, rulesEA, Map(initial.tick -> seaCmds), 420L)
+    val finalPos: Vec2 = afterSea.entityOf(marineId).get.transform.position
+    assert(
+      finalPos.distanceTo(queuedTarget) <= Fixed.fromInt(2),
+      s"Marine stuck on corner sea instead of reaching queued $queuedTarget: $finalPos",
+    )
+    assertEquals(afterSea.orders.get(marineId.value), Some(OrderQueue.Empty))
+
 end MovementSuite
