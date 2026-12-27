@@ -112,21 +112,103 @@ private[scenario] object OrganicMapHelper:
     offsets.map((dx, dy) => TileCoord(site.anchor.x + dx, site.anchor.y + dy))
   end geyserTilesFor
 
-  /** Builds a 100% 180-degree rotationally symmetric 160x160 map from a half-map classifier.
+  /** Builds a 100% 180-degree rotationally symmetric 160x160 map from a half-map classifier, filling any sealed
+    * walkable pockets so every walkable tile belongs to the main connected battlefield.
     *
     * Evaluates `halfFeature` at both `(x, y)` and `(159 - x, 159 - y)`. If both halves claim the tile, prefers higher
     * priority (higher elevation, then non-water blocked, then water) so symmetry is guaranteed even if shapes meet.
     */
   def buildSymmetricMap(halfFeature: (Int, Int) => Option[Tile]): StaticMap =
-    StaticMap.fromBuilder(ArenaSize, ArenaSize): (x, y) =>
-      val a: Option[Tile] = halfFeature(x, y)
-      val b: Option[Tile] = halfFeature(ArenaSize - 1 - x, ArenaSize - 1 - y)
-      (a, b) match
-        case (Some(ta), Some(tb)) => if tilePriority(ta) >= tilePriority(tb) then ta else tb
-        case (Some(ta), None)     => ta
-        case (None, Some(tb))     => tb
-        case (None, None)         => Tile.Open
+    val total: Int = ArenaSize * ArenaSize
+    val tiles: Array[Tile] = new Array[Tile](total)
+    var y: Int = 0
+    while y < ArenaSize do
+      val rowOff: Int = y * ArenaSize
+      var x: Int = 0
+      while x < ArenaSize do
+        val a: Option[Tile] = halfFeature(x, y)
+        val b: Option[Tile] = halfFeature(ArenaSize - 1 - x, ArenaSize - 1 - y)
+        tiles(rowOff + x) = (a, b) match
+          case (Some(ta), Some(tb)) => if tilePriority(ta) >= tilePriority(tb) then ta else tb
+          case (Some(ta), None)     => ta
+          case (None, Some(tb))     => tb
+          case (None, None)         => Tile.Open
+        x += 1
+      y += 1
+
+    fillSealedWalkablePockets(tiles)
+    StaticMap.fromBuilder(ArenaSize, ArenaSize)((x, y) => tiles(y * ArenaSize + x))
   end buildSymmetricMap
+
+  /** Replaces walkable tiles outside the largest 4-connected walkable component with water or wall (symmetrically). */
+  private def fillSealedWalkablePockets(tiles: Array[Tile]): Unit =
+    val total: Int = ArenaSize * ArenaSize
+    val compId: Array[Int] = new Array[Int](total)
+    val queue: Array[Int] = new Array[Int](total)
+    var nextComp: Int = 1
+    var mainComp: Int = 0
+    var mainSize: Int = 0
+
+    var idx: Int = 0
+    while idx < total do
+      if tiles(idx).isWalkable && compId(idx) == 0 then
+        val id: Int = nextComp
+        nextComp += 1
+        compId(idx) = id
+        queue(0) = idx
+        var head: Int = 0
+        var tail: Int = 1
+        while head < tail do
+          val cur: Int = queue(head)
+          head += 1
+          val cy: Int = cur / ArenaSize
+          val cx: Int = cur - cy * ArenaSize
+          if cx > 0 && tiles(cur - 1).isWalkable && compId(cur - 1) == 0 then
+            compId(cur - 1) = id
+            queue(tail) = cur - 1
+            tail += 1
+          if cx + 1 < ArenaSize && tiles(cur + 1).isWalkable && compId(cur + 1) == 0 then
+            compId(cur + 1) = id
+            queue(tail) = cur + 1
+            tail += 1
+          if cy > 0 && tiles(cur - ArenaSize).isWalkable && compId(cur - ArenaSize) == 0 then
+            compId(cur - ArenaSize) = id
+            queue(tail) = cur - ArenaSize
+            tail += 1
+          if cy + 1 < ArenaSize && tiles(cur + ArenaSize).isWalkable && compId(cur + ArenaSize) == 0 then
+            compId(cur + ArenaSize) = id
+            queue(tail) = cur + ArenaSize
+            tail += 1
+        if tail > mainSize then
+          mainSize = tail
+          mainComp = id
+      idx += 1
+
+    // Collect replacement tiles from the original snapshot so order of filling cannot break 180-degree symmetry.
+    val snapshot: Array[Tile] = tiles.clone()
+    idx = 0
+    while idx < total do
+      if snapshot(idx).isWalkable && compId(idx) != mainComp then
+        val cy: Int = idx / ArenaSize
+        val cx: Int = idx - cy * ArenaSize
+        var touchesWater: Boolean = false
+        var maxWallElev: Int = 0
+        var dy: Int = -1
+        while dy <= 1 do
+          val ny: Int = cy + dy
+          if ny >= 0 && ny < ArenaSize then
+            var dx: Int = -1
+            while dx <= 1 do
+              val nx: Int = cx + dx
+              if (dx != 0 || dy != 0) && nx >= 0 && nx < ArenaSize then
+                val nt: Tile = snapshot(ny * ArenaSize + nx)
+                if nt.isWater then touchesWater = true
+                else if !nt.isWalkable && nt.elevation > maxWallElev then maxWallElev = nt.elevation
+              dx += 1
+          dy += 1
+        tiles(idx) = if touchesWater then Tile.Water else Tile.wallAt(maxWallElev)
+      idx += 1
+  end fillSealedWalkablePockets
 
   private def tilePriority(t: Tile): Int =
     if t.isWater then 1

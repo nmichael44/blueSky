@@ -437,4 +437,27 @@ final class ScenarioRegistrySuite extends FunSuite:
         val distSq: Int = (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)
         assert(distSq >= 9, s"${scenario.id}: overlapping landmarks at $a and $b")
 
+  test("every walkable tile on every scenario is reachable on foot from a main base (no sealed pockets)"):
+    ScenarioRegistry.All.foreach: scenario =>
+      val map: StaticMap = scenario.rules.map
+      val p1Main: TileCoord = map.worldToTile(scenario.homeBaseFor(PlayerId(1)))
+      val field: FlowField = FlowField.compute(map, scala.collection.immutable.BitSet.empty, p1Main)
+      var unreachable: Int = 0
+      var firstUnreachable: TileCoord = TileCoord(0, 0)
+      var y: Int = 0
+      while y < map.height do
+        var x: Int = 0
+        while x < map.width do
+          val coord: TileCoord = TileCoord(x, y)
+          if map.isWalkable(coord) && !field.isReachable(coord) then
+            if unreachable == 0 then firstUnreachable = coord
+            unreachable += 1
+          x += 1
+        y += 1
+      assertEquals(
+        unreachable,
+        0,
+        s"${scenario.id}: found $unreachable sealed walkable tiles (first at $firstUnreachable)",
+      )
+
 end ScenarioRegistrySuite

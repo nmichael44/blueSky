@@ -152,7 +152,6 @@ final class FlowFieldSuite extends ScalaCheckSuite:
     val shoreEnd: TileCoord = endOfWay(field, start)
     assert(bayMap.isWalkable(shoreEnd), s"Route ended on non-walkable tile $shoreEnd")
     assertEquals(field.distanceAt(shoreEnd), 0)
-    assertEquals(bayMap.nearestWalkableTile(deepWaterGoal), Some(TileCoord(9, 1)))
 
   private val tiles: Gen[TileCoord] =
     Gen.zip(Gen.choose(0, GridSize - 1), Gen.choose(0, GridSize - 1)).map((x, y) => TileCoord(x, y))

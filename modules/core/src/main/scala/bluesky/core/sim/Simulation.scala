@@ -212,7 +212,7 @@ object CommandPhase:
                   if !p.queued && currentHarvester(entityId).isDefined then setHarvester(entityId, None)
                   val existing: OrderQueue = currentOrders(entityId)
                   val effectiveOrder: UnitOrder =
-                    resolveIssuedOrder(p.order, base, existing, p.queued, state, rules)
+                    resolveIssuedOrder(p.order, base, existing, p.queued, state)
                   val updated: OrderQueue =
                     if p.queued then existing.enqueue(effectiveOrder) else existing.replace(effectiveOrder)
                   setOrders(entityId, base.owner, updated)
@@ -368,33 +368,20 @@ object CommandPhase:
     existing: OrderQueue,
     queued: Boolean,
     state: GameState,
-    rules: GameRules,
   ): UnitOrder =
-    def snapTarget(pos: Vec2): Vec2 =
-      if unit.spec.layer == MovementLayer.Ground then rules.map.snapToWalkable(pos) else pos
-    end snapTarget
-    (order.tag: @switch) match
-      case UnitOrder.MoveToTag =>
-        val raw: Vec2 = order.asInstanceOf[UnitOrder.MoveTo].target
-        val snapped: Vec2 = snapTarget(raw)
-        if snapped == raw then order else UnitOrder.MoveTo(snapped)
-      case UnitOrder.AttackMoveTag =>
-        val raw: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
-        val snapped: Vec2 = snapTarget(raw)
-        if snapped == raw then order else UnitOrder.AttackMove(snapped)
-      case UnitOrder.PatrolTag =>
-        val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
-        val snappedTarget: Vec2 = snapTarget(patrol.target)
-        val origin: Vec2 = patrol.returnPoint.getOrElse:
+    if order.tag == UnitOrder.PatrolTag then
+      val patrol: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
+      if patrol.returnPoint.isDefined then patrol
+      else
+        val origin: Vec2 =
           if queued then
             existing.orders.lastOption.flatMap(rallyTargetPosition(_, state)).getOrElse(unit.transform.position)
           else unit.transform.position
-        UnitOrder.Patrol(snappedTarget, Some(origin))
-      case UnitOrder.ConstructTag =>
-        // Only workers can build, so other units in the group just go there.
-        if unit.spec.isWorker then order
-        else rallyTargetPosition(order, state).fold(UnitOrder.Stop)(pos => UnitOrder.MoveTo(snapTarget(pos)))
-      case _ => order
+        UnitOrder.Patrol(patrol.target, Some(origin))
+    else if order.tag == UnitOrder.ConstructTag && !unit.spec.isWorker then
+      // Only workers can build, so other units in the group just go there.
+      rallyTargetPosition(order, state).fold(UnitOrder.Stop)(UnitOrder.MoveTo(_))
+    else order
   end resolveIssuedOrder
 
   private def rallyTargetPosition(order: UnitOrder, state: GameState): Option[Vec2] =

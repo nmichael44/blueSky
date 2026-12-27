@@ -7,6 +7,7 @@ layout(location = 3) in vec4 aParams; // cos and sin of the heading, shape id, s
 layout(binding = 0) uniform sampler2D uHeightTex;
 layout(location = 1) uniform mat4 uViewProj;
 layout(location = 2) uniform vec2 uHeightGridSize; // (mapWidth * 2 + 1, mapHeight * 2 + 1)
+layout(location = 3) uniform float uWaterLevel;
 
 out vec2 vLocal;
 out vec4 vColor;
@@ -15,7 +16,6 @@ flat out vec2 vHalfSize;
 out vec2 vWorldXY;
 
 const float GroundDecalLift = 0.055;
-const float WaterLevel = -0.22;
 
 void main() {
   vLocal = aUnitPos;
@@ -30,6 +30,6 @@ void main() {
   vec2 worldXY = aRect.xy + rotated;
   vWorldXY = worldXY;
   vec2 uv = (worldXY * 2.0 + 0.5) / uHeightGridSize;
-  float groundZ = max(WaterLevel, texture(uHeightTex, uv).r);
+  float groundZ = max(uWaterLevel, texture(uHeightTex, uv).r);
   gl_Position = uViewProj * vec4(worldXY, groundZ + GroundDecalLift, 1.0);
 }

@@ -215,6 +215,7 @@ final class GlBattlefieldRenderer private (
         terrainRenderer.heightGridWidth.toFloat,
         terrainRenderer.heightGridHeight.toFloat,
       )
+      glProgramUniform1f(groundSpriteProgram, GroundWaterLevelLoc, TerrainHeight.WaterLevel.toFloat)
       glProgramUniform1i(groundSpriteProgram, FogEnabledLoc, if fogEnabled then 1 else 0)
       glBindTextureUnit(MapTextureUnit, terrainRenderer.heightTexture)
       glBindTextureUnit(GroundFogTextureUnit, fogTex)
@@ -275,6 +276,7 @@ object GlBattlefieldRenderer:
   private inline val ViewProjLoc = 1
   private inline val HeightGridSizeLoc = 2
   private inline val ShadowStrengthLoc = 3
+  private inline val GroundWaterLevelLoc = 3
   private inline val MinimapThemeLoc = 4
   private inline val FogEnabledLoc = 6
   private inline val MapTextureUnit = 0

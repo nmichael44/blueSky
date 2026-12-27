@@ -299,7 +299,7 @@ object MovementPhase:
           engageOrChase(rawId, base, enemyBase)
         case None =>
           val toTargetDistSq: Fixed = base.transform.position.distanceSquaredTo(patrol.target)
-          if toTargetDistSq <= ArrivalThresholdSq then
+          if toTargetDistSq <= ArrivalThresholdSq || arrivedAtBlockedGoal(base, patrol.target) then
             if origin.distanceSquaredTo(patrol.target) > ArrivalThresholdSq then
               val reversed: UnitOrder.Patrol = UnitOrder.Patrol(origin, Some(patrol.target))
               orderUpdates += (rawId -> workingQueue.replaceHead(reversed))
@@ -334,12 +334,26 @@ object MovementPhase:
 
     private def stepToWaypoint(rawId: Int, base: EntityBase, target: Vec2, queue: OrderQueue): Unit =
       val toTargetDistSq: Fixed = base.transform.position.distanceSquaredTo(target)
-      if toTargetDistSq <= ArrivalThresholdSq then
+      if toTargetDistSq <= ArrivalThresholdSq || arrivedAtBlockedGoal(base, target) then
         orderUpdates += (rawId -> queue.pop)
         velocityUpdates += (rawId -> Vec2.Zero)
       else
         moveToward(rawId, base, target, toTargetDistSq)
     end stepToWaypoint
+
+    /** True when a ground unit ordered into a statically blocked tile (wall/water) has reached a nearest seed tile. */
+    private def arrivedAtBlockedGoal(base: EntityBase, target: Vec2): Boolean =
+      if base.spec.layer != MovementLayer.Ground then false
+      else
+        val goalTile: TileCoord = rules.map.worldToTile(target)
+        if rules.map.isWalkable(goalTile) then false
+        else
+          val currentTile: TileCoord = rules.map.worldToTile(base.transform.position)
+          routes
+            .get(base.owner.value)
+            .flatMap(_.fields.get(goalTile))
+            .exists(_.distanceAt(currentTile) == 0)
+    end arrivedAtBlockedGoal
 
     private def moveToward(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Unit =
       val spec: UnitSpec = base.spec
