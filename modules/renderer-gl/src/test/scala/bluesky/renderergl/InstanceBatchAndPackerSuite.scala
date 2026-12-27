@@ -6,7 +6,7 @@ import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.sim.{ Reducer, WorldDelta }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.{ Camera, HeadingCache, ProjectileArcCache, Rotation, SpriteKind, Viewport }
+import bluesky.ui.{ Camera, HeadingCache, Rotation, SpriteKind, Viewport }
 import java.nio.FloatBuffer
 import munit.FunSuite
 import scala.collection.immutable.IntMap
@@ -80,7 +80,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       ground = ground,
       models = models,
       overlay = overlay,
-      camera = Camera(10.0, 28.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, GlHudRenderer.barHeightFor(820.0))),
+      camera = Camera(10.0, 28.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, 40.0)),
       frame = RenderFrame(state, state, 0L),
       rules = Skirmish80x56.rules,
       spriteKinds = SpriteKind.resolveAll(Skirmish80x56.rules, SpriteKind.DefaultCatalog),
@@ -95,7 +95,6 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       tracers = tracers,
       splashes = Vector.empty,
       headings = new HeadingCache(),
-      projectileArcs = new ProjectileArcCache(),
     )
     (ground, models, overlay)
   end packed
@@ -159,7 +158,7 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       ground = ground,
       models = models,
       overlay = overlay,
-      camera = Camera(10.0, 28.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, GlHudRenderer.barHeightFor(820.0))),
+      camera = Camera(10.0, 28.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, 40.0)),
       frame = RenderFrame(state, state, 0L),
       rules = Skirmish80x56.rules,
       spriteKinds = SpriteKind.resolveAll(Skirmish80x56.rules, SpriteKind.DefaultCatalog),
@@ -175,7 +174,6 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
       splashes = Vector.empty,
       headings = new HeadingCache(),
       terrain = terrain,
-      projectileArcs = new ProjectileArcCache(),
     )
     // Player 1's Command Base sits on the elevation-1 plateau at z = ElevationStepHeight
     val baseZ: Float = models.batchFor(ModelLibrary.CommandBase).rawFloatAt(2)
