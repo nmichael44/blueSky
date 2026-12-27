@@ -66,6 +66,15 @@ final class Vec2Suite extends ScalaCheckSuite:
     val clamped: Vec2 = v.clampLength(Fixed.fromInt(5))
     assertEquals(clamped, Vec2.fromInts(3, 4))
 
+  test("clampLength is exact for vectors as short as one step of a unit"):
+    val maxLength: Fixed = Fixed.fromRatio(3L, 20L)
+    val maxRaw: Double = maxLength.raw.toDouble
+    (1 to 200).foreach: i =>
+      val long: Vec2 = Vec2(Fixed.fromRatio(i.toLong, 100L), Fixed.fromRatio(-17L, 100L))
+      val clamped: Vec2 = long.clampLength(maxLength)
+      val lengthRaw: Double = math.hypot(clamped.x.raw.toDouble, clamped.y.raw.toDouble)
+      assert((lengthRaw - maxRaw).abs <= 2.0, s"$long is clamped to a length of $lengthRaw instead of $maxRaw")
+
   test("normalized handles extreme raw boundaries without overflow"):
     val boundaries: Vector[Vec2] = Vector(
       Vec2(Fixed.Epsilon, Fixed.Zero),

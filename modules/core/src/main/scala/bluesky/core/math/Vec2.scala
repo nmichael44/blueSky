@@ -60,8 +60,12 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
   def clampLength(maxLength: Fixed): Vec2 =
     val lenSq: Fixed = lengthSquared
     val maxSq: Fixed = maxLength * maxLength
-    // The root of `lenSq` would be too inexact for short vectors.
-    if lenSq <= maxSq || lenSq.isZero then this else normalized * maxLength
+    if lenSq <= maxSq || lenSq.isZero then this
+    else
+      // `lenSq` is rounded, so its root would be too inexact for short vectors.
+      val enlarged: Vec2 = this * Vec2.ClampPrecision
+      val len: Fixed = enlarged.length
+      Vec2((enlarged.x * maxLength) / len, (enlarged.y * maxLength) / len)
   end clampLength
 
 end Vec2
@@ -69,6 +73,9 @@ end Vec2
 object Vec2:
   // Target leading zeros for `max(|x|, |y|)` so it lies in `[2^29, 2^30)` and `x^2 + y^2 < 2^61 < Long.MaxValue`.
   private inline val NormalizeTargetLeadingZeros = 34
+  private inline val ClampPrecisionFactor = 256
+
+  private val ClampPrecision: Fixed = Fixed.fromInt(ClampPrecisionFactor)
 
   val Zero: Vec2 = Vec2(Fixed.Zero, Fixed.Zero)
   val UnitX: Vec2 = Vec2(Fixed.One, Fixed.Zero)
