@@ -1,6 +1,6 @@
 package bluesky.core.world
 
-import bluesky.core.model.SortedVector
+import bluesky.core.util.SortedVector
 import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Pure immutable memoization cache of one player's computed `FlowField`s, keyed by packed goal tile index.

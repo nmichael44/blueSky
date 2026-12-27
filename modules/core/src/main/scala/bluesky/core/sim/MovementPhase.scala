@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.util.SortedVector
 import bluesky.core.world.{ FlowField, FlowFieldCache, Footprint, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }

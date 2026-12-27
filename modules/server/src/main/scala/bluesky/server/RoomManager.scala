@@ -1,7 +1,8 @@
 package bluesky.server
 
-import bluesky.core.model.{ PlayerId, Tick, VectorConcat }
+import bluesky.core.model.{ PlayerId, Tick }
 import bluesky.core.sim.PlayerCommand
+import bluesky.core.util.VectorConcat
 import bluesky.protocol.*
 import cats.effect.{ Ref, Sync }
 import cats.effect.std.Random

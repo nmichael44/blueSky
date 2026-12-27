@@ -1,7 +1,8 @@
 package bluesky.engine
 
-import bluesky.core.model.{ GameRules, GameState, PlayerId, VectorConcat }
+import bluesky.core.model.{ GameRules, GameState, PlayerId }
 import bluesky.core.sim.*
+import bluesky.core.util.VectorConcat
 import bluesky.core.world.FlowFieldCache
 import cats.{ Applicative, Parallel }
 import cats.effect.Sync

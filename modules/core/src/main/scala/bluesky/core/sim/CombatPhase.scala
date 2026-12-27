@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.util.VectorConcat
 import bluesky.core.world.VisionGrid
 import scala.annotation.switch
 import scala.collection.immutable.IntMap

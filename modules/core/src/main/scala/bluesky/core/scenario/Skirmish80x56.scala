@@ -3,6 +3,7 @@ package bluesky.core.scenario
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.sim.*
+import bluesky.core.util.VectorConcat
 import bluesky.core.world.{ StaticMap, Tile }
 import scala.collection.immutable.IntMap
 

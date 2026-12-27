@@ -2,6 +2,7 @@ package bluesky.ui
 
 import bluesky.core.model.*
 import bluesky.core.sim.CommandPhase
+import bluesky.core.util.VectorConcat
 import scala.annotation.switch
 
 /** Action triggered by clicking a Command Card button or pressing its hotkey. */
