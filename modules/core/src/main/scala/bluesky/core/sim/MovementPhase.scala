@@ -112,9 +112,8 @@ object MovementPhase:
   /** Collects the distinct destination tiles of each player's moving ground units, by raw `RouteKey` and in
     * deterministic `(y, x)` order.
     */
-  def collectGoals(state: GameState, rules: GameRules): IntMap[Vector[TileCoord]] =
+  def collectGoals(state: GameState, standing: StandingUnits, rules: GameRules): IntMap[Vector[TileCoord]] =
     val goals: mutable.HashMap[Int, mutable.HashSet[TileCoord]] = mutable.HashMap.empty
-    val anyHolding: Boolean = HoldingUnits.anyIn(state)
 
     state.orders.foreach: (rawId, queue) =>
       val targetOpt: Option[Vec2] = queue.current.flatMap: order =>
@@ -144,7 +143,7 @@ object MovementPhase:
           if isMovingGround then
             val tile: TileCoord = rules.map.worldToTile(target)
             goals.getOrElseUpdate(RouteKey.direct(base.owner).raw, mutable.HashSet.empty) += tile
-            if anyHolding then goals.getOrElseUpdate(keyAround(base).raw, mutable.HashSet.empty) += tile
+            if standing.anyHolding then goals.getOrElseUpdate(keyAround(base).raw, mutable.HashSet.empty) += tile
 
     IntMap.from(goals.view.mapValues(_.toVector.sortBy(c => (c.y, c.x))))
   end collectGoals
@@ -160,7 +159,12 @@ object MovementPhase:
     *
     * There is no plan for routes around holding units if the player knows of none. The direct ones are the same then.
     */
-  def planRoutes(goals: IntMap[Vector[TileCoord]], state: GameState, rules: GameRules): Vector[RoutePlan] =
+  def planRoutes(
+    goals: IntMap[Vector[TileCoord]],
+    state: GameState,
+    standing: StandingUnits,
+    rules: GameRules,
+  ): Vector[RoutePlan] =
     val map: StaticMap = rules.map
     val blockedTiles: Map[PlayerId, BitSet] =
       goals.keysIterator
@@ -172,7 +176,8 @@ object MovementPhase:
       .map: (rawKey, playerGoals) =>
         val key: RouteKey = RouteKey.fromRaw(rawKey)
         val held: BitSet =
-          if key.isDirect then BitSet.empty else PlayerKnowledge.heldTiles(state, map, key.player, key.isWide)
+          if key.isDirect then BitSet.empty
+          else PlayerKnowledge.heldTiles(state, standing, map, key.player, key.isWide)
         (key, held, playerGoals)
       .filter((key, held, _) => key.isDirect || held.nonEmpty)
       .map: (key, held, playerGoals) =>
@@ -210,6 +215,8 @@ object MovementPhase:
 
   /** Combines cached and newly `computed` flow fields into routes, with the updated caches if there are any changes.
     * Each plan's `goals` must be in-bounds tiles sorted in `(y, x)` order so their packed tile indices are ascending.
+    *
+    * Caches for routes around holding units are dropped as soon as nobody uses them, as these units may never return.
     */
   def finishRoutes(
     plans: Vector[RoutePlan],
@@ -236,7 +243,11 @@ object MovementPhase:
           val fields: Map[TileCoord, FlowField] =
             plan.goals.flatMap(goal => cache.get(map.indexOf(goal.x, goal.y)).map(goal -> _)).toMap
           plan.key.raw -> PlayerRoutes(cache.blocked, cache.held, fields)
-    (IntMap.from(routes), Option.when(computed.nonEmpty)(state.flowFieldCaches ++ caches))
+    val used: IntMap[PlayerRoutes] = IntMap.from(routes)
+    val kept: IntMap[FlowFieldCache] =
+      state.flowFieldCaches.filter((rawKey, _) => RouteKey.fromRaw(rawKey).isDirect || used.contains(rawKey))
+    val hasChanged: Boolean = computed.nonEmpty || kept.size < state.flowFieldCaches.size
+    (used, Option.when(hasChanged)(kept ++ caches))
   end finishRoutes
 
   /** Computes the routes of all players on the calling thread, reusing valid cache entries. Each player's `goals` must
@@ -245,9 +256,10 @@ object MovementPhase:
   def resolveRoutesSequential(
     goals: IntMap[Vector[TileCoord]],
     state: GameState,
+    standing: StandingUnits,
     rules: GameRules,
   ): (IntMap[PlayerRoutes], Option[IntMap[FlowFieldCache]]) =
-    val plans: Vector[RoutePlan] = planRoutes(goals, state, rules)
+    val plans: Vector[RoutePlan] = planRoutes(goals, state, standing, rules)
     finishRoutes(plans, flowFieldRequests(plans, rules).map(computeFlowField(_, rules)), state, rules)
   end resolveRoutesSequential
 
@@ -255,16 +267,18 @@ object MovementPhase:
   def runShard(
     entityIds: Vector[Int],
     state: GameState,
+    standing: StandingUnits,
     rules: GameRules,
     routes: IntMap[PlayerRoutes],
   ): MovementShardResult =
-    val runner: ShardRunner = ShardRunner(state, rules, routes)
+    val runner: ShardRunner = ShardRunner(state, standing, rules, routes)
     entityIds.foreach(runner.stepEntity)
     runner.result()
   end runShard
 
   private final class ShardRunner(
     state: GameState,
+    standing: StandingUnits,
     rules: GameRules,
     routes: IntMap[PlayerRoutes],
   ):
@@ -278,10 +292,9 @@ object MovementPhase:
     private val events: mutable.Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
     private val acquiredAttackers: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
     private val acquiredEnemyIds: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
-    private val parkedCrowds: ParkedCrowds = ParkedCrowds(state, includesHolding = true)
-    private val stoppedCrowds: ParkedCrowds = ParkedCrowds(state, includesHolding = false)
-    private val holdingUnits: HoldingUnits = HoldingUnits(state)
-    private val anyHolding: Boolean = holdingUnits.nonEmpty
+    private val parkedCrowds: ParkedCrowds = ParkedCrowds(state, standing, includesHolding = true)
+    private lazy val stoppedCrowds: ParkedCrowds = ParkedCrowds(state, standing, includesHolding = false)
+    private val holdingUnits: HoldingUnits = HoldingUnits(state, standing)
 
     def stepEntity(rawId: Int): Unit =
       state.entities.get(rawId) match
@@ -341,21 +354,40 @@ object MovementPhase:
 
     /** The routes of a unit around those that hold their position, as far as its player knows of any. */
     private def routesOf(base: EntityBase): Option[PlayerRoutes] =
-      val around: Option[PlayerRoutes] = if anyHolding then routes.get(keyAround(base).raw) else None
-      around.orElse(directRoutesOf(base))
+      aroundRoutesOf(base).orElse(directRoutesOf(base))
     end routesOf
+
+    private def aroundRoutesOf(base: EntityBase): Option[PlayerRoutes] =
+      if standing.anyHolding then routes.get(keyAround(base).raw) else None
+    end aroundRoutesOf
 
     private def directRoutesOf(base: EntityBase): Option[PlayerRoutes] =
       routes.get(RouteKey.direct(base.owner).raw)
     end directRoutesOf
 
-    /** Whether units that hold their position leave a ground unit no way to `target`. */
-    private def isCutOff(base: EntityBase, target: Vec2): Boolean =
-      anyHolding && base.spec.layer == MovementLayer.Ground &&
-        routesOf(base)
-          .flatMap(_.fields.get(rules.map.worldToTile(target)))
-          .exists(_.isCutOff(rules.map.worldToTile(base.transform.position)))
-    end isCutOff
+    /** The way of a ground unit to `target` around units that hold their position, if its player knows of any. */
+    private def wayAround(base: EntityBase, target: Vec2): Option[FlowField] =
+      if base.spec.layer == MovementLayer.Ground then
+        aroundRoutesOf(base).flatMap(_.fields.get(rules.map.worldToTile(target)))
+      else None
+    end wayAround
+
+    /** Whether units that hold their position have to make room before a unit can go on. */
+    private def hasNoWayOn(base: EntityBase, field: FlowField): Boolean =
+      val tile: TileCoord = rules.map.worldToTile(base.transform.position)
+      field.isCutOff(tile) || field.isAtHeldTile(tile)
+    end hasNoWayOn
+
+    /** Whether units that hold their position can stop this one. Like in SC2, harvesting workers pass through all
+      * others, and aircraft are never stopped.
+      */
+    private def isStoppable(rawId: Int, base: EntityBase): Boolean =
+      standing.anyHolding && base.spec.layer == MovementLayer.Ground && !isHarvesting(rawId, base)
+    end isStoppable
+
+    private def isHarvesting(rawId: Int, base: EntityBase): Boolean =
+      base.spec.isWorker && state.harvesters.contains(rawId)
+    end isHarvesting
 
     def result(): MovementShardResult =
       MovementShardResult(
@@ -441,32 +473,38 @@ object MovementPhase:
         clearVelocity(rawId)
         wasMoving || !hasTimeLeft(rawId, queue)
       else
-        val gotCloser: Boolean = moveToward(rawId, base, target, toTargetDistSq)
-        if !gotCloser && anyHolding && !state.harvesters.contains(rawId) && holdingUnits.isNextTo(base) then
-          !hasTimeLeft(rawId, queue)
+        val isHeldUp: Boolean = moveToward(rawId, base, target, toTargetDistSq)
+        if isHeldUp then !hasTimeLeft(rawId, queue)
         else
           if queue.blockedTicks > 0 then orderUpdates += (rawId -> queue.copy(blockedTicks = 0))
           false
     end hasGivenUp
 
-    /** Counts one more blocked tick. */
+    /** Counts one more blocked tick, unless it is the last one. */
     private def hasTimeLeft(rawId: Int, queue: OrderQueue): Boolean =
       val blockedTicks: Int = queue.blockedTicks + 1
-      orderUpdates += (rawId -> queue.copy(blockedTicks = blockedTicks))
-      blockedTicks < MaxBlockedTicks
+      val isTimeLeft: Boolean = blockedTicks < MaxBlockedTicks
+      if isTimeLeft then orderUpdates += (rawId -> queue.copy(blockedTicks = blockedTicks))
+      isTimeLeft
     end hasTimeLeft
 
-    /** Whether a unit without a way to `target` touches a crowd that has already stopped in front of the units that
-      * hold their position, and is closer to `target`.
+    /** Whether a unit touches a crowd that has already stopped in front of the units that hold their position, and is
+      * closer to `target`. These units may keep it from `target`, or stand on `target` themselves.
       */
     private def isBehindStoppedUnits(rawId: Int, base: EntityBase, target: Vec2): Boolean =
-      isCutOff(base, target) && !state.harvesters.contains(rawId) &&
-        directRoutesOf(base)
-          .flatMap(_.fields.get(rules.map.worldToTile(target)))
-          .exists: field =>
-            val distance: Int = field.distanceAt(rules.map.worldToTile(base.transform.position))
-            stoppedCrowds.hasJoined(rawId, base, target, Fixed.Zero): member =>
-              field.distanceAt(rules.map.worldToTile(member.transform.position)) < distance &&
+      standing.anyParked && isStoppable(rawId, base) &&
+        wayAround(base, target).exists: around =>
+          val tile: TileCoord = rules.map.worldToTile(base.transform.position)
+          val isCutOff: Boolean = around.isCutOff(tile)
+          (isCutOff || around.isGoalHeld) &&
+          directRoutesOf(base)
+            .flatMap(_.fields.get(around.goal))
+            .exists: direct =>
+              val distance: Int = direct.distanceAt(tile)
+              stoppedCrowds.hasJoined(rawId, base, target, Fixed.Zero): member =>
+                val memberTile: TileCoord = rules.map.worldToTile(member.transform.position)
+                // A unit with a way must not stop for those that stand next to other holding units on its way.
+                (isCutOff || around.isAtHeldTile(memberTile)) && direct.distanceAt(memberTile) < distance &&
                 holdingUnits.isNextTo(member)
     end isBehindStoppedUnits
 
@@ -479,17 +517,17 @@ object MovementPhase:
         val goalTile: TileCoord = rules.map.worldToTile(target)
         val isGround: Boolean = base.spec.layer == MovementLayer.Ground
         // `EconomyPhase` decides when a harvesting worker has arrived.
-        val isHarvesting: Boolean = state.harvesters.contains(rawId)
+        val isAtWork: Boolean = isHarvesting(rawId, base)
         if isGround && !rules.map.isWalkable(goalTile) then
           routesOf(base)
             .flatMap(_.fields.get(goalTile))
             .exists: field =>
               val tile: TileCoord = rules.map.worldToTile(base.transform.position)
               field.distanceAt(tile) == 0 ||
-              !isHarvesting && field.isReachable(tile) &&
+              !isAtWork && field.isReachable(tile) &&
               parkedCrowds.hasJoined(rawId, base, target, field.tilesToGoal(tile).squared): member =>
                 field.distanceAt(rules.map.worldToTile(member.transform.position)) == 0
-        else if isHarvesting then false
+        else if isAtWork then false
         else
           val radius: Fixed = base.transform.radius
           // Without room at the target, units end up next to it. In the corner of two walls that is sqrt(2) * radius.
@@ -514,18 +552,18 @@ object MovementPhase:
         !holdingUnits.isTaken(base, target))
     end fitsAt
 
-    /** Takes a step toward `target`. False if it brings the unit hardly any closer. A unit without a way around those
-      * that hold their position walks up to them.
+    /** Takes a step toward `target`. True if it brings the unit hardly any closer because of units that hold their
+      * position. A unit without a way around those walks up to them.
       */
     private def moveToward(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Boolean =
       val spec: UnitSpec = base.spec
       val pos: Vec2 = base.transform.position
       val currentTile: TileCoord = rules.map.worldToTile(pos)
-      val hasWay: Boolean = !isCutOff(base, target)
+      val hasWay: Boolean = !wayAround(base, target).exists(hasNoWayOn(base, _))
       val isInsideBuilding: Boolean =
         spec.layer == MovementLayer.Ground &&
           state.dynamicBlocked.contains(rules.map.indexOf(currentTile.x, currentTile.y))
-      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state, ignoreBuildings = isInsideBuilding)
+      val sepForce: Vec2 = separationOf(rawId, base, isParked = false, ignoreBuildings = isInsideBuilding)
       val desiredDir: Vec2 =
         if isInsideBuilding then
           nearestBuildingExit(pos, currentTile, rules.map, state.dynamicBlocked).getOrElse((target - pos).normalized)
@@ -545,8 +583,16 @@ object MovementPhase:
       val stepLen: Fixed =
         if toTargetDistSq >= spec.maxStepPerTickSq then spec.maxStepPerTick
         else toTargetDistSq.sqrt
-      applyStep(rawId, base, dir * stepLen, hasWay).dot(desiredDir) >= stepLen * BlockedProgress
+      val gotCloser: Boolean =
+        applyStep(rawId, base, dir * stepLen, hasWay).dot(desiredDir) >= stepLen * BlockedProgress
+      // Others may also hold up a unit that has a way. Then it does not matter who holds their position beside it.
+      !gotCloser && isStoppable(rawId, base) &&
+      (if hasWay then holdingUnits.isInWay(base, desiredDir * stepLen) else holdingUnits.isNextTo(base))
     end moveToward
+
+    private def separationOf(rawId: Int, base: EntityBase, isParked: Boolean, ignoreBuildings: Boolean): Vec2 =
+      computeSeparation(rawId, base, isParked, state, standing, ignoreBuildings)
+    end separationOf
 
     /** Where a worker heads on its way to a site: the site itself, unless the flow field ends here, for example because
       * it leads to another side of a walled-in site, or because the worker stands inside a building. It then heads for
@@ -579,7 +625,7 @@ object MovementPhase:
 
     private def idleSeparate(rawId: Int, base: EntityBase): Unit =
       val spec: UnitSpec = base.spec
-      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state, ignoreBuildings = false)
+      val sepForce: Vec2 = separationOf(rawId, base, standing.parked.contains(rawId), ignoreBuildings = false)
       if sepForce.isZero then
         clearVelocity(rawId)
       else
@@ -592,20 +638,9 @@ object MovementPhase:
       * past the units that hold their position.
       */
     private def applyStep(rawId: Int, base: EntityBase, stepVec: Vec2, hasWay: Boolean): Vec2 =
-      val move: Vec2 => Vec2 =
-        resolveMove(
-          base.transform.position,
-          _,
-          base.transform.radius,
-          base.spec.layer,
-          rules.map,
-          state.dynamicBlocked,
-        )
-      // Like in SC2, harvesting workers pass through everybody.
-      val isStoppable: Boolean =
-        anyHolding && base.spec.layer == MovementLayer.Ground && !state.harvesters.contains(rawId)
       val movedPos: Vec2 =
-        if isStoppable then holdingUnits.stepAround(base, stepVec, hasWay)(move) else move(stepVec)
+        if isStoppable(rawId, base) then holdingUnits.stepAround(base, stepVec, hasWay)(positionAfter(base, _))
+        else positionAfter(base, stepVec)
       val actualVel: Vec2 = movedPos - base.transform.position
       if !actualVel.isZero then
         transformUpdates += (rawId -> base.transform.copy(position = movedPos))
@@ -613,6 +648,12 @@ object MovementPhase:
       else clearVelocity(rawId)
       actualVel
     end applyStep
+
+    /** Where a step leads to, given the walls and buildings. */
+    private def positionAfter(base: EntityBase, step: Vec2): Vec2 =
+      val transform: Transform = base.transform
+      resolveMove(transform.position, step, transform.radius, base.spec.layer, rules.map, state.dynamicBlocked)
+    end positionAfter
 
     private def clearVelocity(rawId: Int): Unit =
       if state.velocities.get(rawId).exists(!_.isZero) then
@@ -652,9 +693,11 @@ object MovementPhase:
 
   /** Sequential entry point returning deltas, events, and pre-acquired `AttackMove` targets for `CombatPhase`. */
   def runWithTargets(state: GameState, rules: GameRules): (Vector[WorldDelta], Vector[GameEvent], AcquiredTargets) =
-    val (routes, updatedCachesOpt) = resolveRoutesSequential(collectGoals(state, rules), state, rules)
+    val standing: StandingUnits = StandingUnits.of(state)
+    val goals: IntMap[Vector[TileCoord]] = collectGoals(state, standing, rules)
+    val (routes, updatedCachesOpt) = resolveRoutesSequential(goals, state, standing, rules)
     val allIds: Vector[Int] = state.entities.keysIterator.toVector
-    val result: MovementShardResult = runShard(allIds, state, rules, routes)
+    val result: MovementShardResult = runShard(allIds, state, standing, rules, routes)
     val moveDeltas: Vector[WorldDelta] = mergeShards(Vector(result))
     val allDeltas: Vector[WorldDelta] = moveDeltas ++ updatedCachesOpt.map(WorldDelta.SetFlowFieldCaches(_))
     (allDeltas, result.events, result.acquiredTargets)
@@ -784,14 +827,15 @@ object MovementPhase:
   private def computeSeparation(
     selfId: Int,
     selfBase: EntityBase,
-    selfLayer: MovementLayer,
+    isSelfParked: Boolean,
     state: GameState,
+    standing: StandingUnits,
     ignoreBuildings: Boolean,
   ): Vec2 =
+    val selfLayer: MovementLayer = selfBase.spec.layer
     val selfPos: Vec2 = selfBase.transform.position
     val selfRadius: Fixed = selfBase.transform.radius
     val queryRadius: Fixed = selfRadius + SeparationMargin
-    val isSelfParked: Boolean = ParkedCrowds.isParked(selfId, selfBase, state)
 
     var forceX: Fixed = Fixed.Zero
     var forceY: Fixed = Fixed.Zero
@@ -805,8 +849,8 @@ object MovementPhase:
               !(ignoreBuildings && otherBase.spec.isBuilding) &&
               otherBase.spec.layer == selfLayer
           val isOneParked: Boolean =
-            sameLayer && otherBase.owner == selfBase.owner &&
-              isOnlyOneParked(isSelfParked, otherId, otherBase, state)
+            sameLayer && standing.parked.contains(otherId) != isSelfParked && otherBase.owner == selfBase.owner &&
+              otherBase.spec.moveSpeed.isPositive
           if sameLayer && (!isOneParked || isSelfParked) then
             if distSq.isZero then
               // Also true for units up to 255 raw units apart on each axis, whose squared distance rounds to 0.
@@ -818,18 +862,16 @@ object MovementPhase:
               val diffY: Fixed = selfPos.y - otherBase.transform.position.y
               val dist: Fixed = distSq.sqrt
               val overlapRatio: Fixed = (minDist - dist) / minDist
-              val away: Vec2 = Vec2(diffX / dist, diffY / dist)
-              val push: Vec2 = if isOneParked then makeWayPush(away, otherId, state) else away
-              forceX = forceX + (push.x * overlapRatio)
-              forceY = forceY + (push.y * overlapRatio)
+              if isOneParked then
+                val push: Vec2 = makeWayPush(Vec2(diffX / dist, diffY / dist), otherId, state)
+                forceX = forceX + (push.x * overlapRatio)
+                forceY = forceY + (push.y * overlapRatio)
+              else
+                forceX = forceX + ((diffX / dist) * overlapRatio)
+                forceY = forceY + ((diffY / dist) * overlapRatio)
 
     Vec2(forceX, forceY)
   end computeSeparation
-
-  /** Whether exactly one of two units is parked. */
-  private def isOnlyOneParked(isSelfParked: Boolean, otherId: Int, other: EntityBase, state: GameState): Boolean =
-    other.spec.moveSpeed.isPositive && ParkedCrowds.isParked(otherId, other, state) != isSelfParked
-  end isOnlyOneParked
 
   private def makeWayPush(away: Vec2, otherId: Int, state: GameState): Vec2 =
     makeWayDirection(away, state.velocities.getOrElse(otherId, Vec2.Zero).normalized) * MakeWayWeight

@@ -14,7 +14,7 @@ import scala.collection.mutable
   *
   * Units that hold their position only count as parked if `includesHolding` is set.
   */
-private[sim] final class ParkedCrowds(state: GameState, includesHolding: Boolean):
+private[sim] final class ParkedCrowds(state: GameState, standing: StandingUnits, includesHolding: Boolean):
   import ParkedCrowds.*
 
   private val crowdOf: mutable.HashMap[Int, Crowd] = mutable.HashMap.empty
@@ -22,7 +22,7 @@ private[sim] final class ParkedCrowds(state: GameState, includesHolding: Boolean
 
   /** True when a unit of `owner` is parked on `goal`, or no further than `slack` beside it. */
   def isCovered(owner: PlayerId, layer: MovementLayer, goal: Vec2, slack: Fixed): Boolean =
-    coveredGoals.getOrElseUpdate(
+    standing.anyParked && coveredGoals.getOrElseUpdate(
       (owner, layer, goal, slack), {
         var covered: Boolean = false
         state.spatialGrid.foreachInRadius(goal, slack, state.entities): (rawId, base, _) =>
@@ -40,13 +40,16 @@ private[sim] final class ParkedCrowds(state: GameState, includesHolding: Boolean
   def hasJoined(rawId: Int, unit: EntityBase, target: Vec2, goalDistSq: Fixed)(
     isAtGoal: EntityBase => Boolean,
   ): Boolean =
-    val spreadSq: Fixed = if isStuck(rawId, unit, target) then StuckSpreadSq else CrowdSpreadSq
     var joined: Boolean = false
-    foreachTouching(unit): (otherId, other) =>
-      if !joined && otherId != rawId && isParked(otherId, other, unit.owner, unit.spec.layer) then
-        val crowd: Crowd = crowdOf.getOrElse(otherId, findCrowd(otherId, other))
-        val maxDistSq: Fixed = (crowd.radiusSqSum + unit.transform.radius.squared) * spreadSq
-        joined = goalDistSq <= maxDistSq && crowd.members.exists(isAtGoal)
+    if standing.anyParked then
+      foreachTouching(unit): (otherId, other) =>
+        if !joined && otherId != rawId && isParked(otherId, other, unit.owner, unit.spec.layer) then
+          val crowd: Crowd = crowdOf.getOrElse(otherId, findCrowd(otherId, other))
+          val sizeSq: Fixed = crowd.radiusSqSum + unit.transform.radius.squared
+          val isCloseEnough: Boolean =
+            goalDistSq <= sizeSq * CrowdSpreadSq ||
+              goalDistSq <= sizeSq * StuckSpreadSq && isStuck(rawId, unit, target)
+          joined = isCloseEnough && crowd.members.exists(isAtGoal)
     joined
   end hasJoined
 
@@ -79,8 +82,8 @@ private[sim] final class ParkedCrowds(state: GameState, includesHolding: Boolean
   end foreachTouching
 
   private def isParked(rawId: Int, base: EntityBase, owner: PlayerId, layer: MovementLayer): Boolean =
-    base.owner == owner && base.spec.layer == layer && ParkedCrowds.isParked(rawId, base, state) &&
-      (includesHolding || !HoldingUnits.isHolding(rawId, base, state))
+    standing.parked.contains(rawId) && base.owner == owner && base.spec.layer == layer &&
+      (includesHolding || !standing.holding.contains(rawId))
   end isParked
 
 end ParkedCrowds
@@ -100,17 +103,6 @@ private[sim] object ParkedCrowds:
   private val CrowdSpreadSq: Fixed = Fixed.fromInt(CrowdSpread * CrowdSpread)
   private val StuckSpreadSq: Fixed = Fixed.fromInt(StuckSpread * StuckSpread)
   private val StuckProgress: Fixed = Fixed.fromRatio(StuckProgressNum, StuckProgressDen)
-
-  /** A unit that has nowhere to go: it has no order, or holds its position. A worker that is harvesting has no order at
-    * times, but is not parked.
-    */
-  def isParked(rawId: Int, base: EntityBase, state: GameState): Boolean =
-    // Most units have an order, so this is asked first.
-    val hasNowhereToGo: Boolean = state.orders.get(rawId) match
-      case Some(queue) => queue.isEmpty || queue.orders.head.tag == UnitOrder.HoldPositionTag
-      case None        => true
-    hasNowhereToGo && base.spec.moveSpeed.isPositive && !state.harvesters.contains(rawId)
-  end isParked
 
   /** `radiusSqSum` adds up the squared radius of all members, as a measure of the ground they cover. */
   private final case class Crowd(members: Vector[EntityBase], radiusSqSum: Fixed)

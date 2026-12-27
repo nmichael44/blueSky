@@ -1172,6 +1172,30 @@ final class MovementSuite extends FunSuite:
       val offset: Vec2 = positionOf(stopped, moving.head) - center
       assert(offset.dot(direction) >= Fixed.One, s"The tank stops at $offset on its way to $target")
 
+  test("units sent to where another one holds its position still walk around all others that do"):
+    val target: Vec2 = Vec2(Fixed.fromRatio(77L, 2L), Fixed.fromRatio(41L, 2L))
+    val at: Vec2 = Vec2(Fixed.fromInt(14), target.y)
+    // A short line across the way, and one unit on the target
+    val holders: Vector[Vec2] = gapGuards.map(_ + Vec2.UnitX) :+ target
+    for kind <- Vector(UnitKinds.ArtilleryTank, UnitKinds.Marine) do
+      val (start, holding, moving) = sendPast(openTankRules, holders, isHolding = true, Vector(kind -> at), target)
+      val stopped: GameState = runPastHolding(start, openTankRules, holding, moving, 250)
+      val distance: Fixed = positionOf(stopped, moving.head).distanceTo(target)
+      assert(distance <= Fixed.fromInt(2), s"$kind stops $distance tiles from its target")
+
+  test("the routes around holding units are forgotten once nobody holds their position any more"):
+    val target: Vec2 = Vec2(Fixed.fromRatio(65L, 2L), Fixed.fromRatio(41L, 2L))
+    val at: Vec2 = Vec2(Fixed.fromInt(8), target.y)
+    val (start, holding, _) =
+      sendPast(openTankRules, marineBlock, isHolding = true, Vector(UnitKinds.ArtilleryTank -> at), target)
+    val stop: CommandPayload = CommandPayload.IssueOrder(holding, UnitOrder.MoveTo(at), queued = false)
+    val (released, _) = Simulation.step(start, Vector(PlayerCommand(start.tick, player1, stop)), openTankRules)
+    def cachesAround(state: GameState): Int =
+      state.flowFieldCaches.keysIterator.count(!RouteKey.fromRaw(_).isDirect)
+    end cachesAround
+    assert(cachesAround(start) > 0)
+    assertEquals(cachesAround(released), 0)
+
   test("a harvesting worker passes through units that hold their position"):
     val mineral: Vec2 = Vec2(Fixed.fromInt(35), Fixed.fromRatio(41L, 2L))
     val at: Vec2 = Vec2(Fixed.fromInt(15), mineral.y)

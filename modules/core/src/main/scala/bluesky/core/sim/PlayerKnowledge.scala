@@ -31,21 +31,28 @@ object PlayerKnowledge:
   /** The tiles on which the ground units that hold their position, as far as `player` knows, leave no room for others.
     * Wide units (`radius > 0.5`) need more room than small ones.
     */
-  def heldTiles(state: GameState, map: StaticMap, player: PlayerId, isForWide: Boolean): BitSet =
+  def heldTiles(
+    state: GameState,
+    standing: StandingUnits,
+    map: StaticMap,
+    player: PlayerId,
+    isForWide: Boolean,
+  ): BitSet =
     val roomNeeded: Fixed = if isForWide then WideUnitRadius else SmallUnitRadius
-    var held: BitSet = BitSet.empty
-    state.orders.foreach: (rawId, queue) =>
-      if queue.current.exists(_.tag == UnitOrder.HoldPositionTag) then
-        state.entities.get(rawId).foreach: base =>
-          if HoldingUnits.isHolding(rawId, base, state) && HoldingUnits.isKnownTo(player, base, state) then
-            val at: Vec2 = base.transform.position
-            val reach: Fixed = base.transform.radius + roomNeeded
-            for
-              y <- (at.y - reach).floorInt to (at.y + reach).floorInt
-              x <- (at.x - reach).floorInt to (at.x + reach).floorInt
-              if map.inBounds(x, y) && map.tileCenter(TileCoord(x, y)).distanceSquaredTo(at) < reach.squared
-            do held += map.indexOf(x, y)
-    held
+    val held: mutable.BitSet = new mutable.BitSet(map.width * map.height)
+    for
+      rawId <- standing.holding
+      base <- state.entities.get(rawId)
+      if HoldingUnits.isKnownTo(player, base, state)
+    do
+      val at: Vec2 = base.transform.position
+      val reach: Fixed = base.transform.radius + roomNeeded
+      for
+        y <- (at.y - reach).floorInt to (at.y + reach).floorInt
+        x <- (at.x - reach).floorInt to (at.x + reach).floorInt
+        if map.inBounds(x, y) && map.tileCenter(TileCoord(x, y)).distanceSquaredTo(at) < reach.squared
+      do held += map.indexOf(x, y)
+    BitSet.fromBitMaskNoCopy(held.toBitMask)
   end heldTiles
 
   /** For each of `tiles` that a building covers as far as `player` knows, the footprint of that building. */

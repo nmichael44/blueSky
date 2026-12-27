@@ -19,6 +19,7 @@ final class FlowField private (
   val building: Option[Footprint],
   private val distances: IArray[Int],
   private val dirIndices: IArray[Byte],
+  private val cutOffCost: Int,
 ):
   import FlowField.*
 
@@ -31,18 +32,32 @@ final class FlowField private (
   end distanceAt
 
   /** Length of the way from `coord` in tiles. It is 0 where the way ends: at the goal, or on the free tiles nearest to
-    * a blocked one. Only for reachable tiles.
+    * a blocked one. Held tiles count like any others. Only for reachable tiles.
     */
   def tilesToGoal(coord: TileCoord): Fixed =
     require(isReachable(coord), s"No way from $coord to $goal")
-    Fixed.fromRatio(distanceAt(coord).toLong, OrthogonalCost.toLong)
+    Fixed.fromRatio((distanceAt(coord) % HeldTileCost).toLong, OrthogonalCost.toLong)
   end tilesToGoal
 
-  /** Whether the only ways from `coord` lead across held tiles. */
+  /** Whether held tiles separate `coord` from the goal. Those around a goal that is held itself do not count, as they
+    * are in everybody's way.
+    */
   def isCutOff(coord: TileCoord): Boolean =
     val distance: Int = distanceAt(coord)
-    distance >= HeldTileCost && distance != UnreachableCost
+    distance >= cutOffCost && distance != UnreachableCost
   end isCutOff
+
+  /** Whether the goal is on a held tile. */
+  def isGoalHeld: Boolean = cutOffCost > HeldTileCost
+
+  /** Whether the next step from `coord` leads onto a held tile, or `coord` is the goal and is held itself. There is no
+    * way around it then.
+    */
+  def isAtHeldTile(coord: TileCoord): Boolean =
+    val distance: Int = distanceAt(coord)
+    if distance == GoalCost then isGoalHeld
+    else nextTileFrom(coord).exists(distance - distanceAt(_) >= HeldTileCost)
+  end isAtHeldTile
 
   def directionAt(coord: TileCoord): Vec2 =
     if inBounds(coord) then NeighborVec(dirIndices(indexOf(coord))) else Vec2.Zero
@@ -70,6 +85,7 @@ final class FlowField private (
         height == that.height &&
         goal == that.goal &&
         building == that.building &&
+        cutOffCost == that.cutOffCost &&
         distances.sameElements(that.distances) &&
         dirIndices.sameElements(that.dirIndices)
       case _ =>
@@ -80,6 +96,7 @@ final class FlowField private (
     var h: Int = width * HashPrime + height
     h = h * HashPrime + goal.hashCode()
     h = h * HashPrime + building.hashCode()
+    h = h * HashPrime + cutOffCost
     var i: Int = 0
     while i < distances.length do
       h = h * HashPrime + distances(i)
@@ -213,10 +230,9 @@ object FlowField:
 
         val cy: Int = currentIdx / width
         val cx: Int = currentIdx - cy * width
-        // This is the cost of getting here from a neighbor. The goal itself may be held without being out of reach.
+        // This is the cost of getting here from a neighbor.
         val currentDist: Int =
-          if hasHeld && dist(currentIdx) != GoalCost && held.contains(currentIdx) then dist(currentIdx) + HeldTileCost
-          else dist(currentIdx)
+          if hasHeld && held.contains(currentIdx) then dist(currentIdx) + HeldTileCost else dist(currentIdx)
         val orthoDist: Int = currentDist + OrthogonalCost
 
         val nIdxN: Int = currentIdx - width
@@ -250,8 +266,21 @@ object FlowField:
       building = building,
       distances = IArray.unsafeFromArray(dist),
       dirIndices = IArray.unsafeFromArray(dirIdx),
+      cutOffCost = if held.isEmpty then HeldTileCost else cutOffCostOf(dist, held),
     )
   end computeWithMask
+
+  /** The distance from which on a tile is cut off. If the goal is held, all ways to it cross a held tile or more. Only
+    * the free tiles from where a way crosses more of them than from others are cut off.
+    */
+  private def cutOffCostOf(dist: Array[Int], held: BitSet): Int =
+    var nearest: Int = UnreachableCost
+    var i: Int = 0
+    while i < dist.length do
+      if dist(i) < nearest && !held.contains(i) then nearest = dist(i)
+      i += 1
+    if nearest == UnreachableCost then UnreachableCost else (nearest / HeldTileCost + 1) * HeldTileCost
+  end cutOffCostOf
 
   /** Puts the tiles where the way ends at the start of `queue`, with distance 0 in `dist`, and returns their number. */
   private def enqueueSeeds(

@@ -115,6 +115,27 @@ final class FlowFieldSuite extends ScalaCheckSuite:
     val onHeld: FlowField = FlowField.computeWithMask(openMap, open, BitSet(openMap.indexOf(GoalX, GoalY)), goal, None)
     assert(!onHeld.isCutOff(start))
 
+  test("a goal in the middle of several held tiles only cuts off those behind other held tiles"):
+    val goal: TileCoord = TileCoord(GoalX, GoalY)
+    val start: TileCoord = TileCoord(WallColumn - 2, GapRow)
+    val open: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, BitSet.empty)
+    val aroundGoal: BitSet = BitSet.fromSpecific:
+      for
+        y <- GoalY - 1 to GoalY + 1
+        x <- GoalX - 1 to GoalX + 1
+      yield openMap.indexOf(x, y)
+    val field: FlowField = FlowField.computeWithMask(openMap, open, aroundGoal, goal, None)
+    assert(field.isGoalHeld)
+    assert(field.isAtHeldTile(goal))
+    assert(!field.isCutOff(start) && !field.isAtHeldTile(start))
+    val lastFree: TileCoord =
+      Iterator.iterate(start)(field.nextTileFrom(_).get).find(field.isAtHeldTile).get
+    assertEquals(math.max(math.abs(lastFree.x - GoalX), math.abs(lastFree.y - GoalY)), 2)
+
+    val column: BitSet = BitSet.fromSpecific((0 until GridSize).map(openMap.indexOf(WallColumn, _)))
+    val behindColumn: FlowField = FlowField.computeWithMask(openMap, open, aroundGoal | column, goal, None)
+    assert(behindColumn.isCutOff(start))
+
   private def tilesOf(building: Footprint): Vector[TileCoord] =
     for
       y <- Vector.range(building.anchor.y, building.anchor.y + building.size)
