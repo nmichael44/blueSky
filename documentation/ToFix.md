@@ -376,18 +376,6 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
 - **Suggested:** Scale all three by the height of the window, with 1080p as 1, and never below 1 so that bars stay readable in a small window. Do not scale them by `pixelsPerTile`, or they also get thicker when zooming in.
 - **Test to add:** In `InstanceBatchAndPackerSuite`, the same unit at the same `distance` has a bar twice as wide and twice as thick at 3840x2160 as at 1920x1080.
 
-## The scaling of the minimap markers is not tested
-
-**Missing:** Since PR #120 `MinimapPacker.pack` enlarges the markers and the camera outline together with the minimap (`uiScale`). `MinimapPackerSuite` only uses a window of 1280x820, where `uiScale` is 1, so no test would notice if the scaling broke.
-
-**Tests to add:**
-
-- **Large window:** At 3840x2160 the markers of units and resources, and the thickness of the camera outline, are larger than at 1280x820 by the longer side of the minimap divided by `Minimap.ReferenceExtent` (about 2.4 times).
-- **Small window:** When the minimap is smaller than `Minimap.ReferenceExtent`, the markers keep their normal size.
-- **Buildings:** A building is drawn at the size of its footprint, but never smaller than the scaled minimum (`MinBuildingHalfPx`).
-
-`InstanceBatch.rawFloatAt` gives access to the packed sizes.
-
 ## The client keeps rendering while it is minimized
 
 **Problem:** The loop in `GlClient.runGlLoop` draws every frame as usual while the window is minimized. This wastes CPU and GPU time, and nobody sees the result.
