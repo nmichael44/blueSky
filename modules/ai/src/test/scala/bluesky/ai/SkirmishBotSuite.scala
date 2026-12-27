@@ -15,6 +15,8 @@ final class SkirmishBotSuite extends CatsEffectSuite:
 
   private inline val Seed = 909L
   private inline val MapSize = 24
+  private inline val DefenseMapSize = 64
+  private inline val DefenseBarracksBuildTicks = 40
   private inline val AiMatchTicks = 80L
 
   private val player1: PlayerId = PlayerId(1)
@@ -268,5 +270,186 @@ final class SkirmishBotSuite extends CatsEffectSuite:
       assertEquals(finalState.tick, Tick(AiMatchTicks))
       assert(log.commandCount > initialSpawns.size, s"Expected AI bots to submit commands, got ${log.commandCount}")
       assert(ReplayVerifier.verify(freshMatch, rules, log, finalState))
+
+  private val defenseRules: GameRules =
+    val specs: Vector[UnitSpec] = rules.unitSpecs.values.toVector.map: spec =>
+      if spec.kind == barracksKind then spec.copy(buildTicks = DefenseBarracksBuildTicks)
+      else spec
+    GameRules.fromSpecs(specs, StaticMap.open(DefenseMapSize, DefenseMapSize))
+
+  private def defenseConfig(player: PlayerId): BotConfig =
+    BotConfig(
+      playerId = player,
+      attackTargetFallback = Vec2.fromInts(60, 60),
+      targetWorkers = 0,
+      attackWaveSize = Int.MaxValue,
+    )
+  end defenseConfig
+
+  private def attackMoveOrders(decisions: Vector[PlayerCommand]): Vector[(Vector[EntityId], Vec2)] =
+    decisions.collect:
+      case PlayerCommand(_, _, CommandPayload.IssueOrder(ids, UnitOrder.AttackMove(target), false)) =>
+        (ids, target)
+  end attackMoveOrders
+
+  test("SkirmishBot.decide attacks an enemy beside the Barracks even when more than 12 tiles from the Command Base"):
+    val enemyPos: Vec2 = Vec2.fromInts(24, 6)
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, enemyPos)),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(6, 6))),
+      PlayerCommand(
+        Tick.Zero,
+        player2,
+        CommandPayload.SpawnUnit(barracksKind, Vec2(Fixed.fromRatio(41L, 2L), Fixed.fromRatio(13L, 2L))),
+      ),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(10, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(12, 10))),
+    )
+    val (state, _) = Simulation.step(freshMatch, spawns, defenseRules)
+    val view: GameState = FogView.forPlayer(state, player2)
+    val decisions: Vector[PlayerCommand] = SkirmishBot.decide(view, defenseConfig(player2), defenseRules)
+
+    assertEquals(attackMoveOrders(decisions), Vector((Vector(EntityId(4), EntityId(5)), enemyPos)))
+
+  test("SkirmishBot.decide defends enemies just inside 16 tiles and ignores enemies just outside 16 tiles"):
+    def runAt(enemyPos: Vec2): (GameState, Vector[PlayerCommand]) =
+      val spawns: Vector[PlayerCommand] = Vector(
+        PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, enemyPos)),
+        PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+        PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(10, 15))),
+        PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(24, 10))),
+      )
+      val (state, _) = Simulation.step(freshMatch, spawns, defenseRules)
+      val view: GameState = FogView.forPlayer(state, player2)
+      (view, SkirmishBot.decide(view, defenseConfig(player2), defenseRules))
+    end runAt
+
+    val insidePos: Vec2 = Vec2.fromInts(26, 10)
+    val outsidePos: Vec2 = Vec2(Fixed.fromInt(26) + Fixed.fromRatio(1L, 16L), Fixed.fromInt(10))
+    val (insideView, insideDecisions) = runAt(insidePos)
+    val (outsideView, outsideDecisions) = runAt(outsidePos)
+
+    assert(insideView.entities.values.exists(_.owner == player1))
+    assertEquals(attackMoveOrders(insideDecisions), Vector((Vector(EntityId(3)), insidePos)))
+    assert(outsideView.entities.values.exists(_.owner == player1))
+    assertEquals(attackMoveOrders(outsideDecisions), Vector.empty)
+
+  test("SkirmishBot.decide ignores a visible enemy far away from all own buildings"):
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(50, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(10, 15))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(48, 10))),
+    )
+    val (state, _) = Simulation.step(freshMatch, spawns, defenseRules)
+    val view: GameState = FogView.forPlayer(state, player2)
+    val decisions: Vector[PlayerCommand] = SkirmishBot.decide(view, defenseConfig(player2), defenseRules)
+
+    assert(view.entities.values.exists(_.owner == player1))
+    assertEquals(attackMoveOrders(decisions), Vector.empty)
+
+  test("SkirmishBot.decide picks the threat nearest to any own building and breaks ties by EntityId"):
+    val nearBasePos: Vec2 = Vec2.fromInts(16, 10)
+    val nearBarracksPos: Vec2 = Vec2.fromInts(28, 10)
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, nearBasePos)),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, nearBarracksPos)),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+      PlayerCommand(
+        Tick.Zero,
+        player2,
+        CommandPayload.SpawnUnit(barracksKind, Vec2(Fixed.fromRatio(49L, 2L), Fixed.fromRatio(21L, 2L))),
+      ),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(15, 15))),
+    )
+    val (state, _) = Simulation.step(freshMatch, spawns, defenseRules)
+    val decisions: Vector[PlayerCommand] =
+      SkirmishBot.decide(FogView.forPlayer(state, player2), defenseConfig(player2), defenseRules)
+    assertEquals(attackMoveOrders(decisions), Vector((Vector(EntityId(5)), nearBarracksPos)))
+
+    val firstTiePos: Vec2 = Vec2.fromInts(15, 20)
+    val secondTiePos: Vec2 = Vec2.fromInts(25, 20)
+    val tieSpawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, firstTiePos)),
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, secondTiePos)),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(20, 20))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(20, 25))),
+    )
+    val (tieState, _) = Simulation.step(freshMatch, tieSpawns, defenseRules)
+    val tieDecisions: Vector[PlayerCommand] =
+      SkirmishBot.decide(FogView.forPlayer(tieState, player2), defenseConfig(player2), defenseRules)
+    assertEquals(attackMoveOrders(tieDecisions), Vector((Vector(EntityId(4)), firstTiePos)))
+
+  test("SkirmishBot.decide does not react to an enemy hidden by fog of war"):
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(22, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(6, 10))),
+    )
+    val (state, _) = Simulation.step(freshMatch, spawns, defenseRules)
+    val view: GameState = FogView.forPlayer(state, player2)
+    val decisions: Vector[PlayerCommand] = SkirmishBot.decide(view, defenseConfig(player2), defenseRules)
+
+    assert(!view.entities.values.exists(_.owner == player1))
+    assertEquals(attackMoveOrders(decisions), Vector.empty)
+
+  test("SkirmishBot.decide gives defense orders only to idle combat units, not workers or busy units"):
+    val enemyPos: Vec2 = Vec2.fromInts(15, 10)
+    val spawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, enemyPos)),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(baseKind, Vec2.fromInts(10, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(workerKind, Vec2.fromInts(6, 10))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(6, 14))),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(10, 15))),
+    )
+    val (spawned, _) = Simulation.step(freshMatch, spawns, defenseRules)
+    val busyMarineId: EntityId = EntityId(4)
+    val idleMarineId: EntityId = EntityId(5)
+    val giveMove: Vector[PlayerCommand] = Vector(
+      PlayerCommand(
+        spawned.tick,
+        player2,
+        CommandPayload.IssueOrder(Vector(busyMarineId), UnitOrder.MoveTo(Vec2.fromInts(6, 30)), queued = false),
+      ),
+    )
+    val (state, _) = Simulation.step(spawned, giveMove, defenseRules)
+    val decisions: Vector[PlayerCommand] =
+      SkirmishBot.decide(FogView.forPlayer(state, player2), defenseConfig(player2), defenseRules)
+
+    assertEquals(attackMoveOrders(decisions), Vector((Vector(idleMarineId), enemyPos)))
+
+  test("SkirmishBot.decide still defends finished and unfinished buildings when its Command Base is gone"):
+    val finishedEnemyPos: Vec2 = Vec2.fromInts(25, 10)
+    val finishedSpawns: Vector[PlayerCommand] = Vector(
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, finishedEnemyPos)),
+      PlayerCommand(
+        Tick.Zero,
+        player2,
+        CommandPayload.SpawnUnit(barracksKind, Vec2(Fixed.fromRatio(41L, 2L), Fixed.fromRatio(21L, 2L))),
+      ),
+      PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(10, 10))),
+    )
+    val (finishedState, _) = Simulation.step(freshMatch, finishedSpawns, defenseRules)
+    assert(finishedState.dropoffs.get(player2.value).forall(_.isEmpty))
+    val finishedDecisions: Vector[PlayerCommand] =
+      SkirmishBot.decide(FogView.forPlayer(finishedState, player2), defenseConfig(player2), defenseRules)
+    assertEquals(attackMoveOrders(finishedDecisions), Vector((Vector(EntityId(3)), finishedEnemyPos)))
+
+    val unfinishedEnemyPos: Vec2 = Vec2.fromInts(25, 11)
+    val (withUnfinished, _) = Reducer.applyDeltas(
+      freshMatch,
+      Vector(
+        WorldDelta.StartBuilding(barracksKind, player2, TileCoord(20, 10), builderId = None),
+        WorldDelta.SpawnEntity(marineKind, player2, Vec2.fromInts(10, 10)),
+        WorldDelta.SpawnEntity(marineKind, player1, unfinishedEnemyPos),
+      ),
+      defenseRules,
+    )
+    val (unfinishedState, _) = Simulation.step(withUnfinished, Vector.empty, defenseRules)
+    assert(unfinishedState.underConstruction.contains(EntityId(1).value))
+    assert(unfinishedState.dropoffs.get(player2.value).forall(_.isEmpty))
+    val unfinishedDecisions: Vector[PlayerCommand] =
+      SkirmishBot.decide(FogView.forPlayer(unfinishedState, player2), defenseConfig(player2), defenseRules)
+    assertEquals(attackMoveOrders(unfinishedDecisions), Vector((Vector(EntityId(2)), unfinishedEnemyPos)))
 
 end SkirmishBotSuite
