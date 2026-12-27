@@ -832,4 +832,90 @@ final class MovementSuite extends FunSuite:
         )
         assertEquals(current.orders.get(unitId.value), Some(OrderQueue.Empty), clue)
 
+  test("unit in the north half of a walled-in row of 2x2 depots exits south past the center"):
+    val wallMap: StaticMap = StaticMap.fromBuilder(32, 32): (_, y) =>
+      if y == 17 then Tile.Wall else Tile.Open
+    val wallRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs, wallMap)
+    val startState: GameState = GameState.initial(Seed, Vector(PlayerState(player1, 500, 0, 0, 100, 0)))
+    val unitId: EntityId = EntityId(4)
+    val maxTicks: Long = 120L
+
+    val starts: Vector[(String, Vec2)] = Vector(
+      ("above-center", Vec2(Fixed.fromInt(21), Fixed.fromRatio(91L, 5L))),
+      ("north-edge", Vec2.fromInts(21, 18)),
+      ("off-center-nw", Vec2(Fixed.fromRatio(103L, 5L), Fixed.fromRatio(183L, 10L))),
+    )
+    val targets: Vector[(String, Vec2)] = Vector(
+      ("south", Vec2.fromInts(21, 24)),
+      ("south-west", Vec2.fromInts(16, 24)),
+      ("south-east", Vec2.fromInts(26, 24)),
+    )
+
+    for
+      (startName, startPos) <- starts
+      (sideName, target) <- targets
+    do
+      val clue: String = s"depot row, start=$startName ($startPos), target=$sideName ($target)"
+      val script: Map[Tick, Vector[PlayerCommand]] = Map(
+        Tick(0L) -> Vector(
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, Vec2.fromInts(19, 19))),
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, Vec2.fromInts(21, 19))),
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, Vec2.fromInts(23, 19))),
+          PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.Worker, startPos)),
+        ),
+        Tick(1L) -> Vector(
+          PlayerCommand(
+            Tick(1L),
+            player1,
+            CommandPayload.IssueOrder(Vector(unitId), UnitOrder.MoveTo(target), queued = false),
+          ),
+        ),
+      )
+
+      var current: GameState = startState
+      var leftRow: Boolean = false
+      var t: Long = 0L
+      while t < maxTicks && !(t > 1L && current.orders.get(unitId.value).forall(_.isEmpty)) do
+        val (next, _) = Simulation.step(current, script.getOrElse(current.tick, Vector.empty), wallRules)
+        next.entityOf(unitId).foreach: base =>
+          val tile: TileCoord = wallMap.worldToTile(base.transform.position)
+          val inRow: Boolean = next.dynamicBlocked.contains(wallMap.indexOf(tile.x, tile.y))
+          if !inRow then leftRow = true
+          else assert(!leftRow, s"$clue: re-entered depot row at ${base.transform.position} on tick $t")
+        current = next
+        t += 1L
+
+      val finalPos: Vec2 = current.entityOf(unitId).get.transform.position
+      assert(leftRow, s"$clue: never left depot row (at $finalPos)")
+      assert(
+        finalPos.distanceTo(target) <= Fixed.fromInt(ArrivalTolerance),
+        s"$clue: did not reach target within $maxTicks ticks (at $finalPos)",
+      )
+      assertEquals(current.orders.get(unitId.value), Some(OrderQueue.Empty), clue)
+
+  test("idle unit inside a building without an order is still pushed out by separation"):
+    val openMap: StaticMap = StaticMap.open(40, 40)
+    val stdRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs, openMap)
+    val startState: GameState = GameState.initial(Seed, Vector(PlayerState(player1, 500, 0, 0, 100, 0)))
+    val depotFootprint: Footprint = Footprint(TileCoord(20, 18), 2)
+    val workerId: EntityId = EntityId.First.next
+
+    val script: Map[Tick, Vector[PlayerCommand]] = Map(
+      Tick(0L) -> Vector(
+        PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(UnitKinds.SupplyDepot, Vec2.fromInts(21, 19))),
+        PlayerCommand(
+          Tick(0L),
+          player1,
+          CommandPayload.SpawnUnit(UnitKinds.Worker, Vec2(Fixed.fromInt(21), Fixed.fromRatio(37L, 2L))),
+        ),
+      ),
+    )
+
+    val (afterIdle, _) = Simulation.runScript(startState, stdRules, script, 60L)
+    val pos: Vec2 = afterIdle.entityOf(workerId).get.transform.position
+    assert(
+      !depotFootprint.contains(openMap.worldToTile(pos)),
+      s"Idle unit was not pushed out of depot footprint: $pos",
+    )
+
 end MovementSuite

@@ -359,17 +359,25 @@ object MovementPhase:
 
     private def moveToward(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Unit =
       val spec: UnitSpec = base.spec
-      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
+      val pos: Vec2 = base.transform.position
+      val currentTile: TileCoord = rules.map.worldToTile(pos)
+      val isInsideBuilding: Boolean =
+        spec.layer == MovementLayer.Ground &&
+          state.dynamicBlocked.contains(rules.map.indexOf(currentTile.x, currentTile.y))
+      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state, ignoreBuildings = isInsideBuilding)
       val desiredDir: Vec2 =
-        computeMoveDirection(
-          base.transform.position,
-          target,
-          base.transform.radius,
-          spec.layer,
-          rules.map,
-          state.dynamicBlocked,
-          routes.get(base.owner.value),
-        )
+        if isInsideBuilding then
+          nearestBuildingExit(pos, currentTile, rules.map, state.dynamicBlocked).getOrElse((target - pos).normalized)
+        else
+          computeMoveDirection(
+            pos,
+            currentTile,
+            target,
+            base.transform.radius,
+            spec.layer,
+            rules.map,
+            routes.get(base.owner.value),
+          )
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
         else (desiredDir + (sepForce * SeparationWeight)).normalized
@@ -411,7 +419,7 @@ object MovementPhase:
 
     private def idleSeparate(rawId: Int, base: EntityBase): Unit =
       val spec: UnitSpec = base.spec
-      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state)
+      val sepForce: Vec2 = computeSeparation(rawId, base, spec.layer, state, ignoreBuildings = false)
       if sepForce.isZero then
         clearVelocity(rawId)
       else
@@ -492,31 +500,27 @@ object MovementPhase:
 
   private def computeMoveDirection(
     pos: Vec2,
+    currentTile: TileCoord,
     target: Vec2,
     radius: Fixed,
     layer: MovementLayer,
     map: StaticMap,
-    dynamicBlocked: BitSet,
     routes: Option[PlayerRoutes],
   ): Vec2 =
     (layer.tag: @switch) match
       case MovementLayer.AirTag =>
         (target - pos).normalized
       case MovementLayer.GroundTag =>
-        val currentTile: TileCoord = map.worldToTile(pos)
-        if dynamicBlocked.contains(map.indexOf(currentTile.x, currentTile.y)) then
-          nearestBuildingExit(pos, currentTile, map, dynamicBlocked).getOrElse((target - pos).normalized)
+        val goalTile: TileCoord = map.worldToTile(target)
+        if currentTile == goalTile then (target - pos).normalized
         else
-          val goalTile: TileCoord = map.worldToTile(target)
-          if currentTile == goalTile then (target - pos).normalized
-          else
-            val waypoint: Option[Vec2] =
-              for
-                known <- routes
-                field <- known.fields.get(goalTile)
-                nextTile <- field.nextTileFrom(currentTile)
-              yield adjustedTileCenter(nextTile, radius, map, known.blocked)
-            (waypoint.getOrElse(target) - pos).normalized
+          val waypoint: Option[Vec2] =
+            for
+              known <- routes
+              field <- known.fields.get(goalTile)
+              nextTile <- field.nextTileFrom(currentTile)
+            yield adjustedTileCenter(nextTile, radius, map, known.blocked)
+          (waypoint.getOrElse(target) - pos).normalized
       case other =>
         throw IllegalStateException(s"Unhandled MovementLayer tag: $other")
   end computeMoveDirection
@@ -609,6 +613,7 @@ object MovementPhase:
     selfBase: EntityBase,
     selfLayer: MovementLayer,
     state: GameState,
+    ignoreBuildings: Boolean,
   ): Vec2 =
     val selfPos: Vec2 = selfBase.transform.position
     val selfRadius: Fixed = selfBase.transform.radius
@@ -621,7 +626,10 @@ object MovementPhase:
       if otherId != selfId then
         val minDist: Fixed = selfRadius + otherBase.transform.radius
         if distSq < minDist.squared then
-          val sameLayer: Boolean = !otherBase.spec.isResource && otherBase.spec.layer == selfLayer
+          val sameLayer: Boolean =
+            !otherBase.spec.isResource &&
+              !(ignoreBuildings && otherBase.spec.isBuilding) &&
+              otherBase.spec.layer == selfLayer
           if sameLayer then
             if distSq.isZero then
               // Also true for units up to 255 raw units apart on each axis, whose squared distance rounds to 0.
