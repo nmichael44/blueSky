@@ -125,6 +125,113 @@ final class TerrainHeightSuite extends FunSuite:
     cache.prune(Skirmish80x56.buildInitialState(Scenario.DefaultSeed))
     assertEquals(cache.trackedCount, 0)
 
+  test("ProjectileArcCache clears a two-tile wall smoothly at 6 and 8 tiles without safety-net lift"):
+    val map: StaticMap = StaticMap.fromBuilder(16, 6): (x, _) =>
+      if x == 7 || x == 8 then Tile.Wall else Tile.Open
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+    assert(!terrain.isFlat)
+    val stepTiles: Double = 0.05
+    val concavityEps: Double = 1e-9
+
+    val cases: Vector[(String, Double, Double, Double, Double, Double)] = Vector(
+      ("6-tile centered", 5.0, 3.0, 11.0, 3.0, 0.06),
+      ("8-tile centered", 4.0, 3.0, 12.0, 3.0, 0.04),
+      ("6-tile beside wall", 6.5, 3.0, 12.5, 3.0, 0.10),
+      ("8-tile beside wall", 6.5, 3.0, 14.5, 3.0, 0.095),
+      ("6-tile unaligned centered", 5.03, 3.0, 11.03, 3.0, 0.06),
+      ("8-tile unaligned beside wall", 6.57, 3.0, 14.57, 3.0, 0.10),
+      ("6-tile diagonal over wall", 5.4, 1.2, 10.6, 4.2, 0.06),
+    )
+
+    cases.zipWithIndex.foreach:
+      case ((label, startX, startY, targetX, targetY, maxStepDelta), idx) =>
+        val cache: ProjectileArcCache = new ProjectileArcCache()
+        val dx: Double = targetX - startX
+        val dy: Double = targetY - startY
+        val dist: Double = math.hypot(dx, dy)
+        val ux: Double = dx / dist
+        val uy: Double = dy / dist
+        val count: Int = math.floor(dist / stepTiles).toInt
+        val samples: Vector[Double] = (0 to count).toVector.map: i =>
+          val sx: Double = startX + i * stepTiles * ux
+          val sy: Double = startY + i * stepTiles * uy
+          val (zNow, _, _, _) =
+            cache.sampleArc(rawId = 200 + idx, sx = sx, sy = sy, tx = targetX, ty = targetY, terrain)
+          val safetyFloor: Double = terrain.airFloorAt(sx, sy) + ProjectileArcCache.MinTerrainClearance
+          assert(
+            zNow > safetyFloor,
+            s"$label: safety net lifted shell at ($sx, $sy) (zNow=$zNow <= floor=$safetyFloor)",
+          )
+          zNow
+
+        samples.sliding(2).zipWithIndex.foreach:
+          case (pair, stepIdx) =>
+            val delta: Double = math.abs(pair(1) - pair(0))
+            assert(
+              delta < maxStepDelta,
+              s"$label: step change $delta >= $maxStepDelta at step $stepIdx",
+            )
+
+        // Stationary-target arcs must remain concave everywhere (no upward kink / wall hop)
+        var i: Int = 1
+        while i < samples.length - 1 do
+          val secondDiff: Double = samples(i + 1) - 2.0 * samples(i) + samples(i - 1)
+          assert(
+            secondDiff <= concavityEps,
+            s"$label: upward kink (secondDiff=$secondDiff) at step $i",
+          )
+          i += 1
+
+    // Open-ground shot on the same non-flat map (scan runs, wall is elsewhere) matches the old sine formula
+    val openCache: ProjectileArcCache = new ProjectileArcCache()
+    val openStartX: Double = 0.5
+    val openTargetX: Double = 5.5
+    val openDist: Double = openTargetX - openStartX
+    val openPeak: Double = openDist * 0.14
+    val openSteps: Int = math.round(openDist / stepTiles).toInt
+    (0 to openSteps).foreach: i =>
+      val sx: Double = openStartX + i * stepTiles
+      val p: Double = (sx - openStartX) / openDist
+      val expected: Double = ProjectileArcCache.BaseFlightHeight + math.sin(p * math.Pi) * openPeak
+      val (zNow, _, _, _) = openCache.sampleArc(rawId = 300, sx = sx, sy = 3.0, tx = openTargetX, ty = 3.0, terrain)
+      assertEqualsDouble(zNow, expected, StrictTol)
+
+  test("ProjectileArcCache recomputes smoothly when a target moves noticeably without jumping"):
+    val map: StaticMap = StaticMap.fromBuilder(16, 6): (x, _) =>
+      if x == 7 || x == 8 then Tile.Wall else Tile.Open
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+    val stepTiles: Double = 0.05
+
+    // Continuously moving target across the wall (triggers repeated arc recomputations)
+    val movingCache: ProjectileArcCache = new ProjectileArcCache()
+    val movingMaxDelta: Double = 0.07
+    val movingSamples: Vector[Double] = (0 to 150).toVector.map: i =>
+      val sx: Double = 5.0 + i * stepTiles
+      val tx: Double = 10.5 + i * 0.015
+      val (zNow, _, _, _) = movingCache.sampleArc(rawId = 401, sx = sx, sy = 3.0, tx = tx, ty = 3.0, terrain)
+      val safetyFloor: Double = terrain.airFloorAt(sx, 3.0) + ProjectileArcCache.MinTerrainClearance
+      assert(zNow > safetyFloor, s"Moving target: safety net lifted shell at x=$sx (zNow=$zNow <= $safetyFloor)")
+      zNow
+    movingSamples.sliding(2).zipWithIndex.foreach:
+      case (pair, stepIdx) =>
+        val delta: Double = math.abs(pair(1) - pair(0))
+        assert(delta < movingMaxDelta, s"Moving target: height jump $delta >= $movingMaxDelta at step $stepIdx")
+
+    // Target relocates from in front of the wall to behind the wall mid-flight
+    val relocateCache: ProjectileArcCache = new ProjectileArcCache()
+    val relocateMaxDelta: Double = 0.08
+    val relocateSamples: Vector[Double] = (0 to 130).toVector.map: i =>
+      val sx: Double = 5.0 + i * stepTiles
+      val tx: Double = if i < 20 then 6.5 else 11.5
+      val (zNow, _, _, _) = relocateCache.sampleArc(rawId = 402, sx = sx, sy = 3.0, tx = tx, ty = 3.0, terrain)
+      val safetyFloor: Double = terrain.airFloorAt(sx, 3.0) + ProjectileArcCache.MinTerrainClearance
+      assert(zNow > safetyFloor, s"Relocated target: safety net lifted shell at x=$sx (zNow=$zNow <= $safetyFloor)")
+      zNow
+    relocateSamples.sliding(2).zipWithIndex.foreach:
+      case (pair, stepIdx) =>
+        val delta: Double = math.abs(pair(1) - pair(0))
+        assert(delta < relocateMaxDelta, s"Relocated target: height jump $delta >= $relocateMaxDelta at step $stepIdx")
+
   test("TerrainHeight sinks Tile.Water below WaterLevel while keeping adjacent land flat"):
     val map: StaticMap = StaticMap.fromBuilder(8, 8): (x, y) =>
       if x >= 2 && x <= 5 && y >= 2 && y <= 5 then Tile.Water else Tile.Open

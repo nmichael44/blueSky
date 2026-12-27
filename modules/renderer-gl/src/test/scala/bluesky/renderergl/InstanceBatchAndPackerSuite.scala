@@ -1,12 +1,12 @@
 package bluesky.renderergl
 
-import bluesky.core.math.Vec2
+import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
 import bluesky.core.scenario.Skirmish80x56
 import bluesky.core.sim.{ Reducer, WorldDelta }
 import bluesky.core.world.VisionGrid
 import bluesky.engine.RenderFrame
-import bluesky.ui.{ Camera, HeadingCache, ProjectileArcCache, Rotation, SpriteKind, Viewport }
+import bluesky.ui.{ Camera, HeadingCache, ProjectileArcCache, Rotation, SpriteKind, TerrainHeight, Viewport }
 import java.nio.FloatBuffer
 import munit.FunSuite
 import scala.collection.immutable.IntMap
@@ -328,5 +328,92 @@ final class InstanceBatchAndPackerSuite extends FunSuite:
     assertEqualsDouble(inProd.halfHeight, outProd.halfHeight, BarTol)
     assertEqualsDouble(inProd.borderY, outProd.borderY, BarTol)
     assertEqualsDouble(inProd.centerY - inHealth.centerY, outProd.centerY - outHealth.centerY, BarTol)
+
+  test("BattlefieldPacker draws a shell fired in the fog identically to one visible all the way"):
+    val initial: GameState = Skirmish80x56.buildInitialState(Skirmish80x56.DefaultSeed)
+    val p1: PlayerId = Skirmish80x56.Player1
+    val vision: VisionGrid = initial.fogOfWar(p1.value)
+    val terrain: TerrainHeight = TerrainHeight.fromMap(Skirmish80x56.rules.map)
+    val camera: Camera = Camera(20.0, 28.0, Camera.DefaultDistance, Viewport(1280.0, 820.0, 40.0))
+    val spriteKinds: IntMap[SpriteKind] = SpriteKind.resolveAll(Skirmish80x56.rules, SpriteKind.DefaultCatalog)
+
+    val launchPos: Vec2 = Vec2.fromInts(36, 28)
+    val visiblePos: Vec2 = Vec2.fromInts(18, 28)
+    val targetPos: Vec2 = Vec2.fromInts(10, 28)
+    assert(!vision.isPositionVisible(launchPos), "launch point must start in the fog")
+    assert(vision.isPositionVisible(visiblePos), "mid-flight point must be visible")
+
+    val shellId: EntityId = EntityId(777)
+    val launched: Projectile = Projectile(
+      id = shellId,
+      owner = Skirmish80x56.Player2,
+      position = launchPos,
+      targetPos = targetPos,
+      targetId = None,
+      speed = Fixed.One,
+      damage = Fixed.fromInt(20),
+      splashRadius = Fixed.One,
+    )
+    val stateAtLaunch: GameState = initial.copy(projectiles = IntMap(shellId.value -> launched))
+    val stateMidFlight: GameState =
+      initial.copy(projectiles = IntMap(shellId.value -> launched.copy(position = visiblePos)))
+
+    def packProjectiles(
+      state: GameState,
+      visionOpt: Option[VisionGrid],
+      arcs: ProjectileArcCache,
+    ): Vector[Vector[Float]] =
+      val ground: InstanceBatch = new InstanceBatch()
+      val models: ModelBatches = new ModelBatches()
+      val overlay: InstanceBatch = new InstanceBatch()
+      BattlefieldPacker.pack(
+        ground = ground,
+        models = models,
+        overlay = overlay,
+        camera = camera,
+        frame = RenderFrame(state, state, 0L),
+        rules = Skirmish80x56.rules,
+        spriteKinds = spriteKinds,
+        controlledPlayer = p1,
+        visionOpt = visionOpt,
+        selected = Set.empty,
+        pendingBuildKind = None,
+        cursorWorld = (20.0, 28.0),
+        alpha = 1.0,
+        timeSeconds = 1.0f,
+        nowNanos = 100L,
+        tracers = Vector.empty,
+        splashes = Vector.empty,
+        headings = new HeadingCache(),
+        terrain = terrain,
+        projectileArcs = arcs,
+      )
+      val stride: Int = InstanceBatch.FloatsPerInstance
+      (0 until overlay.count).toVector.collect:
+        case idx if overlay.rawFloatAt(idx * stride + 10) == InstanceBatch.ProjectileShape =>
+          Vector.tabulate(stride)(f => overlay.rawFloatAt(idx * stride + f))
+    end packProjectiles
+
+    // Shell starts in fog (not drawn yet, but launch recorded), then enters vision
+    val fogArcs: ProjectileArcCache = new ProjectileArcCache()
+    assertEquals(packProjectiles(stateAtLaunch, Some(vision), fogArcs), Vector.empty)
+    assertEquals(fogArcs.trackedCount, 1)
+    val drawnAfterFog: Vector[Vector[Float]] = packProjectiles(stateMidFlight, Some(vision), fogArcs)
+    assertEquals(drawnAfterFog.size, 1)
+
+    // Same shell visible all the way
+    val visibleArcs: ProjectileArcCache = new ProjectileArcCache()
+    assertEquals(packProjectiles(stateAtLaunch, None, visibleArcs).size, 1)
+    val drawnAllTheWay: Vector[Vector[Float]] = packProjectiles(stateMidFlight, None, visibleArcs)
+    assertEquals(drawnAllTheWay.size, 1)
+
+    // Packed screen position, size, color, rotation, and shape match identically
+    assertEquals(drawnAfterFog.head, drawnAllTheWay.head)
+
+    // Sanity check: without recording the launch in fog, the shell would be drawn at a different height
+    val freshArcs: ProjectileArcCache = new ProjectileArcCache()
+    val drawnWithoutLaunch: Vector[Vector[Float]] = packProjectiles(stateMidFlight, Some(vision), freshArcs)
+    assertEquals(drawnWithoutLaunch.size, 1)
+    assert(math.abs(drawnAfterFog.head(1) - drawnWithoutLaunch.head(1)) > 1.0f)
 
 end InstanceBatchAndPackerSuite
