@@ -635,3 +635,48 @@ The test in `TerrainHeightSuite` does not notice this, because it fires an 11.5-
 **Where:** `Minimap.jumpCameraTo`, `BattlefieldPacker.pack`, and their callers in `MinimapSuite` and `InstanceBatchAndPackerSuite`.
 
 **Tests to add:** None, the compiler checks it.
+
+## Artillery Tanks get stuck for good in gaps they do not fit through
+
+**Problem:** On the maps added in #130, a tank can stop forever on an ordinary move order, because its route leads through a gap that is too narrow for it. The order never finishes, so orders queued behind it never run. Marines are not affected.
+
+Measured with a single unit in simulation:
+
+- **Ordinary moves:** in 150 random trips per map, one tank got stuck on Obsidian Caldera and one on Frostpeak Fjord. None did on Emerald Atoll, `Skirmish160x160` or `Skirmish80x56`.
+- **Clicks on walls and water:** on the three new maps, 20 of 472 sampled orders had not finished after 250 ticks, although the way was only 5 to 9 tiles long. Three of them were run for longer, and all three tanks were stuck for good.
+
+**To reproduce:** Give a single tank one of these move orders (tile coordinates):
+
+| Map | From | To | Stuck at |
+|---|---|---|---|
+| Obsidian Caldera | (25,158) | (126,18) | (37,151) |
+| Frostpeak Fjord | (17,64) | (154,121) | (145,156) |
+| Emerald Atoll | (61,14) | (56,10), water | (57,13) |
+| Obsidian Caldera | (145,1) | (155,1), lava | (149,5) |
+| Frostpeak Fjord | (138,10) | (152,5), water | (141,13) |
+
+**Cause:** `FlowField` ignores the size of the unit: every walkable tile counts as passable, but a tank is 1.5 tiles wide (radius 3/4). `MovementPhase.canOccupy` does check the radius, so the tank stops where its route no longer fits. `adjustedTileCenter` only moves the waypoint away from walls, it does not choose another way. The new maps have two kinds of gaps that are too narrow, which the two older maps do not have:
+
+- **One-tile gaps and notches:** 12 tiles on Emerald Atoll, 26 on Obsidian Caldera and 10 on Frostpeak Fjord have a blocked tile on two opposite sides.
+- **Diagonal passages between stepped edges:** the corners of two blocked tiles can be only √2 ≈ 1.41 tiles apart, even though no tile there is a one-tile gap. The tank on Obsidian Caldera at (37,151) is stuck between two such corners.
+
+**Wanted:** Give wide units (`radius > 0.5`) flow fields that only use places where they fit, and that also end only at such places. Units of about the same size can share a field, so the cache key needs the size class as well as the goal. This also covers narrow gaps between buildings. Widening or filling the gaps in `OrganicMapHelper.buildSymmetricMap` would be simpler, but only fixes the maps.
+
+**Where:** `FlowField.computeWithMask` and `enqueueSeeds`, `MovementPhase.collectGoals` and `planRoutes`, `FlowFieldCache`.
+
+**Tests to add:**
+- `MovementSuite`: the five orders above finish. A tank takes the longer way around when the shortest one is too narrow, while a marine still takes the shortest.
+- `ScenarioRegistrySuite`: on every map, a tank finishes a fixed set of random trips between open tiles.
+
+## Tanks ordered to the same spot at a wall or water can block each other forever
+
+**Problem:** When several tanks are ordered onto a wall or water tile, some of them can keep pushing forever without finishing the order. Four tanks at (22,24) to (25,24) in the main base of Emerald Atoll, ordered to the rim tile (37,10), still had two unfinished orders after 2000 ticks. When another order was queued behind that one, all four finished. Groups of 12 and 30 marines also finished.
+
+**Cause:** Since #130, an order onto a blocked tile is finished once the unit stands on a tile where its route ends (`MovementPhase.arrivedAtBlockedGoal`). On the inner side of that rim there is only one such tile, (36,11), in a corner of the wall. The first tank stops there and has no room to be pushed away, so the others cannot get onto it.
+
+**Wanted:** Also finish the order when a unit cannot get any closer because units that have already arrived are in its way, for example when it touches an idle unit of the same player that stands at the end of the route.
+
+**Where:** `MovementPhase.arrivedAtBlockedGoal`, `stepToWaypoint` and `stepPatrol`.
+
+**Tests to add:**
+- `MovementSuite`: the four tanks above all finish their order, and so does a group of tanks ordered into a corner of a small test map. A unit that only passes an idle unit on its way does not finish early.
