@@ -33,6 +33,7 @@ object GlClient:
   private inline val ZoomOutFactor = 0.89
   private inline val KeyboardPanTilesPerSec = 28.0
   private inline val MaxFrameDtSec = 0.05
+  private inline val MinimizedWaitTimeoutSec = 0.05
   private inline val NanosPerSecond = 1_000_000_000.0
   private inline val FpsSmoothing = 0.08
   private inline val InitialFps = 60.0
@@ -67,6 +68,49 @@ object GlClient:
     inline val AttackMoveTag = 0
     inline val PatrolTag = 1
   end ArmedTargetOrder
+
+  private[renderergl] final case class FrameTiming(
+    lastFrameNanos: Long,
+    smoothedFps: Double,
+    wasMinimized: Boolean,
+  )
+
+  /** Advances frame timing and smoothed FPS, freezing FPS and returning `0.0` dt while minimized and on the first
+    * restored frame so the minimized wait interval never distorts camera panning or the FPS display.
+    */
+  private[renderergl] def stepFrameTiming(
+    timing: FrameTiming,
+    nowNanos: Long,
+    minimized: Boolean,
+  ): (FrameTiming, Double) =
+    if minimized then (timing.copy(lastFrameNanos = nowNanos, wasMinimized = true), 0.0)
+    else if timing.wasMinimized then (timing.copy(lastFrameNanos = nowNanos, wasMinimized = false), 0.0)
+    else
+      val dtNanos: Long = nowNanos - timing.lastFrameNanos
+      val nextFps: Double =
+        if dtNanos > 0L then
+          val instantFps: Double = NanosPerSecond / dtNanos.toDouble
+          timing.smoothedFps * (1.0 - FpsSmoothing) + instantFps * FpsSmoothing
+        else timing.smoothedFps
+      val dtSec: Double = Math.clamp(dtNanos.toDouble / NanosPerSecond, 0.0, MaxFrameDtSec)
+      (FrameTiming(nowNanos, nextFps, wasMinimized = false), dtSec)
+  end stepFrameTiming
+
+  private[renderergl] def updateWaitingOverlay(
+    netStatusOpt: Option[NetworkStatus],
+    waitingSinceTick: Option[(Long, Long)],
+    nowNanos: Long,
+  ): (Option[(Long, Long)], Boolean) =
+    netStatusOpt match
+      case Some(st) if st.tag == NetworkStatus.WaitingForTurnTag =>
+        val waitTick: Long = st.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
+        val sinceNanos: Long = waitingSinceTick match
+          case Some((prevTick, ts)) if prevTick == waitTick => ts
+          case _                                            => nowNanos
+        (Some((waitTick, sinceNanos)), (nowNanos - sinceNanos) >= WaitOverlayGraceNanos)
+      case _ =>
+        (None, false)
+  end updateWaitingOverlay
 
   /** Launches the GLFW/OpenGL 4.6 Core window and completes when the user closes it.
     *
@@ -864,36 +908,62 @@ object GlClient:
       )
 
       val startNanos: Long = System.nanoTime()
-      var lastFrameNanos: Long = startNanos
+      var frameTiming: FrameTiming = FrameTiming(startNanos, InitialFps, wasMinimized = false)
       var lastTitleNanos: Long = startNanos
-      var smoothedFps: Double = InitialFps
 
-      while !glfwWindowShouldClose(window) && !stopRequested.get() do
-        glfwPollEvents()
+      def clearTransientInput(): Unit =
+        pressedKeys.clear()
+        minimapDragging = false
+        dragStartScreen = None
+        dragCurrentScreen = None
+        pressPicked = Set.empty
+        pressResourceOpt = None
+        panLastScreen = None
+      end clearTransientInput
 
-        val nowNanos: Long = System.nanoTime()
-        val dtNanos: Long = nowNanos - lastFrameNanos
-        lastFrameNanos = nowNanos
-        if dtNanos > 0L then
-          val instantFps: Double = NanosPerSecond / dtNanos.toDouble
-          smoothedFps = smoothedFps * (1.0 - FpsSmoothing) + instantFps * FpsSmoothing
+      def stepEventsAndAudio(
+        state: GameState,
+        netStatusOpt: Option[NetworkStatus],
+        showWaitOverlay: Boolean,
+        nowNanos: Long,
+        minimized: Boolean,
+        isOnScreen: Vec2 => Boolean,
+      ): Unit =
+        val (nextTracers, nextSplashes, nextToast) =
+          drainVfxEvents(
+            vfxEvents,
+            tracers,
+            splashes,
+            toastState,
+            state,
+            controlledPlayer,
+            terrainHeight,
+            nowNanos,
+            voices.onEvent(_, nowNanos, isOnScreen),
+          )
+        voices.onState(state)
+        voices.onNetwork(netStatusOpt, showWaitOverlay, nowNanos)
+        tracers = nextTracers
+        splashes = nextSplashes
+        toastState = nextToast.filter(_._2 > nowNanos)
+        inspectedResourceId = inspectedResourceId.filter(id => state.resources.contains(id.value))
+        // Like most games, stay quiet in the background. It also keeps two clients on one PC from talking at once.
+        val isFocused: Boolean = !minimized && glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE
+        soundPlayerOpt.foreach(_.update(muted = minimized || soundMuted || !isFocused))
+      end stepEventsAndAudio
 
-        val frame: RenderFrame = latestFrameRef.get().nn
-        val state: GameState = frame.current
-        selected = selected.filter(id => state.entities.contains(id.value))
-        if !controlGroups.isEmpty then controlGroups = controlGroups.prune(state.entities)
-        headings.prune(state)
-        projectileArcs.prune(state)
-        if pendingBuildKind.isDefined then
-          val hasWorker: Boolean = selected.exists: id =>
-            state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
-          if !hasWorker then pendingBuildKind = None
-        if selected.isEmpty then armedTargetOrder = None
+      def stepVisibleFrame(
+        frame: RenderFrame,
+        state: GameState,
+        netStatusOpt: Option[NetworkStatus],
+        showWaitOverlay: Boolean,
+        nowNanos: Long,
+        dtSec: Double,
+      ): Unit =
         syncCursorShape()
 
         val (vw, vh) = viewportSize()
         val (fbW, fbH) = framebufferSize()
-        val dtSec: Double = Math.clamp(dtNanos.toDouble / NanosPerSecond, 0.0, MaxFrameDtSec)
 
         // Keyboard + RTS edge-scroll camera panning
         val (cardHeader, cardButtons) =
@@ -922,23 +992,7 @@ object GlClient:
         val isOnScreen: Vec2 => Boolean = position =>
           val (sx, sy) = camera.worldToScreen(position.x.toDouble, position.y.toDouble, terrainHeight)
           sx >= 0.0 && sx <= vw && sy >= GlHudRenderer.HudBarHeight && sy <= vh
-        val (nextTracers, nextSplashes, nextToast) =
-          drainVfxEvents(
-            vfxEvents,
-            tracers,
-            splashes,
-            toastState,
-            state,
-            controlledPlayer,
-            terrainHeight,
-            nowNanos,
-            voices.onEvent(_, nowNanos, isOnScreen),
-          )
-        voices.onState(state)
-        tracers = nextTracers
-        splashes = nextSplashes
-        toastState = nextToast.filter(_._2 > nowNanos)
-        inspectedResourceId = inspectedResourceId.filter(id => state.resources.contains(id.value))
+        stepEventsAndAudio(state, netStatusOpt, showWaitOverlay, nowNanos, minimized = false, isOnScreen)
 
         // Update GPU Fog of War texture only when tick advances
         val visionOpt: Option[VisionGrid] =
@@ -1037,24 +1091,6 @@ object GlClient:
           timeSeconds,
         )
 
-        val netStatusOpt: Option[NetworkStatus] = latestNetRef.get()
-        val showWaitOverlay: Boolean = netStatusOpt match
-          case Some(st) if st.tag == NetworkStatus.WaitingForTurnTag =>
-            val waitTick: Long = st.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
-            val sinceNanos: Long = waitingSinceTick match
-              case Some((prevTick, ts)) if prevTick == waitTick => ts
-              case _ =>
-                waitingSinceTick = Some((waitTick, nowNanos))
-                nowNanos
-            (nowNanos - sinceNanos) >= WaitOverlayGraceNanos
-          case _ =>
-            waitingSinceTick = None
-            false
-        voices.onNetwork(netStatusOpt, showWaitOverlay, nowNanos)
-        // Like most games, stay quiet in the background. It also keeps two clients on one PC from talking at once.
-        val isFocused: Boolean = glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE
-        soundPlayerOpt.foreach(_.update(muted = soundMuted || !isFocused))
-
         val modeTag: String =
           if pendingBuildKind.isDefined then " [BUILD]"
           else
@@ -1072,6 +1108,7 @@ object GlClient:
         val saturationBadges: Vector[SaturationBadge] =
           WorkerSaturation.badgesFor(state, controlledPlayer, camera, spriteKinds, terrainHeight)
         val pixelRatio: Float = (fbW.toDouble / math.max(1.0, vw)).toFloat
+        val fps: Int = frameTiming.smoothedFps.toInt
 
         hudRenderer.render(
           HudFrameData(
@@ -1092,7 +1129,7 @@ object GlClient:
             fogEnabled = fogEnabled,
             vsyncEnabled = vsyncEnabled,
             cursorConfined = cursorConfined,
-            fps = smoothedFps.toInt,
+            fps = fps,
             networkStatus = netStatusOpt,
             showWaitOverlay = showWaitOverlay,
             saturationBadges = saturationBadges,
@@ -1112,12 +1149,50 @@ object GlClient:
             fogEnabled = fogEnabled,
             vsyncEnabled = vsyncEnabled,
             cursorConfined = cursorConfined,
-            fps = smoothedFps.toInt,
+            fps = fps,
             gpuStalls = renderer.gpuStallCount,
             netStatus = netStatusOpt,
           )
           glfwSetWindowTitle(window, title)
           lastTitleNanos = nowNanos
+      end stepVisibleFrame
+
+      while !glfwWindowShouldClose(window) && !stopRequested.get() do
+        if frameTiming.wasMinimized then glfwWaitEventsTimeout(MinimizedWaitTimeoutSec)
+        else glfwPollEvents()
+
+        val minimized: Boolean = glfwGetWindowAttrib(window, GLFW_ICONIFIED) == GLFW_TRUE
+        val nowNanos: Long = System.nanoTime()
+        val (nextTiming, dtSec) = stepFrameTiming(frameTiming, nowNanos, minimized)
+        frameTiming = nextTiming
+
+        val frame: RenderFrame = latestFrameRef.get().nn
+        val state: GameState = frame.current
+        selected = selected.filter(id => state.entities.contains(id.value))
+        if !controlGroups.isEmpty then controlGroups = controlGroups.prune(state.entities)
+        headings.prune(state)
+        projectileArcs.prune(state)
+        if pendingBuildKind.isDefined then
+          val hasWorker: Boolean = selected.exists: id =>
+            state.entityOf(id).exists(b => b.owner == controlledPlayer && b.spec.isWorker)
+          if !hasWorker then pendingBuildKind = None
+        if selected.isEmpty then armedTargetOrder = None
+
+        val netStatusOpt: Option[NetworkStatus] = latestNetRef.get()
+        val (nextWaitingSince, showWaitOverlay) = updateWaitingOverlay(netStatusOpt, waitingSinceTick, nowNanos)
+        waitingSinceTick = nextWaitingSince
+
+        if minimized then
+          clearTransientInput()
+          stepEventsAndAudio(
+            state,
+            netStatusOpt,
+            showWaitOverlay,
+            nowNanos,
+            minimized = true,
+            isOnScreen = _ => false,
+          )
+        else stepVisibleFrame(frame, state, netStatusOpt, showWaitOverlay, nowNanos, dtSec)
     finally
       soundPlayerOpt.foreach(_.dispose())
       hudRendererOpt.foreach(_.dispose())

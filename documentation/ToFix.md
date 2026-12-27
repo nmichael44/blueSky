@@ -315,19 +315,6 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
   - Overwriting an existing `goalKey` (e.g., replaced building footprint on the same tile) replaces the `FlowField` and updates its tick without increasing `size`.
   - Oversubscribed active goals (`> MaxEntries` active on one tick): all active goals stay retrievable on that tick and excess entries are evicted once inactive.
 
-## The client keeps rendering while it is minimized
-
-**Problem:** The loop in `GlClient.runGlLoop` draws every frame as usual while the window is minimized. This wastes CPU and GPU time, and nobody sees the result.
-
-**Wanted:** While minimized, the client skips the camera, the drawing and `glfwSwapBuffers`, and waits with `glfwWaitEventsTimeout` instead of `glfwPollEvents`.
-
-- **How to tell:** Ask for `GLFW_ICONIFIED`. Do not compare the sizes with 0: `viewportSize()` and `framebufferSize()` never return less than 1.
-- **Keep the game going:** The simulation and the network run in their own fibers and must not be affected.
-- **Keep handling events:** Drain `vfxEvents` and still call `voices.onEvent`, `onState` and `onNetwork`. Events must not just be thrown away: without `MatchEnded`, `VoiceDirector` would go on making announcements after the end of the match.
-- **Keep the sound queue going:** Still call `SoundPlayer.update(muted = true)`, so that nothing old is said when the window comes back.
-- **Short timeout:** About 50 ms, so that `stopRequested` and new events are still handled quickly.
-- **Check by hand:** Minimize and restore, both in a window and in full screen. The zoom and position of the camera stay the same (`Camera.clampedToMap` takes care of this since PR #120), and a match that ends while minimized shows its result afterwards.
-
 ## The bot never trains workers on `Skirmish160x160`
 
 **Problem:** The bot's income never grows on the 160x160 map. It only trains workers while it has fewer than `BotConfig.DefaultTargetWorkers` (6), but starts with 8 there. On `Skirmish80x56` it starts with 4.
