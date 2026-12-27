@@ -95,6 +95,7 @@ object MapShots:
         splashes = Vector.empty,
         headings = new HeadingCache(),
         terrain = terrain,
+        projectileArcs = new ProjectileArcCache(),
       )
       def frame(): Unit =
         renderer.renderFrame(Width, Height, camera, ground, models, overlay, mm, minimap, play, play, 3.0f)

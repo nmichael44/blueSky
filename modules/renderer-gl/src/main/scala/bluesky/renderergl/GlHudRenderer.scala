@@ -122,6 +122,7 @@ final class GlHudRenderer private (
       val topY: Float = data.hudBarHeight
       val vw: Float = data.viewportWidth
       val vh: Float = data.viewportHeight
+      val badgeOffset: Float = saturationBadgeOffsetPx(vh.toDouble)
       nvgSave(vg)
       nvgScissor(vg, 0f, topY, vw, math.max(0f, vh - topY))
       nvgFontSize(vg, BadgeFontSizePx)
@@ -129,7 +130,7 @@ final class GlHudRenderer private (
 
       data.saturationBadges.foreach: badge =>
         val cx: Float = badge.screenX.toFloat
-        val cy: Float = badge.screenY.toFloat - BadgeOffsetAboveBarPx
+        val cy: Float = badge.screenY.toFloat - badgeOffset
         if cx >= -BadgeCullMarginPx && cx <= vw + BadgeCullMarginPx &&
           cy >= topY - BadgeCullMarginPx && cy <= vh + BadgeCullMarginPx
         then
@@ -577,7 +578,7 @@ object GlHudRenderer:
   private inline val BadgePadXPx = 6.5f
   private inline val BadgeMinWidthPx = 34.0f
   private inline val BadgeHeightPx = 19.0f
-  private inline val BadgeOffsetAboveBarPx = 16.0f
+  private inline val BadgeGapAboveBarPx = 2.9f
   private inline val BadgeCornerRadiusPx = 4.0f
   private inline val BadgeCullMarginPx = 60.0f
 
@@ -637,6 +638,11 @@ object GlHudRenderer:
     val lockStr: String = if data.cursorConfined then " [LOCK]" else ""
     s"FPS: ${data.fps}  Sel: ${data.selected.size}${data.modeTag}$lockStr"
   end formatShortStatus
+
+  /** Vertical distance in pixels from a building's bar anchor to the center of its saturation badge. */
+  private[renderergl] def saturationBadgeOffsetPx(viewportHeightPx: Double): Float =
+    BattlefieldPacker.barOuterHalfHeightPx(viewportHeightPx) + BadgeGapAboveBarPx + BadgeHeightPx * 0.5f
+  end saturationBadgeOffsetPx
 
   /** End-of-match banner stroke/text colours (RGB) per `BannerTone`. */
   private val VictoryBannerRgb: (Float, Float, Float) = (0.31f, 1.0f, 0.47f)
