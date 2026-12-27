@@ -2494,5 +2494,44 @@
       "visionGrid": 0.1297,
       "total": 2.0395
     }
+  },
+  {
+    "sha": "84d43171c41cd5da9b2f93f8dec8c701550cd685",
+    "shortSha": "84d4317",
+    "date": "2026-12-27T19:10:17+02:00",
+    "message": "fix(core): steer ground units inside buildings out by the nearest open side (#145)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 510,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "2442284636653961463",
+    "sequential": {
+      "avgMs": 2.0434,
+      "p50Ms": 1.9661,
+      "p95Ms": 2.6599,
+      "p99Ms": 3.5256,
+      "maxMs": 4.622
+    },
+    "parallel": {
+      "avgMs": 1.7318,
+      "p50Ms": 1.4868,
+      "p95Ms": 3.0465,
+      "p99Ms": 6.0403,
+      "maxMs": 6.4891
+    },
+    "phasesMs": {
+      "command": 0.0257,
+      "economy": 0.0615,
+      "flowFields": 0.1253,
+      "movement": 1.5233,
+      "combat": 0.1367,
+      "resolution": 0.0111,
+      "spatialGrid": 0.0316,
+      "visionGrid": 0.1115,
+      "total": 2.0267
+    }
   }
 ]
