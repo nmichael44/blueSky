@@ -411,7 +411,7 @@ object GlBattlefieldRenderer:
     val terrainBuf: ByteBuffer = MemoryUtil.memAlloc(map.width * map.height * TerrainData.ChannelsPerTile)
     try
       val citadelCenters: Vector[(Double, Double)] =
-        if theme.tag == MapTheme.FrontierCanyonTag then Vector.empty else mainBasePositions
+        if TerrainMesh.hasArmoredBases(theme) then mainBasePositions else Vector.empty
       TerrainData.writeIntoBuffer(map, terrainBuf, citadelCenters)
       glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
       glTextureSubImage2D(terrainTex, 0, 0, 0, map.width, map.height, GL_RGBA, GL_UNSIGNED_BYTE, terrainBuf)
@@ -439,7 +439,7 @@ object GlBattlefieldRenderer:
       instanceRing = instanceRing,
       terrainTex = terrainTex,
       fogTex = fogTex,
-      modelRenderer = GlModelRenderer.create(ModelLibrary.loadAll()),
+      modelRenderer = GlModelRenderer.create(ModelLibrary.loadAll(), theme),
       doodadRenderer = GlDoodadRenderer.create(
         DoodadLayout.build(map, terrainHeight, theme, mainBasePositions, landmarks),
         theme,

@@ -1,5 +1,6 @@
 package bluesky.renderergl
 
+import bluesky.core.scenario.MapTheme
 import bluesky.ui.Camera
 import org.lwjgl.opengl.GL46C.*
 
@@ -13,6 +14,7 @@ final class GlModelRenderer private (
   buffers: GlModelBuffers,
   shadowFramebuffer: Int,
   val shadowTexture: Int,
+  theme: MapTheme,
 ):
   import GlModelRenderer.*
 
@@ -57,6 +59,7 @@ final class GlModelRenderer private (
     glProgramUniform3f(sceneProgram, SunLoc, SunLight.DirectionX, SunLight.DirectionY, SunLight.DirectionZ)
     glProgramUniform2f(sceneProgram, MapSizeLoc, mapWidth.toFloat, mapHeight.toFloat)
     glProgramUniform1i(sceneProgram, FogEnabledLoc, if fogEnabled then 1 else 0)
+    glProgramUniform1i(sceneProgram, ThemeLoc, theme.tag)
     glBindTextureUnit(FogTextureUnit, fogTexture)
     glBindTextureUnit(ShadowTextureUnit, shadowTexture)
     buffers.drawAll(sceneProgram, ShapeLoc, models.batchFor, baseInstanceOf)
@@ -81,18 +84,19 @@ object GlModelRenderer:
   private inline val EyeLoc = 4
   private inline val SunLoc = 5
   private inline val FogEnabledLoc = 6
+  private inline val ThemeLoc = 8
   private inline val FogTextureUnit = 0
   private inline val ShadowTextureUnit = 1
 
   private inline val ShadowSlopeBias = 1.5f
   private inline val ShadowConstantBias = 3.0f
 
-  def create(meshes: Vector[ModelMesh]): GlModelRenderer =
+  def create(meshes: Vector[ModelMesh], theme: MapTheme): GlModelRenderer =
     val scene: Int = GlShaders.compileProgram(GlShaders.ModelVert, GlShaders.ModelFrag, "model")
     val shadow: Int = GlShaders.compileProgram(GlShaders.ModelVert, GlShaders.ModelShadowFrag, "model shadow")
 
     val (framebuffer, texture) = createShadowMap()
-    new GlModelRenderer(scene, shadow, GlModelBuffers.create(meshes), framebuffer, texture)
+    new GlModelRenderer(scene, shadow, GlModelBuffers.create(meshes), framebuffer, texture, theme)
   end create
 
   /** Depth-only framebuffer whose texture does hardware depth comparison; outside the map everything is lit. */

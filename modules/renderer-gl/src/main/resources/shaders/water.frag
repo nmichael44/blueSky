@@ -17,11 +17,8 @@ out vec4 FragColor;
 
 #include "fog_sample.glsl"
 #include "shadow_sample.glsl"
+#include "sunlight.glsl"
 #include "noise.glsl"
-
-vec3 tonemap(vec3 c) {
-  return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
-}
 
 void main() {
   vec2 xy = vWorldPos.xy;
@@ -59,7 +56,8 @@ void main() {
     crust += vec3(0.20, 0.022, 0.004) * smoothstep(open + 0.28, open, plate.x);
     vec3 magma = mix(vec3(0.42, 0.030, 0.004), vec3(1.05, 0.170, 0.012), smoothstep(0.25, 0.85, heat));
     magma = mix(magma, vec3(1.55, 0.52, 0.055), smoothstep(0.80, 1.0, heat) * smoothstep(0.42, 0.70, fbm(xy * 1.3 - drift * 4.0)));
-    linearColor = mix(crust, magma * pulse, smoothstep(0.05, 0.45, heat));    alpha = smoothstep(0.0, 0.08, depth);
+    linearColor = mix(crust, magma * pulse, smoothstep(0.05, 0.45, heat));
+    alpha = smoothstep(0.0, 0.08, depth);
   } else {
     // === CRYSTAL TURQUOISE WATER (EmeraldArchipelago) or GLACIAL FJORD WATER (AlpineFjord) ===
     float t = uTime * 0.45;

@@ -4,6 +4,7 @@ import bluesky.core.scenario.{ MapLandmark, MapTheme }
 import bluesky.core.world.{ StaticMap, TerrainKind, Tile }
 import bluesky.ui.{ DistanceField, TerrainHeight }
 import scala.annotation.switch
+import scala.collection.mutable
 
 /** One decoration standing on the map; its tint multiplies the model's leaf and stone colors. */
 final case class Doodad(
@@ -183,7 +184,7 @@ object DoodadLayout:
     landmarks: Vector[MapLandmark],
   ):
     private val flora: Flora = floraOf(theme)
-    private val out = Vector.newBuilder[Doodad]
+    private val out: mutable.Builder[Doodad, Vector[Doodad]] = Vector.newBuilder[Doodad]
     private val treeAt: Array[Option[(Double, Double)]] = Array.fill(map.width * map.height)(None)
 
     private var wallPieces: Vector[(Double, Double)] = Vector.empty
@@ -244,9 +245,10 @@ object DoodadLayout:
           val step: Int = Math.floorMod(along, WallPieceSpacing)
           if (step == 0 || step == 2) && wallPieces.forall((x, y) => math.hypot(tx - x, ty - y) > WallPieceClearance)
           then
-            wallPieces = wallPieces :+ (tx.toDouble, ty.toDouble)
-            if step == 0 then addToFace(Buttress, tx, ty, ButtressOffset, 0.02, 1.0, 0.0)
-            else addToFace(Lamp, tx, ty, LampOffset, 0.0, 1.0, 0.0)
+            val placed: Boolean =
+              if step == 0 then addToFace(Buttress, tx, ty, ButtressOffset, 0.02, 1.0, 0.0)
+              else addToFace(Lamp, tx, ty, LampOffset, 0.0, 1.0, 0.0)
+            if placed then wallPieces = wallPieces :+ (tx.toDouble, ty.toDouble)
       else
         if outer && roll(tx, ty, 1) < flora.cliffShare * 0.6 then addCliffPiece(tx, ty)
         val r: Double = roll(tx, ty, 5)
@@ -321,7 +323,9 @@ object DoodadLayout:
       addToFace(pick(flora.cliffs, tx, ty, 2), tx, ty, CliffPieceOffset, CliffPieceSink, scale, turn)
     end addCliffPiece
 
-    /** Stands a piece at the cliff face passing through or near a tile, looking out over the open ground. */
+    /** Stands a piece at the cliff face passing through or near a tile, looking out over the open ground, and says
+      * whether there was a place for it.
+      */
     private def addToFace(
       model: Int,
       tx: Int,
@@ -330,22 +334,23 @@ object DoodadLayout:
       sink: Double,
       scale: Double,
       turn: Double,
-    ): Unit =
+    ): Boolean =
       val (dirX, dirY) = outlook(tx, ty)
       def heightAlong(t: Double): Double = terrain.heightAt(tx + 0.5 + dirX * t, ty + 0.5 + dirY * t)
       val middle: Double = TerrainHeight.ElevationStepHeight * 0.5
-      Iterator
+      val spot: Option[(Double, Double)] = Iterator
         .iterate(FaceSearchStart)(_ + FaceSearchStep)
         .takeWhile(_ < FaceSearchEnd)
         .sliding(2)
-        .collectFirst { case Seq(before, t) if heightAlong(before) >= middle && heightAlong(t) < middle => t }
-        .foreach: face =>
-          val x: Double = tx + 0.5 + dirX * (face + offset)
-          val y: Double = ty + 0.5 + dirY * (face + offset)
-          if isSolid(tileAt(Math.clamp(x.toInt, 0, map.width - 1), Math.clamp(y.toInt, 0, map.height - 1))) then
-            // Lamps stand on top of the wall, everything else at its foot
-            val z: Double = if model == Lamp then terrain.heightAt(x, y) else 0.0
-            push(model, x, y, z - sink, scale, math.atan2(dirY, dirX) + turn, tx * 31 + ty)
+        .collectFirst:
+          case Seq(before, face) if heightAlong(before) >= middle && heightAlong(face) < middle =>
+            (tx + 0.5 + dirX * (face + offset), ty + 0.5 + dirY * (face + offset))
+        .filter((x, y) => map.tileAt(math.floor(x).toInt, math.floor(y).toInt).exists(isSolid))
+      spot.foreach: (x, y) =>
+        // Lamps stand on top of the wall, everything else at its foot
+        val z: Double = if model == Lamp then terrain.heightAt(x, y) else 0.0
+        push(model, x, y, z - sink, scale, math.atan2(dirY, dirX) + turn, tx * 31 + ty)
+      spot.isDefined
     end addToFace
 
     /** Direction from a cliff's edge toward the lower ground around it. */

@@ -31,14 +31,14 @@ object DistanceField:
     new Nearest(IArray.unsafeFromArray(distances), IArray.unsafeFromArray(source))
   end nearest
 
-  /** Distance to the border of a set, negative inside it and limited to `limit`, blurred so that steps become
-    * curves.
+  /** Distance to the border of the set that `toSet` leads to, negative inside it and limited to `limit`, blurred so
+    * that steps become curves.
     */
-  def smoothSigned(width: Int, height: Int, limit: Float, blurRadius: Int, inSet: Int => Boolean): IArray[Float] =
-    val toSet: IArray[Float] = nearest(width, height, inSet).distances
+  def smoothSigned(toSet: Nearest, width: Int, height: Int, limit: Float, blurRadius: Int): IArray[Float] =
+    def inSet(i: Int): Boolean = toSet.distances(i) == 0.0f
     val toRest: IArray[Float] = nearest(width, height, i => !inSet(i)).distances
     val signed: Array[Float] = Array.tabulate(width * height): i =>
-      Math.clamp(if inSet(i) then 0.5f - toRest(i) else toSet(i) - 0.5f, -limit, limit)
+      Math.clamp(if inSet(i) then 0.5f - toRest(i) else toSet.distances(i) - 0.5f, -limit, limit)
     blur(signed, width, height, blurRadius)
     IArray.unsafeFromArray(signed)
   end smoothSigned

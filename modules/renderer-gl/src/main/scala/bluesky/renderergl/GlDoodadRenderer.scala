@@ -1,7 +1,7 @@
 package bluesky.renderergl
 
 import bluesky.core.scenario.MapTheme
-import bluesky.ui.Camera
+import bluesky.ui.{ Camera, Rotation }
 import org.lwjgl.opengl.GL46C.*
 
 /** Draws the map's decorations with one instanced call per model, once into the shadow map and once into the scene.
@@ -30,6 +30,7 @@ final class GlDoodadRenderer private (
         var i: Int = 0
         while i < cell.doodads.length do
           val d: Doodad = cell.doodads(i)
+          val heading: Rotation = cell.headings(i)
           batches(d.model).pushRecord(
             d.x,
             d.y,
@@ -39,8 +40,8 @@ final class GlDoodadRenderer private (
             d.tintG,
             d.tintB,
             0.0f,
-            math.cos(d.heading.toDouble).toFloat,
-            math.sin(d.heading.toDouble).toFloat,
+            heading.cos,
+            heading.sin,
             0.0f,
             0.0f,
             0.0f,
@@ -114,7 +115,7 @@ object GlDoodadRenderer:
   private inline val CellTiles = 8
 
   /** Decorations of one square of the map, skipped together when it is out of view. */
-  private final case class Cell(area: MapArea, doodads: Array[Doodad])
+  private final case class Cell(area: MapArea, doodads: Array[Doodad], headings: Array[Rotation])
 
   def create(doodads: Vector[Doodad], theme: MapTheme): GlDoodadRenderer =
     val cells: Vector[Cell] = doodads
@@ -123,7 +124,11 @@ object GlDoodadRenderer:
       .sortBy((key, _) => key)
       .map: (key, inCell) =>
         val (cx, cy) = key
-        Cell(MapArea(cx * CellTiles, cy * CellTiles, (cx + 1) * CellTiles, (cy + 1) * CellTiles), inCell.toArray)
+        Cell(
+          area = MapArea(cx * CellTiles, cy * CellTiles, (cx + 1) * CellTiles, (cy + 1) * CellTiles),
+          doodads = inCell.toArray,
+          headings = inCell.map(d => Rotation.ofAngle(d.heading.toDouble)).toArray,
+        )
     new GlDoodadRenderer(
       GlShaders.compileProgram(GlShaders.DoodadVert, GlShaders.DoodadFrag, "doodad"),
       GlShaders.compileProgram(GlShaders.DoodadVert, GlShaders.Terrain3dShadowFrag, "doodad shadow"),

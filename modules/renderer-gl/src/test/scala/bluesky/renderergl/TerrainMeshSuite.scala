@@ -49,6 +49,21 @@ final class TerrainMeshSuite extends FunSuite:
     assert(at(5.0, 4.0, TerrainMesh.EdgesOffset + 2) > 0.3)
     assert(at(5.0, 4.0, TerrainMesh.NormalOffset) > 0.4)
 
+  test("the armor of a main base reaches down to the foot of its walls, but not onto the ground in front"):
+    val map: StaticMap = StaticMap.fromBuilder(12, 8): (x, _) =>
+      if x < 4 then Tile.openAt(1) else if x < 6 then Tile.wallAt(1) else Tile.Open
+    val terrain: TerrainHeight = TerrainHeight.fromMap(map)
+
+    def armorAt(theme: MapTheme, x: Double): Float =
+      val mesh: TerrainMesh = TerrainMesh.build(map, terrain, theme, Vector((2.0, 4.0)))
+      mesh.vertices(vertexAt(terrain, x, 4.0) + TerrainMesh.CoverOffset + 1)
+    end armorAt
+
+    // The wall ends where the low ground starts, at x = 6
+    Vector(2.0, 4.5, 5.75, 6.0).foreach(x => assertEquals(armorAt(MapTheme.EmeraldArchipelago, x), 1.0f, s"x = $x"))
+    Vector(6.25, 9.0).foreach(x => assertEquals(armorAt(MapTheme.EmeraldArchipelago, x), 0.0f, s"x = $x"))
+    assertEquals(armorAt(MapTheme.FrontierCanyon, 5.0), 0.0f)
+
   test("chunks cover every cell of every scenario's map exactly once and stay inside their area"):
     ScenarioRegistry.All.foreach: scenario =>
       val map: StaticMap = scenario.rules.map

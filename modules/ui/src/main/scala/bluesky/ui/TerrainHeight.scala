@@ -216,17 +216,25 @@ object TerrainHeight:
 
   /** Smoothed distance in tiles from every vertex to the border of a vertex set, negative inside the set. */
   def smoothDistance(gridWidth: Int, gridHeight: Int, inSet: Int => Boolean): IArray[Float] =
-    DistanceField
-      .smoothSigned(
-        gridWidth,
-        gridHeight,
-        limit = SmoothLimitTiles * Subdivisions,
-        blurRadius = math.round(SmoothRadiusTiles * Subdivisions).toInt,
-        inSet = inSet,
-      )
-      .map(_ / Subdivisions)
+    smoothDistance(gridWidth, gridHeight, DistanceField.nearest(gridWidth, gridHeight, inSet))
   end smoothDistance
 
+  private def smoothDistance(gridWidth: Int, gridHeight: Int, toSet: DistanceField.Nearest): IArray[Float] =
+    val cells: IArray[Float] = DistanceField.smoothSigned(
+      toSet,
+      gridWidth,
+      gridHeight,
+      limit = SmoothLimitTiles * Subdivisions,
+      blurRadius = math.round(SmoothRadiusTiles * Subdivisions).toInt,
+    )
+    // A loop, because `map` would box every one of several 100,000 numbers
+    val tiles: Array[Float] = new Array[Float](cells.length)
+    var i: Int = 0
+    while i < tiles.length do
+      tiles(i) = cells(i) / Subdivisions
+      i += 1
+    IArray.unsafeFromArray(tiles)
+  end smoothDistance
   /** Builds a continuous 3D heightfield from `map`. */
   def fromMap(map: StaticMap): TerrainHeight =
     val gw: Int = map.width * Subdivisions + 1
@@ -349,9 +357,8 @@ object TerrainHeight:
         val height: Double = if kind(i) == KindBlocked then topOf(i) else if kind(i) == KindWater then 0.0 else h(i)
         height < top - LowMargin
       end isLower
-      val lower: Array[Boolean] = Array.tabulate(count)(isLower)
-      val foot: DistanceField.Nearest = DistanceField.nearest(gw, gh, lower(_))
-      val smooth: IArray[Float] = smoothDistance(gw, gh, lower(_))
+      val foot: DistanceField.Nearest = DistanceField.nearest(gw, gh, isLower)
+      val smooth: IArray[Float] = smoothDistance(gw, gh, foot)
       var idx: Int = 0
       while idx < count do
         if kind(idx) == KindBlocked && topOf(idx) == top then
@@ -383,12 +390,12 @@ object TerrainHeight:
   /** Sinks water vertices into a basin with a shallow beach along its curved shore. */
   private def sinkWater(gw: Int, gh: Int, kind: Array[Byte], h: Array[Double]): Unit =
     val count: Int = gw * gh
-    val toLand: IArray[Float] = DistanceField.nearest(gw, gh, kind(_) != KindWater).distances
-    val smooth: IArray[Float] = smoothDistance(gw, gh, kind(_) != KindWater)
+    val toLand: DistanceField.Nearest = DistanceField.nearest(gw, gh, kind(_) != KindWater)
+    val smooth: IArray[Float] = smoothDistance(gw, gh, toLand)
     var idx: Int = 0
     while idx < count do
       if kind(idx) == KindWater then
-        val exact: Double = toLand(idx).toDouble / Subdivisions
+        val exact: Double = toLand.distances(idx).toDouble / Subdivisions
         val offshore: Double = math.max(0.0, WaterSmoothShare * smooth(idx) + (1.0 - WaterSmoothShare) * exact)
         h(idx) = -BeachDepth * math.min(1.0, offshore / BeachEnd) -
           BasinDepth * smoothstep(BeachEnd * 0.8, BasinEnd, offshore)

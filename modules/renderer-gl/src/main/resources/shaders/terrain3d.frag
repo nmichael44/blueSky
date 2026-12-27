@@ -294,6 +294,7 @@ Surf wallFace(vec2 p, Palette pal) {
 
 // Follows straight and diagonal edges, giving a coordinate along them that does not swing with small bends
 vec2 snappedEdgeDirection(vec2 toward) {
+  if (dot(toward, toward) < 1e-8) return vec2(1.0, 0.0); // atan(0, 0) is undefined
   float angle = atan(toward.y, toward.x);
   float snapped = round(angle / 0.78539816) * 0.78539816;
   return vec2(cos(snapped), sin(snapped));
@@ -337,21 +338,29 @@ void main() {
 
   // --- What lies on flat ground
   float foot = (w.z > 0.05) ? 0.0 : smoothstep(-1.25, -0.10, rise + ragged * 0.5) * smoothstep(0.6, 0.1, z);
-  Surf turfLayer = turf(xy, pal);
-  Surf ground = blend(soil(xy, pal, foot), turfLayer, clamp(overgrown + ragged * 0.55 - foot * 0.9, 0.0, 1.0));
-  float paving = clamp(vCover.w + w.y * 0.80 + ragged * 0.6 - foot * 0.5 - smoothstep(1.6, 0.4, shore), 0.0, 1.0);
-  paving *= 1.0 - w.w;
-  if (paving > 0.02 && !armored) {
-    ground = blend(ground, flagstones(xy, pal, turfLayer, 0.4 + 0.6 * overgrown), paving);
-  }
-  if (uTheme == 3 && w.x > 0.3) {
-    // Frozen puddles
-    float ice = smoothstep(0.60, 0.68, fbm(xy * 0.21 + 91.0) + ragged * 0.05) * (1.0 - foot);
-    vec4 sheet = cells(xy * 0.55 + 3.0);
-    vec3 iceColor = mix(vec3(0.050, 0.135, 0.205), vec3(0.200, 0.340, 0.430), smoothstep(0.25, 0.75, fbm(xy * 0.8)));
-    float veins = lineMask(sheet.x, 0.010) * smoothstep(0.35, 0.65, vnoise(xy * 0.8 + 5.0));
-    iceColor = mix(iceColor, vec3(0.55, 0.68, 0.76), veins * 0.55);
-    ground = blend(ground, Surf(iceColor, 0.20, 0.0, vec2(0.0), 0.4, vec3(0.0)), ice);
+  Surf turfLayer = Surf(vec3(0.0), 1.0, 0.0, vec2(0.0), 0.0, vec3(0.0));
+  Surf ground = turfLayer;
+  if (!armored) {
+    // Layers are costly, so each one is only computed where it can show
+    float growth = clamp(overgrown + ragged * 0.55 - foot * 0.9, 0.0, 1.0);
+    float paving = clamp(vCover.w + w.y * 0.80 + ragged * 0.6 - foot * 0.5 - smoothstep(1.6, 0.4, shore), 0.0, 1.0);
+    paving *= 1.0 - w.w;
+    // It also fills seams, covers level ramps and hangs over cliffs
+    if (growth > 0.0 || paving > 0.02 || w.z > 0.02 || geomN.z < 0.86) turfLayer = turf(xy, pal);
+    if (growth < 1.0) ground = blend(soil(xy, pal, foot), turfLayer, growth);
+    else ground = turfLayer;
+    if (paving > 0.02) ground = blend(ground, flagstones(xy, pal, turfLayer, 0.4 + 0.6 * overgrown), paving);
+    if (uTheme == 3 && w.x > 0.3) {
+      // Frozen puddles, much paler than open water because units can walk on them
+      float ice = smoothstep(0.60, 0.68, fbm(xy * 0.21 + 91.0) + ragged * 0.05) * (1.0 - foot);
+      if (ice > 0.0) {
+        vec4 sheet = cells(xy * 0.55 + 3.0);
+        vec3 iceColor = mix(vec3(0.185, 0.280, 0.350), vec3(0.350, 0.465, 0.540), smoothstep(0.25, 0.75, fbm(xy * 0.8)));
+        float veins = lineMask(sheet.x, 0.010) * smoothstep(0.35, 0.65, vnoise(xy * 0.8 + 5.0));
+        iceColor = mix(iceColor, vec3(0.62, 0.73, 0.80), veins * 0.6);
+        ground = blend(ground, Surf(iceColor, 0.30, 0.0, vec2(0.0), 0.4, vec3(0.0)), ice);
+      }
+    }
   }
 
   // --- Shore and the bed under water
@@ -412,7 +421,8 @@ void main() {
     Surf rampLayer = Surf(col, armored ? 0.50 : 0.82, armored ? 0.30 : 0.0, lean, 0.7, vec3(0.0));
     if (slope <= 0.08 && !armored) rampLayer = flagstones(xy, pal, turfLayer, 0.6);
     // Curbs only at the sides, not across the way up and down
-    float sideways = 1.0 - abs(dot(normalize(rampDir + 1e-5), dir));
+    float inward = length(rampDir);
+    float sideways = (inward > 1e-4) ? 1.0 - abs(dot(rampDir / inward, dir)) : 0.0;
     float curb = (1.0 - smoothstep(0.24, 0.30, onRamp)) * smoothstep(0.45, 0.70, sideways) * step(0.08, slope);
     vec3 curbColor = pal.trim * (0.78 + 0.34 * grain) * (1.0 - 0.55 * lineMask(onRamp - 0.27, 0.03));
     rampLayer.albedo = mix(rampLayer.albedo, curbColor, curb);

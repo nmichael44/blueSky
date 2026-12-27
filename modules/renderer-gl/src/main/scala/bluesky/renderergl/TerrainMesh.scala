@@ -115,17 +115,19 @@ object TerrainMesh:
     val isLow: Array[Boolean] = new Array[Boolean](count)
     val isWater: Array[Boolean] = new Array[Boolean](count)
     val isRamp: Array[Boolean] = new Array[Boolean](count)
-    classifyVertices(map, gw, gh, weights, isLow, isWater, isRamp)
+    val isPlateauWall: Array[Boolean] = new Array[Boolean](count)
+    classifyVertices(map, gw, gh, weights, isLow, isWater, isRamp, isPlateauWall)
 
     val rise: IArray[Float] = TerrainHeight.smoothDistance(gw, gh, isLow(_))
     val shore: IArray[Float] = TerrainHeight.smoothDistance(gw, gh, isWater(_))
     val ramp: IArray[Float] = TerrainHeight.smoothDistance(gw, gh, isRamp(_))
-    val surroundings: IArray[Float] = DistanceField.blurred(
-      heights.map(math.max(TerrainHeight.WaterLevel.toFloat, _)),
-      gw,
-      gh,
-      math.round(AoRadiusTiles * Sub).toInt,
-    )
+    val surface: Array[Float] = new Array[Float](count)
+    var i: Int = 0
+    while i < count do
+      surface(i) = math.max(TerrainHeight.WaterLevel.toFloat, heights(i))
+      i += 1
+    val surroundings: IArray[Float] =
+      DistanceField.blurred(IArray.unsafeFromArray(surface), gw, gh, math.round(AoRadiusTiles * Sub).toInt)
 
     val armored: Boolean = hasArmoredBases(theme)
     val out: Array[Float] = new Array[Float](count * FloatsPerVertex)
@@ -151,7 +153,8 @@ object TerrainMesh:
         out(o + EdgesOffset + 2) = -ramp(vi)
         out(o + EdgesOffset + 3) = base.toFloat
 
-        val raised: Boolean = weights(vi * 4 + 1) > 0.0f || weights(vi * 4 + 2) > 0.0f
+        // Includes the foot of the walls, so that armor reaches down to the ground
+        val raised: Boolean = weights(vi * 4 + 1) > 0.0f || weights(vi * 4 + 2) > 0.0f || isPlateauWall(vi)
         out(o + CoverOffset) =
           Math.clamp(1.0f - math.max(0.0f, surroundings(vi) - heights(vi)) * AoStrength, AoMin, 1.0f)
         out(o + CoverOffset + 1) = if armored && raised && base <= MainBaseRadius then 1.0f else 0.0f
@@ -171,6 +174,7 @@ object TerrainMesh:
     isLow: Array[Boolean],
     isWater: Array[Boolean],
     isRamp: Array[Boolean],
+    isPlateauWall: Array[Boolean],
   ): Unit =
     var gy: Int = 0
     while gy < gh do
@@ -205,6 +209,7 @@ object TerrainMesh:
         isLow(vi) = low || water
         isWater(vi) = water
         isRamp(vi) = ramp
+        isPlateauWall(vi) = plateauWall
         gx += 1
       gy += 1
   end classifyVertices
