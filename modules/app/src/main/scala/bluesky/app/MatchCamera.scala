@@ -9,7 +9,11 @@ import bluesky.ui.{ Camera, TerrainHeight, Viewport }
 /** Opening camera placement shared by local and networked matches. */
 object MatchCamera:
   val InitialViewport: Viewport =
-    Viewport(GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
+    Viewport(
+      GlClient.InitialWidth.toDouble,
+      GlClient.InitialHeight.toDouble,
+      GlHudRenderer.barHeightFor(GlClient.InitialHeight.toDouble),
+    )
 
   /** Places a player's opening camera over their home base, zoomed out as far as the map allows. */
   def forPlayer(scenario: Scenario, playerId: PlayerId): Camera =
