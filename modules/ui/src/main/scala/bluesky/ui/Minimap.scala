@@ -97,7 +97,7 @@ object Minimap:
     mapWidth: Int,
     mapHeight: Int,
     camera: Camera,
-    maxGroundHeight: Double = 0.0,
+    maxGroundHeight: Double,
   ): Camera =
     val (wx, wy) = screenToWorld(screenX, screenY, rect, mapWidth, mapHeight)
     camera.copy(focusX = wx, focusY = wy).clampedToMap(mapWidth, mapHeight, maxGroundHeight)

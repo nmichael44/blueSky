@@ -623,19 +623,6 @@ The test in `TerrainHeightSuite` does not notice this, because it fires an 11.5-
 **Tests to add:**
 - `InstanceBatchAndPackerSuite`: a shell fired in the fog and seen later is drawn at the same height as one that was visible all the way.
 
-## Default arguments can hide a forgotten terrain height or arc cache
-
-**Problem:** Two parameters have defaults that compile without a warning but give wrong results when a caller forgets them. All callers in the game pass them correctly today, so nothing is broken yet.
-
-- **`Minimap.jumpCameraTo(maxGroundHeight = 0.0)`:** without it, clicking the minimap cannot bring the camera far enough north on high ground, so the HUD bar can cover buildings there. This bug was already fixed once in #128.
-- **`BattlefieldPacker.pack(projectileArcs = new ProjectileArcCache())`:** without it, every frame gets an empty cache, so every shell starts its arc again on each frame.
-
-**Wanted:** Remove both defaults, so the compiler finds every caller that leaves them out, and pass the values explicitly in the tests.
-
-**Where:** `Minimap.jumpCameraTo`, `BattlefieldPacker.pack`, and their callers in `MinimapSuite` and `InstanceBatchAndPackerSuite`.
-
-**Tests to add:** None, the compiler checks it.
-
 ## Artillery Tanks get stuck for good in gaps they do not fit through
 
 **Problem:** On the maps added in #130, a tank can stop forever on an ordinary move order, because its route leads through a gap that is too narrow for it. The order never finishes, so orders queued behind it never run. Marines are not affected.
