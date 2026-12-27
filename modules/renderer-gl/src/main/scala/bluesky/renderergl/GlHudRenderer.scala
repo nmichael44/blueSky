@@ -10,10 +10,31 @@ import org.lwjgl.nanovg.NanoVG.*
 import org.lwjgl.system.MemoryUtil
 import scala.annotation.switch
 
+/** Which form of the top-bar status segment fits in the current viewport width. */
+enum TopBarStatusMode(val tag: Int) derives CanEqual:
+  case Full extends TopBarStatusMode(TopBarStatusMode.FullTag)
+  case Short extends TopBarStatusMode(TopBarStatusMode.ShortTag)
+  case Hidden extends TopBarStatusMode(TopBarStatusMode.HiddenTag)
+end TopBarStatusMode
+
+object TopBarStatusMode:
+  inline val FullTag = 0
+  inline val ShortTag = 1
+  inline val HiddenTag = 2
+end TopBarStatusMode
+
+/** Pure layout decision for optional top-bar segments so text never overlaps or runs past the right edge. */
+final case class TopBarLayout(
+  statusMode: TopBarStatusMode,
+  showNetworkBadge: Boolean,
+  showHints: Boolean,
+) derives CanEqual
+
 /** Immutable snapshot of HUD inputs rendered each frame by `GlHudRenderer`. */
 final case class HudFrameData(
   viewportWidth: Float,
   viewportHeight: Float,
+  hudBarHeight: Float,
   pixelRatio: Float,
   state: GameState,
   controlledPlayer: PlayerId,
@@ -46,6 +67,8 @@ final class GlHudRenderer private (
   colorBuf: NVGColor,
 ):
   import GlHudRenderer.*
+
+  private val textBoundsBuf: Array[Float] = new Array[Float](4)
 
   def render(data: HudFrameData): Unit =
     nvgBeginFrame(vg, data.viewportWidth, data.viewportHeight, data.pixelRatio)
@@ -96,7 +119,7 @@ final class GlHudRenderer private (
 
   private def drawSaturationBadges(data: HudFrameData): Unit =
     if data.saturationBadges.nonEmpty then
-      val topY: Float = HudBarHeight.toFloat
+      val topY: Float = data.hudBarHeight
       val vw: Float = data.viewportWidth
       val vh: Float = data.viewportHeight
       nvgSave(vg)
@@ -134,9 +157,19 @@ final class GlHudRenderer private (
       nvgRestore(vg)
   end drawSaturationBadges
 
+  private def measureText(text: String): Float =
+    nvgTextBounds(vg, 0f, 0f, text, textBoundsBuf)
+  end measureText
+
   private def drawTopBar(data: HudFrameData): Unit =
     val w: Float = data.viewportWidth
-    val h: Float = HudBarHeight.toFloat
+    val h: Float = data.hudBarHeight
+    val scale: Float = h / HudBarHeight.toFloat
+    val padX: Float = TopBarPadXPx * scale
+    val gap: Float = TopBarSegmentGapPx * scale
+    val resourceFontSize: Float = ResourceFontSizePx * scale
+    val metaFontSize: Float = MetaFontSizePx * scale
+    val hintsFontSize: Float = HintsFontSizePx * scale
 
     nvgBeginPath(vg)
     nvgRect(vg, 0f, 0f, w, h)
@@ -146,39 +179,23 @@ final class GlHudRenderer private (
     nvgBeginPath(vg)
     nvgMoveTo(vg, 0f, h)
     nvgLineTo(vg, w, h)
-    setStroke(0.28f, 0.36f, 0.47f, 0.92f, 1.5f)
+    setStroke(0.28f, 0.36f, 0.47f, 0.92f, TopBarBorderStrokePx * scale)
     nvgStroke(vg)
 
-    nvgFontSize(vg, 15.5f)
-    nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE)
-    val midY: Float = h * 0.52f
-    var cx: Float = 14f
+    val (playerTag, pr, pg, pb) = data.controlledPlayer.value match
+      case 1 => ("P1", 0.25f, 0.77f, 1.0f)
+      case 2 => ("P2", 1.0f, 0.36f, 0.36f)
+      case n => (s"P$n", 0.85f, 0.85f, 0.55f)
 
-    def drawSegment(text: String, r: Float, g: Float, b: Float): Unit =
-      setFill(r, g, b, 1.0f)
-      val nextX: Float = nvgText(vg, cx, midY, text)
-      cx = nextX + 20f
-    end drawSegment
+    val playerOpt = data.state.playerOf(data.controlledPlayer)
+    val minText: String = playerOpt.fold("")(p => s"MIN: ${p.minerals}")
+    val gasText: String = playerOpt.fold("")(p => s"GAS: ${p.gas}")
+    val supText: String = playerOpt.fold("")(p => s"SUP: ${p.supplyUsed}/${p.supplyCap}")
+    val supBlocked: Boolean = playerOpt.exists(p => p.supplyUsed >= p.supplyCap)
 
-    data.controlledPlayer.value match
-      case 1 => drawSegment("P1", 0.25f, 0.77f, 1.0f)
-      case 2 => drawSegment("P2", 1.0f, 0.36f, 0.36f)
-      case n => drawSegment(s"P$n", 0.85f, 0.85f, 0.55f)
-
-    data.state.playerOf(data.controlledPlayer).foreach: p =>
-      drawSegment(s"MIN: ${p.minerals}", 0.45f, 0.95f, 1.0f)
-      drawSegment(s"GAS: ${p.gas}", 0.47f, 1.0f, 0.66f)
-      if p.supplyUsed >= p.supplyCap then drawSegment(s"SUP: ${p.supplyUsed}/${p.supplyCap}", 1.0f, 0.45f, 0.41f)
-      else drawSegment(s"SUP: ${p.supplyUsed}/${p.supplyCap}", 1.0f, 1.0f, 1.0f)
-
-    val fogStr: String = if data.fogEnabled then "ON" else "OFF"
-    val lockStr: String = if data.cursorConfined then " [LOCK]" else ""
-    val statusLine: String =
-      s"Tick: ${data.state.tick.value}  FPS: ${data.fps}  " +
-        s"Sel: ${data.selected.size}${data.modeTag}  Fog:$fogStr$lockStr"
-    drawSegment(statusLine, 0.95f, 0.97f, 1.0f)
-
-    data.networkStatus.foreach: st =>
+    val fullStatus: String = formatFullStatus(data)
+    val shortStatus: String = formatShortStatus(data)
+    val netBadgeOpt: Option[(String, Float, Float, Float)] = data.networkStatus.map: st =>
       val effective: NetworkStatus =
         if st.tag == NetworkStatus.WaitingForTurnTag && !data.showWaitOverlay then NetworkStatus.Running
         else st
@@ -187,14 +204,76 @@ final class GlHudRenderer private (
         case NetworkStatus.WaitingForTurnTag => (1.0f, 0.78f, 0.27f)
         case NetworkStatus.DesyncedTag | NetworkStatus.DisconnectedTag => (1.0f, 0.36f, 0.36f)
         case _                               => (0.76f, 0.82f, 0.91f)
-      drawSegment(WorldPicking.formatNetBadge(effective), nr, ng, nb)
+      (WorldPicking.formatNetBadge(effective), nr, ng, nb)
 
-    val hints: String = "A+LMB:Attack  RMB:Act  F:Fog  V:VSync  L:Lock  M:Mute  F11:Full"
-    nvgFontSize(vg, 12.5f)
-    nvgTextAlign(vg, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE)
-    if w - 14f > cx + 220f then
+    nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE)
+    nvgFontSize(vg, metaFontSize)
+    val playerTagW: Double = measureText(playerTag).toDouble
+    val fullStatusW: Double = measureText(fullStatus).toDouble
+    val shortStatusW: Double = measureText(shortStatus).toDouble
+    val netBadgeW: Double = netBadgeOpt.fold(0.0)((text, _, _, _) => measureText(text).toDouble)
+
+    val requiredW: Double = playerOpt match
+      case Some(_) =>
+        nvgFontSize(vg, resourceFontSize)
+        val resW: Double =
+          measureText(minText).toDouble + gap.toDouble +
+            measureText(gasText).toDouble + gap.toDouble +
+            measureText(supText).toDouble
+        playerTagW + gap.toDouble + resW
+      case None =>
+        playerTagW
+
+    nvgFontSize(vg, hintsFontSize)
+    val hintsW: Double = measureText(TopBarHints).toDouble
+
+    val layout: TopBarLayout = planTopBarLayout(
+      viewportWidth = w.toDouble,
+      horizontalPadding = padX.toDouble,
+      segmentGap = gap.toDouble,
+      requiredWidth = requiredW,
+      fullStatusWidth = fullStatusW,
+      shortStatusWidth = shortStatusW,
+      networkBadgeWidth = netBadgeW,
+      hintsWidth = hintsW,
+    )
+
+    val midY: Float = h * TopBarMidYFactor
+    var cx: Float = padX
+
+    def drawSegment(text: String, fontSize: Float, r: Float, g: Float, b: Float): Unit =
+      nvgFontSize(vg, fontSize)
+      setFill(r, g, b, 1.0f)
+      val nextX: Float = nvgText(vg, cx, midY, text)
+      cx = nextX + gap
+    end drawSegment
+
+    drawSegment(playerTag, metaFontSize, pr, pg, pb)
+    if playerOpt.isDefined then
+      drawSegment(minText, resourceFontSize, 0.45f, 0.95f, 1.0f)
+      drawSegment(gasText, resourceFontSize, 0.47f, 1.0f, 0.66f)
+      if supBlocked then drawSegment(supText, resourceFontSize, 1.0f, 0.45f, 0.41f)
+      else drawSegment(supText, resourceFontSize, 1.0f, 1.0f, 1.0f)
+
+    (layout.statusMode.tag: @switch) match
+      case TopBarStatusMode.FullTag =>
+        drawSegment(fullStatus, metaFontSize, 0.95f, 0.97f, 1.0f)
+      case TopBarStatusMode.ShortTag =>
+        drawSegment(shortStatus, metaFontSize, 0.95f, 0.97f, 1.0f)
+      case TopBarStatusMode.HiddenTag =>
+        ()
+      case other =>
+        throw IllegalStateException(s"Unhandled TopBarStatusMode tag: $other")
+
+    if layout.showNetworkBadge then
+      netBadgeOpt.foreach: (text, nr, ng, nb) =>
+        drawSegment(text, metaFontSize, nr, ng, nb)
+
+    if layout.showHints then
+      nvgFontSize(vg, hintsFontSize)
+      nvgTextAlign(vg, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE)
       setFill(0.75f, 0.82f, 0.91f, 0.92f)
-      nvgText(vg, w - 14f, midY, hints)
+      nvgText(vg, w - padX, midY, TopBarHints)
   end drawTopBar
 
   private def drawMinimapFrameBorder(rect: MinimapRect): Unit =
@@ -480,7 +559,16 @@ final class GlHudRenderer private (
 end GlHudRenderer
 
 object GlHudRenderer:
-  inline val HudBarHeight = 40.0
+  inline val HudBarHeight = 48.0
+  inline val ReferenceWindowHeight = 1080.0
+  private inline val ResourceFontSizePx = 21.0f
+  private inline val MetaFontSizePx = 17.0f
+  private inline val HintsFontSizePx = 14.0f
+  private inline val TopBarPadXPx = 14.0f
+  private inline val TopBarSegmentGapPx = 20.0f
+  private inline val TopBarBorderStrokePx = 1.5f
+  private inline val TopBarMidYFactor = 0.52f
+  private inline val TopBarHints = "A+LMB:Attack  RMB:Act  F:Fog  V:VSync  L:Lock  M:Mute  F11:Full"
   private inline val FontName = "hud"
   private inline val ToastHeight = 28.0f
   private inline val ToastGap = 8.0f
@@ -492,6 +580,63 @@ object GlHudRenderer:
   private inline val BadgeOffsetAboveBarPx = 16.0f
   private inline val BadgeCornerRadiusPx = 4.0f
   private inline val BadgeCullMarginPx = 60.0f
+
+  /** Scale factor for top-bar geometry and text relative to 1080p, never below `1.0`. */
+  def topBarScaleFor(viewportHeight: Double): Double =
+    math.max(1.0, viewportHeight / ReferenceWindowHeight)
+  end topBarScaleFor
+
+  /** Height of the top HUD bar in screen pixels for a window of height `viewportHeight`. */
+  def barHeightFor(viewportHeight: Double): Double =
+    HudBarHeight * topBarScaleFor(viewportHeight)
+  end barHeightFor
+
+  /** Decides which optional top-bar segments fit inside `viewportWidth` without overlapping or overflowing.
+    *
+    * Always keeps the player tag and resources (`requiredWidth`). Drops hints first, then shortens the status text,
+    * then hides the status text, and only hides the network badge if it still cannot fit alongside the resources.
+    */
+  def planTopBarLayout(
+    viewportWidth: Double,
+    horizontalPadding: Double,
+    segmentGap: Double,
+    requiredWidth: Double,
+    fullStatusWidth: Double,
+    shortStatusWidth: Double,
+    networkBadgeWidth: Double,
+    hintsWidth: Double,
+  ): TopBarLayout =
+    val available: Double = viewportWidth - horizontalPadding * 2.0
+    val hasNet: Boolean = networkBadgeWidth > 0.0
+    val netSpace: Double = if hasNet then segmentGap + networkBadgeWidth else 0.0
+    val hasHints: Boolean = hintsWidth > 0.0
+    val hintsSpace: Double = if hasHints then segmentGap + hintsWidth else 0.0
+    val fullWithNet: Double = requiredWidth + segmentGap + fullStatusWidth + netSpace
+    val shortWithNet: Double = requiredWidth + segmentGap + shortStatusWidth + netSpace
+
+    if hasHints && fullWithNet + hintsSpace <= available then
+      TopBarLayout(TopBarStatusMode.Full, showNetworkBadge = hasNet, showHints = true)
+    else if fullWithNet <= available then
+      TopBarLayout(TopBarStatusMode.Full, showNetworkBadge = hasNet, showHints = false)
+    else if shortWithNet <= available then
+      TopBarLayout(TopBarStatusMode.Short, showNetworkBadge = hasNet, showHints = false)
+    else if hasNet && requiredWidth + netSpace <= available then
+      TopBarLayout(TopBarStatusMode.Hidden, showNetworkBadge = true, showHints = false)
+    else
+      TopBarLayout(TopBarStatusMode.Hidden, showNetworkBadge = false, showHints = false)
+  end planTopBarLayout
+
+  private def formatFullStatus(data: HudFrameData): String =
+    val fogStr: String = if data.fogEnabled then "ON" else "OFF"
+    val lockStr: String = if data.cursorConfined then " [LOCK]" else ""
+    s"Tick: ${data.state.tick.value}  FPS: ${data.fps}  " +
+      s"Sel: ${data.selected.size}${data.modeTag}  Fog:$fogStr$lockStr"
+  end formatFullStatus
+
+  private def formatShortStatus(data: HudFrameData): String =
+    val lockStr: String = if data.cursorConfined then " [LOCK]" else ""
+    s"FPS: ${data.fps}  Sel: ${data.selected.size}${data.modeTag}$lockStr"
+  end formatShortStatus
 
   /** End-of-match banner stroke/text colours (RGB) per `BannerTone`. */
   private val VictoryBannerRgb: (Float, Float, Float) = (0.31f, 1.0f, 0.47f)

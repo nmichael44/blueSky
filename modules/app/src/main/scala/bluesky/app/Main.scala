@@ -39,8 +39,9 @@ object Main extends IOApp:
 
   private def cameraForPlayer(scenario: Scenario, playerId: PlayerId): Camera =
     val focus: Vec2 = scenario.homeBaseFor(playerId)
+    val initialHeight: Double = GlClient.InitialHeight.toDouble
     val viewport: Viewport =
-      Viewport(GlClient.InitialWidth.toDouble, GlClient.InitialHeight.toDouble, GlHudRenderer.HudBarHeight)
+      Viewport(GlClient.InitialWidth.toDouble, initialHeight, GlHudRenderer.barHeightFor(initialHeight))
     val maxTerrainZ: Double = TerrainHeight.fromMap(scenario.rules.map).maxHeight
     Camera(focus.x.toDouble, focus.y.toDouble, Camera.DefaultDistance, viewport)
       .clampedToMap(scenario.rules.map.width, scenario.rules.map.height, maxTerrainZ)

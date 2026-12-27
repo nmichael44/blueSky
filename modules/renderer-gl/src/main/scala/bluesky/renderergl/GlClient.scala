@@ -611,6 +611,7 @@ object GlClient:
           val state: GameState = frame.current
           val alpha: Double = Interpolation.computeAlpha(System.nanoTime(), frame.tickTimeNanos, tickDurationNanos)
           val (vw, vh) = viewportSize()
+          val hudBarHeight: Double = GlHudRenderer.barHeightFor(vh)
           val mmRect: MinimapRect = Minimap.layoutFor(vw, vh, rules.map.width, rules.map.height)
           val cx: Double = cursorScreen._1
           val cy: Double = cursorScreen._2
@@ -619,7 +620,7 @@ object GlClient:
             case GLFW_PRESS =>
               (button: @switch) match
                 case GLFW_MOUSE_BUTTON_LEFT =>
-                  if cy <= GlHudRenderer.HudBarHeight then ()
+                  if cy <= hudBarHeight then ()
                   else if Minimap.containsPoint(cx, cy, mmRect) then
                     armedTargetOrder match
                       case Some(mode) if selected.nonEmpty =>
@@ -914,14 +915,15 @@ object GlClient:
             EdgeScroll.deltaTiles(cursorScreen._1, cursorScreen._2, vw, vh, cursorInsideWindow, dtSec)
           if edgeDx != 0.0 || edgeDy != 0.0 then camera = camera.panByTiles(edgeDx, edgeDy)
 
+        val hudBarHeight: Double = GlHudRenderer.barHeightFor(vh)
         camera = camera
-          .copy(viewport = Viewport(vw, vh, GlHudRenderer.HudBarHeight))
+          .copy(viewport = Viewport(vw, vh, hudBarHeight))
           .clampedToMap(rules.map.width, rules.map.height, terrainHeight.maxHeight)
 
         // Drain combat VFX, feedback toast & voice events
         val isOnScreen: Vec2 => Boolean = position =>
           val (sx, sy) = camera.worldToScreen(position.x.toDouble, position.y.toDouble, terrainHeight)
-          sx >= 0.0 && sx <= vw && sy >= GlHudRenderer.HudBarHeight && sy <= vh
+          sx >= 0.0 && sx <= vw && sy >= hudBarHeight && sy <= vh
         val (nextTracers, nextSplashes, nextToast) =
           drainVfxEvents(
             vfxEvents,
@@ -1077,6 +1079,7 @@ object GlClient:
           HudFrameData(
             viewportWidth = vw.toFloat,
             viewportHeight = vh.toFloat,
+            hudBarHeight = camera.viewport.topInsetPx.toFloat,
             pixelRatio = pixelRatio,
             state = state,
             controlledPlayer = controlledPlayer,
