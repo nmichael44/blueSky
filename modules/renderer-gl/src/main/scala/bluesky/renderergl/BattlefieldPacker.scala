@@ -31,6 +31,8 @@ object BattlefieldPacker:
   private inline val SelectionExpandTiles = 0.14f
   private inline val BarHalfHeightPx = 2.6f
   private inline val BarSpacingPx = 7.0f
+  private inline val BarBorderPx = 1.0f
+  private inline val ReferenceWindowHeightPx = 1080.0
   private inline val UnitBarWidthPerRadius = 2.1f
   private inline val BuildingBarWidthShare = 0.8f
   private inline val OrderLineThickness = 0.08f
@@ -234,6 +236,7 @@ object BattlefieldPacker:
   ): Unit =
     // Shared by all buildings; only models with a turning part (the command base's radar) react to it
     val radarYaw: Rotation = Rotation.ofAngle(timeSeconds * RadarRadPerSec)
+    val scale: Float = barScale(camera.viewport.height)
     state.entities.foreach: (rawId, base) =>
       val spec: UnitSpec = base.spec
       if !spec.isResource && spec.isBuilding && isVisibleTo(base, controlledPlayer, visionOpt) then
@@ -276,14 +279,14 @@ object BattlefieldPacker:
         val barAt: ScreenPoint = camera.project(wxD, wyD, groundZ + BodyHeight.top(base, kind))
         state.vitals.get(rawId).foreach: vitals =>
           if vitals.hp < vitals.maxHp || isSelected then
-            packBar(overlay, barAt, 0, barWidth, hpRatio(vitals), HealthColor)
+            packBar(overlay, barAt, 0, barWidth, hpRatio(vitals), HealthColor, scale)
 
-        if built < FullyBuilt then packBar(overlay, barAt, 1, barWidth, built, ConstructionColor)
+        if built < FullyBuilt then packBar(overlay, barAt, 1, barWidth, built, ConstructionColor, scale)
         else
           state.producers.get(rawId).flatMap(_.items.headOption).foreach: item =>
             val done: Float =
               if item.totalTicks > 0 then 1.0f - (item.ticksRemaining.toFloat / item.totalTicks.toFloat) else 1.0f
-            packBar(overlay, barAt, 1, barWidth, done, ProductionColor)
+            packBar(overlay, barAt, 1, barWidth, done, ProductionColor, scale)
   end packBuildings
 
   /** Draws enemy buildings in the fog of war as last seen, standing still and without bars, which would be outdated. */
@@ -600,6 +603,7 @@ object BattlefieldPacker:
     terrain: TerrainHeight,
   ): Unit =
     val state: GameState = frame.current
+    val scale: Float = barScale(camera.viewport.height)
     state.entities.foreach: (rawId, base) =>
       val spec: UnitSpec = base.spec
       if !spec.isResource && !spec.isBuilding && isVisibleTo(base, controlledPlayer, visionOpt) then
@@ -637,7 +641,7 @@ object BattlefieldPacker:
         state.vitals.get(rawId).foreach: vitals =>
           if vitals.hp < vitals.maxHp || isSelected then
             val barAt: ScreenPoint = camera.project(wxD, wyD, surfaceZ + BodyHeight.top(base, kind))
-            packBar(overlay, barAt, 0, radius * UnitBarWidthPerRadius, hpRatio(vitals), HealthColor)
+            packBar(overlay, barAt, 0, radius * UnitBarWidthPerRadius, hpRatio(vitals), HealthColor, scale)
   end packUnits
 
   private def packCargo(
@@ -760,6 +764,16 @@ object BattlefieldPacker:
     if vitals.maxHp.isPositive then vitals.hp.raw.toFloat / vitals.maxHp.raw.toFloat else 0.0f
   end hpRatio
 
+  /** Scale factor for screen-space bars relative to a 1080p window height, never below 1. */
+  private[renderergl] def barScale(viewportHeightPx: Double): Float =
+    math.max(1.0, viewportHeightPx / ReferenceWindowHeightPx).toFloat
+  end barScale
+
+  /** Distance in pixels from a bar's center line to the outer edge of its border at `viewportHeightPx`. */
+  private[renderergl] def barOuterHalfHeightPx(viewportHeightPx: Double): Float =
+    (BarHalfHeightPx + BarBorderPx) * barScale(viewportHeightPx)
+  end barOuterHalfHeightPx
+
   /** Horizontal bar in screen pixels; `row` 0 is at the anchor, later rows go below it. */
   private def packBar(
     overlay: InstanceBatch,
@@ -768,16 +782,19 @@ object BattlefieldPacker:
     widthTiles: Float,
     ratio: Float,
     color: Rgb,
+    scale: Float,
   ): Unit =
     val clamped: Float = Math.clamp(ratio, 0.0f, 1.0f)
+    val halfHeight: Float = BarHalfHeightPx * scale
+    val border: Float = BarBorderPx * scale
     val cx: Float = anchor.x.toFloat
-    val cy: Float = anchor.y.toFloat + row * BarSpacingPx
+    val cy: Float = anchor.y.toFloat + row * BarSpacingPx * scale
     val hw: Float = widthTiles * anchor.pixelsPerTile.toFloat * 0.5f
     overlay.push(
       cx,
       cy,
-      hw + 1.0f,
-      BarHalfHeightPx + 1.0f,
+      hw + border,
+      halfHeight + border,
       0.05f,
       0.06f,
       0.08f,
@@ -792,7 +809,7 @@ object BattlefieldPacker:
         cx - hw * (1.0f - clamped),
         cy,
         hw * clamped,
-        BarHalfHeightPx,
+        halfHeight,
         color.r,
         color.g,
         color.b,
