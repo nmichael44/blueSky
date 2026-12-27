@@ -680,3 +680,26 @@ Measured with a single unit in simulation:
 
 **Tests to add:**
 - `MovementSuite`: the four tanks above all finish their order, and so does a group of tanks ordered into a corner of a small test map. A unit that only passes an idle unit on its way does not finish early.
+
+## Players cannot attack their own units or buildings
+
+**Problem:** There is no way to order an attack on something you own. Pressing `A` and clicking an own unit or building gives an attack-move to that spot instead, so the units walk there and nobody shoots. In SC2 the same clicks attack the target. Players use this to destroy a building that blocks their way, to deny a unit to the enemy, or to get rid of units they no longer want.
+
+**Cause:** Both the client and the simulation only accept enemies as targets:
+
+- **Client:** after `A`, `GlClient` looks for a target with `WorldPicking.findEnemyAtScreen` (`findEnemyAt` on the minimap). Both use `visibleEnemies`, which skips everything the player owns, so `issueArmedTargetOrder` falls back to `UnitOrder.AttackMove`.
+- **Simulation:** `CombatPhase.resolveTarget` drops the target of a `UnitOrder.Attack` when `isHostileLivingTarget` sees that it has the same owner. `MovementPhase` does not check the owner, so with only the client fixed, units would walk up to the target and stand there without shooting.
+
+**Wanted:**
+
+- `A` + click on an own unit or building attacks it until it is destroyed or the player gives another order. When an enemy and an own unit are both under the cursor, the enemy is chosen.
+- A right-click on an own unit or building keeps doing what it does today, so nobody attacks their own army by accident.
+- Units never pick own targets by themselves: attack-move, patrol, hold position and idle units still only look for enemies.
+- A unit never attacks itself. When the clicked unit is part of the selection, only the others attack it.
+- Minerals and geysers still cannot be attacked.
+
+**Where:** `WorldPicking` (a picker for attack targets that includes own entities), the `A` + click handling and `issueArmedTargetOrder` in `GlClient`, `CombatPhase.resolveTarget` (only the `AttackTag` case; the attack-move and patrol case uses the same check and must stay as it is), and `Simulation` for refusing an order to attack oneself.
+
+**Tests to add:**
+- `CombatAndVisionSuite`: a unit ordered to attack an own unit or building destroys it. Without that order, own units next to each other never shoot at each other, also on attack-move, patrol and hold position. An order to attack oneself does nothing.
+- `WorldPickingSuite`: the new picker finds own units and buildings, prefers enemies, and ignores resources.
