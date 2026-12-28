@@ -5,6 +5,7 @@ import bluesky.core.model.*
 import bluesky.core.scenario.StandardUnits
 import bluesky.core.world.{ Footprint, StaticMap, Tile }
 import munit.FunSuite
+import scala.collection.immutable.IntMap
 
 final class MovementSuite extends FunSuite:
 
@@ -918,4 +919,323 @@ final class MovementSuite extends FunSuite:
       s"Idle unit was not pushed out of depot footprint: $pos",
     )
 
+  /** Spawns tanks of `StandardUnits` and gives them all the same order on the next tick. */
+  private def orderTanks(start: GameState, rules: GameRules, spots: Vector[Vec2], order: UnitOrder): GameState =
+    val spawns: Vector[PlayerCommand] =
+      spots.map(at => PlayerCommand(start.tick, player1, CommandPayload.SpawnUnit(UnitKinds.ArtilleryTank, at)))
+    val (spawned, _) = Simulation.step(start, spawns, rules)
+    val tanks: Vector[EntityId] = tankIds(spawned)
+    val command: PlayerCommand =
+      PlayerCommand(spawned.tick, player1, CommandPayload.IssueOrder(tanks, order, queued = false))
+    Simulation.step(spawned, Vector(command), rules)._1
+  end orderTanks
+
+  private def tankIds(state: GameState): Vector[EntityId] =
+    state.entities.iterator
+      .collect { case (rawId, base) if base.kind == UnitKinds.ArtilleryTank => EntityId(rawId) }
+      .toVector
+  end tankIds
+
+  private def idleCount(state: GameState, ids: Vector[EntityId]): Int =
+    ids.count(id => state.orders.get(id.value).forall(_.isEmpty))
+  end idleCount
+
+  /** Steps until at least `count` of `ids` have no order left, for at most `maxTicks`. */
+  private def runUntilIdle(
+    start: GameState,
+    rules: GameRules,
+    ids: Vector[EntityId],
+    count: Int,
+    maxTicks: Int,
+  ): GameState =
+    var current: GameState = start
+    var ticks: Int = 0
+    while idleCount(current, ids) < count do
+      assert(ticks < maxTicks, s"Only ${idleCount(current, ids)} of $count units have arrived after $maxTicks ticks")
+      current = Simulation.step(current, Vector.empty, rules)._1
+      ticks += 1
+    current
+  end runUntilIdle
+
+  private val openTankRules: GameRules =
+    GameRules.fromSpecs(StandardUnits.Specs, StaticMap.fromBuilder(50, 40)((_, _) => Tile.Open))
+
+  // Three columns of four tanks that do not touch each other
+  private val tankBlock: Vector[Vec2] =
+    Vector.tabulate(12): i =>
+      Vec2(Fixed.fromRatio(20L + (i / 4) * 17L, 10L), Fixed.fromRatio(170L + (i % 4) * 17L, 10L))
+
+  test("a group of tanks sent to one spot comes to rest soon after the first one gets there"):
+    val target: Vec2 = Vec2.fromInts(20, 20)
+    for order <- Vector(UnitOrder.MoveTo(target), UnitOrder.AttackMove(target)) do
+      val start: GameState = orderTanks(freshState, openTankRules, tankBlock, order)
+      val tanks: Vector[EntityId] = tankIds(start)
+      val firstArrived: GameState = runUntilIdle(start, openTankRules, tanks, 1, 200)
+      val allArrived: GameState = runUntilIdle(firstArrived, openTankRules, tanks, tanks.size, 10)
+      val (settled, _) = Simulation.runScript(allArrived, openTankRules, Map.empty, 60L)
+      val (later, _) = Simulation.runScript(settled, openTankRules, Map.empty, 20L)
+
+      tanks.foreach: id =>
+        val at: Vec2 = settled.entityOf(id).get.transform.position
+        assert(at.distanceTo(target) <= Fixed.fromInt(7), s"$order: $id stayed behind at $at")
+        val drift: Fixed = later.entityOf(id).get.transform.position.distanceTo(at)
+        assert(drift <= Fixed.fromRatio(1L, 10L), s"$order: $id is still moving, by $drift in 20 ticks")
+
+  test("tanks sent to a spot too close to the edge of the map finish their order, alone and as a group"):
+    val corner: Vec2 = Vec2(Fixed.fromRatio(499L, 10L), Fixed.fromRatio(399L, 10L))
+    for spots <- Vector(tankBlock.take(1), tankBlock) do
+      val start: GameState = orderTanks(freshState, openTankRules, spots, UnitOrder.MoveTo(corner))
+      runUntilIdle(start, openTankRules, tankIds(start), spots.size, 500)
+
+  test("four tanks sent to the rim of the main base all finish their order"):
+    val atollRules: GameRules = bluesky.core.scenario.EmeraldAtoll.rules
+    val atoll: GameState = bluesky.core.scenario.EmeraldAtoll.buildInitialState(0L)
+    val spots: Vector[Vec2] = Vector.tabulate(4)(i => Vec2.fromInts(22 + i, 24))
+    val start: GameState = orderTanks(atoll, atollRules, spots, UnitOrder.MoveTo(Vec2.fromInts(37, 10)))
+    runUntilIdle(start, atollRules, tankIds(start), spots.size, 400)
+
+  test("tanks sent to where another one holds its position stop around it"):
+    val target: Vec2 = Vec2.fromInts(20, 20)
+    val holder: EntityId = EntityId.First
+
+    val spawnHolder: PlayerCommand =
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(UnitKinds.ArtilleryTank, target))
+    val (holding, _) = Simulation.step(freshState, Vector(spawnHolder), openTankRules)
+    val moving: GameState = orderTanks(holding, openTankRules, tankBlock.take(4), UnitOrder.MoveTo(target))
+    val hold: PlayerCommand = PlayerCommand(
+      moving.tick,
+      player1,
+      CommandPayload.IssueOrder(Vector(holder), UnitOrder.HoldPosition, queued = false),
+    )
+    val (start, _) = Simulation.step(moving, Vector(hold), openTankRules)
+    val others: Vector[EntityId] = tankIds(start).filterNot(_ == holder)
+    val arrived: GameState = runUntilIdle(start, openTankRules, others, others.size, 200)
+    assertEquals(arrived.entityOf(holder).get.transform.position, target)
+
+  test("a unit that only passes parked units on its way does not finish early"):
+    val target: Vec2 = Vec2.fromInts(20, 20)
+    // The first tank gets the order. The others are parked right in its way, the last one just short of the target.
+    val spots: Vector[Vec2] = Vector(4, 10, 12, 18).map(x => Vec2.fromInts(x, 20))
+    val spawns: Vector[PlayerCommand] =
+      spots.map(at => PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(UnitKinds.ArtilleryTank, at)))
+    val (spawned, _) = Simulation.step(freshState, spawns, openTankRules)
+    val mover: Vector[EntityId] = Vector(EntityId.First)
+    val move: PlayerCommand =
+      PlayerCommand(spawned.tick, player1, CommandPayload.IssueOrder(mover, UnitOrder.MoveTo(target), queued = false))
+    val (start, _) = Simulation.step(spawned, Vector(move), openTankRules)
+    val arrived: GameState = runUntilIdle(start, openTankRules, mover, 1, 400)
+    val at: Vec2 = arrived.entityOf(EntityId.First).get.transform.position
+    assert(at.distanceTo(target) <= Fixed.Half, s"Stopped early at $at")
+
+  private val gapMap: StaticMap =
+    StaticMap.fromBuilder(50, 40)((x, y) => if (x == 25 || x == 26) && (y < 18 || y > 21) then Tile.Wall else Tile.Open)
+  private val gapRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs, gapMap)
+
+  // Close enough to each other to fill the gap in `gapMap`
+  private val gapGuards: Vector[Vec2] =
+    Vector.tabulate(5)(i => Vec2(Fixed.fromRatio(51L, 2L), Fixed.fromRatio(184L + i * 8L, 10L)))
+
+  // 6 x 6 marines that touch each other, around (20, 20.5)
+  private val marineBlock: Vector[Vec2] = Vector.tabulate(36): i =>
+    Vec2(Fixed.fromRatio(180L + (i % 6) * 8L, 10L), Fixed.fromRatio(185L + (i / 6) * 8L, 10L))
+
+  /** Spawns parked marines and `movers`, and sends the movers to `target`. Returns the ids of both groups. */
+  private def sendPast(
+    rules: GameRules,
+    marines: Vector[Vec2],
+    isHolding: Boolean,
+    movers: Vector[(UnitKindId, Vec2)],
+    target: Vec2,
+  ): (GameState, Vector[EntityId], Vector[EntityId]) =
+    val spawns: Vector[PlayerCommand] = (marines.map(UnitKinds.Marine -> _) ++ movers).map: (kind, at) =>
+      PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(kind, at))
+    val (spawned, _) = Simulation.step(freshState, spawns, rules)
+    val (parked, moving) = spawned.entities.keysIterator.map(EntityId(_)).toVector.splitAt(marines.size)
+    val move: CommandPayload = CommandPayload.IssueOrder(moving, UnitOrder.MoveTo(target), queued = false)
+    val hold: CommandPayload = CommandPayload.IssueOrder(parked, UnitOrder.HoldPosition, queued = false)
+    val orders: Vector[PlayerCommand] =
+      (if isHolding then Vector(hold, move) else Vector(move)).map(PlayerCommand(spawned.tick, player1, _))
+    (Simulation.step(spawned, orders, rules)._1, parked, moving)
+  end sendPast
+
+  /** Puts a mineral patch at `mineral` and sends `worker` there. */
+  private def sendToHarvest(state: GameState, rules: GameRules, worker: EntityId, mineral: Vec2): GameState =
+    val spawn: CommandPayload = CommandPayload.SpawnResourceNode(ResourceKind.Minerals, mineral, 500)
+    val (withMineral, _) = Simulation.step(state, Vector(PlayerCommand(state.tick, player1, spawn)), rules)
+    val mineralId: EntityId = EntityId(withMineral.resources.keysIterator.next())
+    val gather: CommandPayload =
+      CommandPayload.IssueOrder(Vector(worker), UnitOrder.Gather(mineralId), queued = false)
+    Simulation.step(withMineral, Vector(PlayerCommand(withMineral.tick, player1, gather)), rules)._1
+  end sendToHarvest
+
+  private def positionOf(state: GameState, id: EntityId): Vec2 = state.entityOf(id).get.transform.position
+
+  /** Steps until all `moving` units have no order left. Asserts that they never overlap the `holding` units, and that
+    * these stay where they are.
+    */
+  private def runPastHolding(
+    start: GameState,
+    rules: GameRules,
+    holding: Vector[EntityId],
+    moving: Vector[EntityId],
+    maxTicks: Int,
+  ): GameState =
+    var current: GameState = start
+    var ticks: Int = 0
+    while idleCount(current, moving) < moving.size do
+      assert(ticks < maxTicks, s"${moving.size - idleCount(current, moving)} units are still on their way")
+      current = Simulation.step(current, Vector.empty, rules)._1
+      ticks += 1
+      for
+        holder <- holding
+        mover <- moving
+      do
+        val gap: Fixed = positionOf(current, mover).distanceTo(positionOf(current, holder))
+        val minGap: Fixed =
+          current.entityOf(mover).get.transform.radius + current.entityOf(holder).get.transform.radius
+        assert(gap >= minGap - Fixed.fromRatio(1L, 100L), s"$mover overlaps $holder on tick ${current.tick.value}")
+    holding.foreach(id => assertEquals(positionOf(current, id), positionOf(start, id)))
+    current
+  end runPastHolding
+
+  test("a tank keeps its course through its own parked marines, which make way for it"):
+    val startAt: Vec2 = Vec2(Fixed.fromInt(8), Fixed.fromRatio(41L, 2L))
+    val target: Vec2 = Vec2(Fixed.fromRatio(65L, 2L), startAt.y)
+    val (start, marines, tank) =
+      sendPast(openTankRules, marineBlock, isHolding = false, Vector(UnitKinds.ArtilleryTank -> startAt), target)
+    var current: GameState = start
+    var ticks: Int = 0
+    // 24.5 tiles at 0.15 tiles per tick take 164 ticks.
+    while idleCount(current, tank) == 0 do
+      assert(ticks < 175, "The tank is held up")
+      val at: Vec2 = positionOf(current, tank.head)
+      assert((at.y - startAt.y).abs <= Fixed.fromRatio(1L, 10L), s"The tank is pushed off course to $at")
+      marines.foreach: id =>
+        val distance: Fixed = positionOf(current, id).distanceTo(at)
+        assert(distance >= Fixed.fromRatio(3L, 4L), s"$id does not make way: $distance")
+      current = Simulation.step(current, Vector.empty, openTankRules)._1
+      ticks += 1
+    marines.foreach: id =>
+      val moved: Fixed = positionOf(current, id).distanceTo(positionOf(start, id))
+      assert(moved <= Fixed.fromInt(2), s"$id was moved by $moved")
+
+  test("units walk around units that hold their position"):
+    val target: Vec2 = Vec2(Fixed.fromRatio(65L, 2L), Fixed.fromRatio(41L, 2L))
+    val at: Vec2 = Vec2(Fixed.fromInt(8), target.y)
+    for kind <- Vector(UnitKinds.ArtilleryTank, UnitKinds.Marine) do
+      val (start, holding, moving) = sendPast(openTankRules, marineBlock, isHolding = true, Vector(kind -> at), target)
+      val arrived: GameState = runPastHolding(start, openTankRules, holding, moving, 250)
+      assert(positionOf(arrived, moving.head).distanceTo(target) <= Fixed.Half, s"$kind did not arrive")
+
+  test("a marine fits through a loose line of units that hold their position, a tank walks around it"):
+    val target: Vec2 = Vec2(Fixed.fromRatio(65L, 2L), Fixed.fromRatio(41L, 2L))
+    val at: Vec2 = Vec2(Fixed.fromInt(8), target.y)
+    val line: Vector[Vec2] =
+      Vector.tabulate(8)(i => Vec2(target.x - Fixed.fromInt(12), Fixed.fromRatio(25L + 4L * i, 2L)))
+    for (kind, isGoingAround) <- Vector(UnitKinds.Marine -> false, UnitKinds.ArtilleryTank -> true) do
+      val (start, holding, moving) = sendPast(openTankRules, line, isHolding = true, Vector(kind -> at), target)
+      val atLine: GameState =
+        Iterator
+          .iterate(start)(Simulation.step(_, Vector.empty, openTankRules)._1)
+          .take(300)
+          .find(state => positionOf(state, moving.head).x >= line.head.x)
+          .getOrElse(fail(s"$kind does not get past the line"))
+      val y: Fixed = positionOf(atLine, moving.head).y
+      assertEquals(y < line.head.y || y > line.last.y, isGoingAround, s"$kind passes the line at $y")
+      val arrived: GameState = runPastHolding(start, openTankRules, holding, moving, 300)
+      assert(positionOf(arrived, moving.head).distanceTo(target) <= Fixed.Half, s"$kind did not arrive")
+
+  test("units stop in front of units that hold their position when there is no way around them"):
+    val target: Vec2 = Vec2(Fixed.fromInt(35), Fixed.fromRatio(41L, 2L))
+    for (kind, count) <- Vector(UnitKinds.ArtilleryTank -> 1, UnitKinds.ArtilleryTank -> 6, UnitKinds.Marine -> 12) do
+      val movers: Vector[(UnitKindId, Vec2)] = Vector.tabulate(count): i =>
+        kind -> Vec2(Fixed.fromRatio(150L - (i / 3) * 17L, 10L), Fixed.fromRatio(183L + (i % 3) * 17L, 10L))
+      val (start, holding, moving) = sendPast(gapRules, gapGuards, isHolding = true, movers, target)
+      val stopped: GameState = runPastHolding(start, gapRules, holding, moving, 200)
+      val (settled, _) = Simulation.runScript(stopped, gapRules, Map.empty, 60L)
+      val (later, _) = Simulation.runScript(settled, gapRules, Map.empty, 20L)
+      moving.foreach: id =>
+        val x: Fixed = positionOf(settled, id).x
+        assert(x > Fixed.fromInt(17) && x < gapGuards.head.x, s"$count x $kind: $id stopped at $x")
+        val drift: Fixed = positionOf(later, id).distanceTo(positionOf(settled, id))
+        assert(drift <= Fixed.fromRatio(1L, 10L), s"$count x $kind: $id is still moving, by $drift in 20 ticks")
+
+  test("a tank shut in by units that hold their position walks up to them before it gives up"):
+    val center: Vec2 = Vec2(Fixed.fromInt(20), Fixed.fromRatio(41L, 2L))
+    // A square of 7 x 7 marines that touch each other, without those inside. The tank has 1.275 tiles to each side.
+    val fence: Vector[Vec2] =
+      for
+        x <- Vector.range(-3, 4)
+        y <- Vector.range(-3, 4)
+        if x.abs == 3 || y.abs == 3
+      yield center + Vec2(Fixed.fromRatio(x * 8L, 10L), Fixed.fromRatio(y * 8L, 10L))
+    for
+      direction <- Vector(Vec2.UnitX, -Vec2.UnitX, Vec2.UnitY, -Vec2.UnitY)
+      // From the middle, and from the side opposite to its target
+      startAt <- Vector(center, center - direction * Fixed.fromRatio(6L, 5L))
+    do
+      val target: Vec2 = center + direction * Fixed.fromInt(10)
+      val (start, holding, moving) =
+        sendPast(openTankRules, fence, isHolding = true, Vector(UnitKinds.ArtilleryTank -> startAt), target)
+      val (underway, _) = Simulation.runScript(start, openTankRules, Map.empty, 9L)
+      assertEquals(idleCount(underway, moving), 0, s"The tank gives up at once on its way to $target")
+      val stopped: GameState = runPastHolding(start, openTankRules, holding, moving, 60)
+      val offset: Vec2 = positionOf(stopped, moving.head) - center
+      assert(offset.dot(direction) >= Fixed.One, s"The tank stops at $offset on its way to $target")
+
+  test("units sent to where another one holds its position still walk around all others that do"):
+    val target: Vec2 = Vec2(Fixed.fromRatio(77L, 2L), Fixed.fromRatio(41L, 2L))
+    val at: Vec2 = Vec2(Fixed.fromInt(14), target.y)
+    // A short line across the way, and one unit on the target
+    val holders: Vector[Vec2] = gapGuards.map(_ + Vec2.UnitX) :+ target
+    for kind <- Vector(UnitKinds.ArtilleryTank, UnitKinds.Marine) do
+      val (start, holding, moving) = sendPast(openTankRules, holders, isHolding = true, Vector(kind -> at), target)
+      val stopped: GameState = runPastHolding(start, openTankRules, holding, moving, 250)
+      val distance: Fixed = positionOf(stopped, moving.head).distanceTo(target)
+      assert(distance <= Fixed.fromInt(2), s"$kind stops $distance tiles from its target")
+
+  test("the routes around holding units are forgotten once nobody holds their position any more"):
+    val target: Vec2 = Vec2(Fixed.fromRatio(65L, 2L), Fixed.fromRatio(41L, 2L))
+    val at: Vec2 = Vec2(Fixed.fromInt(8), target.y)
+    val (start, holding, _) =
+      sendPast(openTankRules, marineBlock, isHolding = true, Vector(UnitKinds.ArtilleryTank -> at), target)
+    val stop: CommandPayload = CommandPayload.IssueOrder(holding, UnitOrder.MoveTo(at), queued = false)
+    val (released, _) = Simulation.step(start, Vector(PlayerCommand(start.tick, player1, stop)), openTankRules)
+    def cachesAround(state: GameState): Int =
+      state.flowFieldCaches.keysIterator.count(!RouteKey.fromRaw(_).isDirect)
+    end cachesAround
+    assert(cachesAround(start) > 0)
+    assertEquals(cachesAround(released), 0)
+
+  test("a harvesting worker passes through units that hold their position"):
+    val mineral: Vec2 = Vec2(Fixed.fromInt(35), Fixed.fromRatio(41L, 2L))
+    val at: Vec2 = Vec2(Fixed.fromInt(15), mineral.y)
+    val (start, holding, worker) =
+      sendPast(gapRules, gapGuards, isHolding = true, Vector(UnitKinds.Worker -> at), target = at)
+    val (gathering, _) =
+      Simulation.runScript(sendToHarvest(start, gapRules, worker.head, mineral), gapRules, Map.empty, 199L)
+    assert(positionOf(gathering, worker.head).x > Fixed.fromInt(30), "The worker is held up")
+    holding.foreach(id => assertEquals(positionOf(gathering, id), positionOf(start, id)))
+
+  test("units that hold their position do not change the way of a harvesting worker, whoever they belong to"):
+    val unarmedRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs.map(_.copy(weapon = None)), gapMap)
+    val mineral: Vec2 = Vec2.fromInts(35, 5)
+    val at: Vec2 = Vec2(Fixed.fromInt(8), Fixed.fromRatio(41L, 2L))
+    // The marine far away from the others needs routes around the holding ones, so there are some.
+    val movers: Vector[(UnitKindId, Vec2)] =
+      Vector(UnitKinds.Worker -> at, UnitKinds.Marine -> Vec2.fromInts(4, 36))
+    def wayPast(isHolding: Boolean, owner: PlayerId): Vector[Vec2] =
+      val (start, marines, moving) =
+        sendPast(unarmedRules, marineBlock, isHolding, movers, target = Vec2.fromInts(45, 36))
+      val entities: IntMap[EntityBase] = marines.foldLeft(start.entities): (acc, id) =>
+        acc.updated(id.value, acc(id.value).copy(owner = owner))
+      val sent: GameState = sendToHarvest(start.copy(entities = entities), unarmedRules, moving.head, mineral)
+      Vector
+        .iterate(sent, 300)(Simulation.step(_, Vector.empty, unarmedRules)._1)
+        .map(positionOf(_, moving.head))
+    end wayPast
+    val way: Vector[Vec2] = wayPast(isHolding = false, player1)
+    assert(way.last.distanceTo(mineral) <= Fixed.fromInt(2), s"The worker only gets to ${way.last}")
+    assertEquals(wayPast(isHolding = true, player1), way)
+    assertEquals(wayPast(isHolding = true, PlayerId(2)), way)
 end MovementSuite

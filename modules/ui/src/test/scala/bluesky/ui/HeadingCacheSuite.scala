@@ -28,7 +28,10 @@ final class HeadingCacheSuite extends FunSuite:
     assertFacing(cache.resolve(2, u2, baseState), -1.0f, 0.0f)
 
     // Velocity heading when moving north (dy = -2)
-    val movingState: GameState = baseState.copy(velocities = IntMap(1 -> Vec2.fromInts(0, -2)))
+    val movingState: GameState = baseState.copy(
+      velocities = IntMap(1 -> Vec2.fromInts(0, -2)),
+      orders = IntMap(1 -> OrderQueue(Vector(UnitOrder.MoveTo(Vec2.fromInts(4, 0))))),
+    )
     assertFacing(cache.resolve(1, u1, movingState), 0.0f, -1.0f)
 
     // Stopping preserves last heading instead of snapping back to east
@@ -46,6 +49,18 @@ final class HeadingCacheSuite extends FunSuite:
     // Pruning removes destroyed entities
     cache.prune(baseState.copy(entities = IntMap(1 -> u1)))
     assertEquals(cache.size, 1)
+
+  test("a parked unit that is pushed aside keeps facing the same way, a harvesting worker without an order turns"):
+    val cache: HeadingCache = new HeadingCache()
+    val u1: EntityBase = EntityBase(marineSpec, p1, Transform(Vec2.fromInts(4, 4), Fixed.Zero, Fixed.Half))
+    val pushed: GameState = GameState
+      .initial(1L, Vector.empty)
+      .copy(entities = IntMap(1 -> u1), velocities = IntMap(1 -> Vec2.fromInts(0, -2)))
+    assertFacing(cache.resolve(1, u1, pushed), 1.0f, 0.0f)
+    assertFacing(cache.resolve(1, u1, pushed.copy(orders = IntMap(1 -> OrderQueue.Empty))), 1.0f, 0.0f)
+
+    val harvester: HarvesterState = HarvesterState(EntityId(9), None, HarvestStage.MovingToResource, 0)
+    assertFacing(cache.resolve(1, u1, pushed.copy(harvesters = IntMap(1 -> harvester))), 0.0f, -1.0f)
 
   test("Rotation.along matches the angle of the direction"):
     val expected: Rotation = Rotation.ofAngle(math.atan2(-3.0, 4.0))

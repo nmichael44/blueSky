@@ -1,7 +1,7 @@
 package bluesky.bench
 
 import bluesky.core.model.{ GameState, ResourceKind }
-import bluesky.core.sim.{ GameEvent, MovementPhase, Simulation, StateHash }
+import bluesky.core.sim.{ GameEvent, MovementPhase, Simulation, StandingUnits, StateHash }
 import bluesky.engine.{ ParallelStepper, SequentialStepper }
 import cats.effect.IO
 import munit.CatsEffectSuite
@@ -35,7 +35,7 @@ final class StressScenarioSuite extends CatsEffectSuite:
 
     val (afterTick0, _) = Simulation.step(initial, tick0Orders, StressScenario.rules)
     assertEquals(afterTick0.harvesters.size, StressScenario.TotalWorkers)
-    val goals = MovementPhase.collectGoals(afterTick0, StressScenario.rules)
+    val goals = MovementPhase.collectGoals(afterTick0, StandingUnits.of(afterTick0), StressScenario.rules)
     assert(goals.valuesIterator.map(_.size).sum >= MinExpectedActiveGoals)
 
   test("StressScenario exercises mining, production, building construction, and combat cleanly"):

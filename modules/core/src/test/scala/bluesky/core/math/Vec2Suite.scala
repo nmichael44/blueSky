@@ -66,6 +66,22 @@ final class Vec2Suite extends ScalaCheckSuite:
     val clamped: Vec2 = v.clampLength(Fixed.fromInt(5))
     assertEquals(clamped, Vec2.fromInts(3, 4))
 
+  test("clampLength is exact for vectors as short as one step of a unit"):
+    val maxLength: Fixed = Fixed.fromRatio(3L, 20L)
+    val maxRaw: Double = maxLength.raw.toDouble
+    (1 to 200).foreach: i =>
+      val long: Vec2 = Vec2(Fixed.fromRatio(i.toLong, 100L), Fixed.fromRatio(-17L, 100L))
+      val clamped: Vec2 = long.clampLength(maxLength)
+      val lengthRaw: Double = math.hypot(clamped.x.raw.toDouble, clamped.y.raw.toDouble)
+      assert((lengthRaw - maxRaw).abs <= 2.0, s"$long is clamped to a length of $lengthRaw instead of $maxRaw")
+
+  test("clampLength handles very long and very short vectors"):
+    assertEquals(Vec2.fromInts(50000, 0).clampLength(Fixed.One), Vec2.UnitX)
+    assertEquals(Vec2.fromInts(600000, -800000).clampLength(Fixed.fromInt(5)), Vec2.fromInts(3, -4))
+    assertEquals(Vec2.fromInts(600000, 800000).clampLength(Fixed.fromInt(500000)), Vec2.fromInts(300000, 400000))
+    assertEquals(Vec2(Fixed.Epsilon, -Fixed.Epsilon).clampLength(Fixed.Zero), Vec2.Zero)
+    assertEquals(Vec2(Fixed.fromRaw(60L), Fixed.fromRaw(80L)).clampLength(Fixed.fromRaw(50L)).x, Fixed.fromRaw(30L))
+
   test("normalized handles extreme raw boundaries without overflow"):
     val boundaries: Vector[Vec2] = Vector(
       Vec2(Fixed.Epsilon, Fixed.Zero),
@@ -114,6 +130,15 @@ final class Vec2Suite extends ScalaCheckSuite:
 
   property("normalized very short vectors in all directions have length approximately 1"):
     forAll(genShortVec2.suchThat(!_.isZero))(assertUnitVector)
+
+  property("clampLength never makes a vector longer than the maximum, or turns it around"):
+    forAll(genFullRangeVec2, Gen.choose(0L, Long.MaxValue)): (v, maxRaw) =>
+      val clamped: Vec2 = v.clampLength(Fixed.fromRaw(maxRaw))
+      val lengthRaw: Double = math.hypot(clamped.x.raw.toDouble, clamped.y.raw.toDouble)
+      // Lengths are only as exact as the 30 bits that the vector is scaled to.
+      assert(lengthRaw <= maxRaw.toDouble * (1.0 + 1e-8) + 1.0, s"$v clamped to $maxRaw raw is $clamped")
+      assert(!clamped.x.isPositive || v.x.isPositive, s"x sign flipped for $v -> $clamped")
+      assert(!clamped.y.isPositive || v.y.isPositive, s"y sign flipped for $v -> $clamped")
 
   property("normalized full-range vectors have length approximately 1"):
     forAll(genFullRangeVec2.suchThat(!_.isZero))(assertUnitVector)

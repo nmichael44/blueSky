@@ -15,7 +15,7 @@ final class PathingPropertySuite extends ScalaCheckSuite:
   private inline val Runs = 40
   private inline val Attempts = 200
   private inline val StepRoundingToleranceRaw = 4L
-  private inline val RegressionStepSeed = -4202897048686762L
+  private val RegressionStepSeeds: Vector[Long] = Vector(-4202897048686762L, -8469348352563271845L)
 
   override def scalaCheckTestParameters: Test.Parameters =
     super.scalaCheckTestParameters.withMinSuccessfulTests(Runs)
@@ -223,8 +223,8 @@ final class PathingPropertySuite extends ScalaCheckSuite:
           if before.isClear(id) then assert(next.isClear(id), s"seed $seed: $id walked into something")
   end assertNoStepJumpOrWallEntry
 
-  test("seed that previously caused a pushed unit to step too far stays within maxStepPerTick"):
-    assertNoStepJumpOrWallEntry(RegressionStepSeed)
+  test("seeds that previously caused a pushed unit to step too far stay within maxStepPerTick"):
+    RegressionStepSeeds.foreach(assertNoStepJumpOrWallEntry)
 
   property("no unit ever walks into a wall or building, or jumps"):
     Prop.forAll(seeds): seed =>

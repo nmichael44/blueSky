@@ -21,6 +21,7 @@ final class FlowFieldSuite extends ScalaCheckSuite:
   private inline val MaxSteps = 60
   private inline val ExtraEntriesBeyondCap = 10
   private inline val DeterminismTicks = 25
+  private inline val HeldCost = 100000
 
   private val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
 
@@ -81,14 +82,60 @@ final class FlowFieldSuite extends ScalaCheckSuite:
         .map(tile => openMap.indexOf(tile.x, tile.y)),
     )
     val mask: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, blocked)
-    val withoutBuilding: FlowField = FlowField.computeWithMask(openMap, mask, goal, None)
-    val withBuilding: FlowField = FlowField.computeWithMask(openMap, mask, goal, Some(Footprint(goal, 1)))
-    val withSameBuilding: FlowField = FlowField.computeWithMask(openMap, mask, goal, Some(Footprint(goal, 1)))
+    val withoutBuilding: FlowField = FlowField.computeWithMask(openMap, mask, BitSet.empty, goal, None)
+    val withBuilding: FlowField =
+      FlowField.computeWithMask(openMap, mask, BitSet.empty, goal, Some(Footprint(goal, 1)))
+    val withSameBuilding: FlowField =
+      FlowField.computeWithMask(openMap, mask, BitSet.empty, goal, Some(Footprint(goal, 1)))
 
     assertNotEquals(withBuilding, withoutBuilding)
     assertNotEquals(withBuilding.hashCode(), withoutBuilding.hashCode())
     assertEquals(withBuilding, withSameBuilding)
     assertEquals(withBuilding.hashCode(), withSameBuilding.hashCode())
+
+  test("held tiles are avoided while there is a way around them, and crossed when there is none"):
+    val goal: TileCoord = TileCoord(GoalX, GoalY)
+    val start: TileCoord = TileCoord(WallColumn - 2, GapRow)
+    val gap: Int = openMap.indexOf(WallColumn, GapRow)
+    val column: BitSet = BitSet.fromSpecific((0 until GridSize).map(openMap.indexOf(WallColumn, _)))
+    val open: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, BitSet.empty)
+    val walled: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, column - gap)
+
+    // All but one tile of a column are held: the way leads through that one, as if the others were walls.
+    val around: FlowField = FlowField.computeWithMask(openMap, open, column - gap, goal, None)
+    val aroundWalls: FlowField = FlowField.computeWithMask(openMap, walled, BitSet.empty, goal, None)
+    assert(!around.isCutOff(start))
+    assertEquals(around.distanceAt(start), aroundWalls.distanceAt(start))
+
+    // The only gap in a wall is held.
+    val through: FlowField = FlowField.computeWithMask(openMap, walled, BitSet(gap), goal, None)
+    assert(through.isCutOff(start) && through.isReachable(start))
+    assert(!through.isCutOff(TileCoord(WallColumn + 1, GapRow)))
+
+    // A goal on a held tile is not cut off.
+    val onHeld: FlowField = FlowField.computeWithMask(openMap, open, BitSet(openMap.indexOf(GoalX, GoalY)), goal, None)
+    assert(!onHeld.isCutOff(start))
+
+  test("a goal in the middle of several held tiles only cuts off those behind other held tiles"):
+    val goal: TileCoord = TileCoord(GoalX, GoalY)
+    val start: TileCoord = TileCoord(WallColumn - 2, GapRow)
+    val open: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, BitSet.empty)
+    val aroundGoal: BitSet = BitSet.fromSpecific:
+      for
+        y <- GoalY - 1 to GoalY + 1
+        x <- GoalX - 1 to GoalX + 1
+      yield openMap.indexOf(x, y)
+    val field: FlowField = FlowField.computeWithMask(openMap, open, aroundGoal, goal, None)
+    assert(field.isGoalHeld)
+    assert(field.isAtHeldTile(goal))
+    assert(!field.isCutOff(start) && !field.isAtHeldTile(start))
+    val lastFree: TileCoord =
+      Iterator.iterate(start)(field.nextTileFrom(_).get).find(field.isAtHeldTile).get
+    assertEquals(math.max(math.abs(lastFree.x - GoalX), math.abs(lastFree.y - GoalY)), 2)
+
+    val column: BitSet = BitSet.fromSpecific((0 until GridSize).map(openMap.indexOf(WallColumn, _)))
+    val behindColumn: FlowField = FlowField.computeWithMask(openMap, open, aroundGoal | column, goal, None)
+    assert(behindColumn.isCutOff(start))
 
   private def tilesOf(building: Footprint): Vector[TileCoord] =
     for
@@ -101,7 +148,8 @@ final class FlowFieldSuite extends ScalaCheckSuite:
   private def fieldInto(building: Footprint, goal: TileCoord, alsoBlocked: Vector[TileCoord]): FlowField =
     val blocked: BitSet =
       BitSet.fromSpecific((tilesOf(building) ++ alsoBlocked).map(tile => openMap.indexOf(tile.x, tile.y)))
-    FlowField.computeWithMask(openMap, FlowField.buildPassabilityMask(openMap, blocked), goal, Some(building))
+    val mask: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, blocked)
+    FlowField.computeWithMask(openMap, mask, BitSet.empty, goal, Some(building))
   end fieldInto
 
   private def endOfWay(field: FlowField, start: TileCoord): TileCoord =
@@ -196,10 +244,48 @@ final class FlowFieldSuite extends ScalaCheckSuite:
             assert(ways.isEmpty, s"$tile has a way to the goal, but no direction")
       Prop.passed
 
+  property("every direction is the first step of a way that crosses as few held tiles as possible"):
+    val someTiles: Gen[List[TileCoord]] = Gen.choose(0, 40).flatMap(Gen.listOfN(_, tiles))
+    Prop.forAll(tiles, someTiles, someTiles): (goal, obstacles, holders) =>
+      val blocked: Set[TileCoord] = obstacles.toSet - goal
+      val held: Set[TileCoord] = holders.toSet
+      def indicesOf(coords: Set[TileCoord]): BitSet =
+        BitSet.fromSpecific(coords.map(tile => openMap.indexOf(tile.x, tile.y)))
+      def isFree(tile: TileCoord): Boolean = openMap.inBounds(tile) && !blocked.contains(tile)
+      def crossingCost(from: TileCoord, to: TileCoord): Int =
+        val isBetweenHeld: Boolean =
+          from.x != to.x && from.y != to.y &&
+            (held.contains(TileCoord(from.x, to.y)) || held.contains(TileCoord(to.x, from.y)))
+        (if held.contains(to) then HeldCost else 0) + (if isBetweenHeld then HeldCost else 0)
+      end crossingCost
+
+      val mask: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, indicesOf(blocked))
+      val field: FlowField = FlowField.computeWithMask(openMap, mask, indicesOf(held), goal, None)
+      assertEquals(field.distanceAt(goal), 0)
+      assertEquals(field.isGoalHeld, held.contains(goal))
+      for
+        y <- 0 until GridSize
+        x <- 0 until GridSize
+        tile = TileCoord(x, y)
+        if tile != goal && isFree(tile)
+      do
+        val ways: Vector[(TileCoord, Int)] =
+          stepsFrom(tile, isFree).collect:
+            case (next, cost) if field.isReachable(next) =>
+              (next, field.distanceAt(next) + cost + crossingCost(tile, next))
+        assertEquals(field.isReachable(tile), ways.nonEmpty, s"$tile")
+        field.nextTileFrom(tile) match
+          case Some(next) =>
+            assertEquals(field.distanceAt(tile), ways.map(_._2).min, s"$tile")
+            assert(ways.contains((next, field.distanceAt(tile))), s"$tile leads to $next, which is a detour")
+          case None =>
+            assert(ways.isEmpty, s"$tile has a way to the goal, but no direction")
+      Prop.passed
+
   test("a passability mask of another size than the map is refused"):
     val mask: IArray[Boolean] = FlowField.buildPassabilityMask(StaticMap.open(GridSize, GridSize + 1), BitSet.empty)
     intercept[IllegalArgumentException]:
-      FlowField.computeWithMask(openMap, mask, TileCoord(GoalX, GoalY), None)
+      FlowField.computeWithMask(openMap, mask, BitSet.empty, TileCoord(GoalX, GoalY), None)
 
   test("FlowFieldCache keeps its entries for the same blocked tiles and drops them for any others"):
     val goal: TileCoord = TileCoord(GoalX, GoalY)
@@ -208,13 +294,20 @@ final class FlowFieldSuite extends ScalaCheckSuite:
 
     val activeGoals: SortedVector[Int] = SortedVector.fromSorted(Vector(goalKey))
     val populated: FlowFieldCache =
-      FlowFieldCache.Empty.forBlocked(BitSet(3)).putAll(0L, Vector(field), activeGoals, openMap)
+      FlowFieldCache.Empty.forTiles(BitSet(3), BitSet.empty).putAll(0L, Vector(field), activeGoals, openMap)
 
     assertEquals(populated.get(goalKey), Some(field))
     // Equal as a set, although it is stored in more words.
-    assert(populated.forBlocked(BitSet(3, 500) - 500) eq populated)
+    assert(populated.forTiles(BitSet(3, 500) - 500, BitSet.empty) eq populated)
     Vector(BitSet.empty, BitSet(4), BitSet(3, 4)).foreach: other =>
-      assertEquals(populated.forBlocked(other), FlowFieldCache(other, IntMap.empty, IntMap.empty))
+      assertEquals(
+        populated.forTiles(other, BitSet.empty),
+        FlowFieldCache(other, BitSet.empty, IntMap.empty, IntMap.empty),
+      )
+    assertEquals(
+      populated.forTiles(BitSet(3), BitSet(4)),
+      FlowFieldCache(BitSet(3), BitSet(4), IntMap.empty, IntMap.empty),
+    )
 
     val unchanged: FlowFieldCache =
       populated.putAll(1L, Vector.empty, SortedVector.fromSorted(Vector(goalKey)), openMap)

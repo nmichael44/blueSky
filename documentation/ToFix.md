@@ -519,18 +519,51 @@ Measured with a single unit in simulation:
 - `MovementSuite`: the five orders above finish. A tank takes the longer way around when the shortest one is too narrow, while a marine still takes the shortest.
 - `ScenarioRegistrySuite`: on every map, a tank finishes a fixed set of random trips between open tiles.
 
-## Tanks ordered to the same spot at a wall or water can block each other forever
+## Units jump back and forth forever between two gaps held by enemies
 
-**Problem:** When several tanks are ordered onto a wall or water tile, some of them can keep pushing forever without finishing the order. Four tanks at (22,24) to (25,24) in the main base of Emerald Atoll, ordered to the rim tile (37,10), still had two unfinished orders after 2000 ticks. When another order was queued behind that one, all four finished. Groups of 12 and 30 marines also finished.
+**Problem:** A ground unit that can choose between two gaps, both closed by enemies on hold position, may jump back and forth between two spots on every tick, and its order never ends. It should walk up to the enemies, push against them for half a second and give up, as it does when there is only one gap.
 
-**Cause:** Since #130, an order onto a blocked tile is finished once the unit stands on a tile where its route ends (`MovementPhase.arrivedAtBlockedGoal`). On the inner side of that rim there is only one such tile, (36,11), in a corner of the wall. The first tank stops there and has no room to be pushed away, so the others cannot get onto it.
+**Seen when:** On `PathingWorld.wallMap` (a wall with a gap in the north and one in the south), four marines of player 2 hold each gap, and a unit of player 1 is sent from `West` to `East`. A marine ends up jumping between (19.50, 12.03) and (19.50, 11.83). The marine, worker, scout and tank of `PathingWorld` all do it, and are still at it after 1500 ticks. With own marines in the gaps a marine gives up normally, because a player always knows where the own units are.
 
-**Wanted:** Also finish the order when a unit cannot get any closer because units that have already arrived are in its way, for example when it touches an idle unit of the same player that stands at the end of the route.
+**Cause:** `PlayerKnowledge.heldTiles` only counts enemies that the player sees right now (`HoldingUnits.isKnownTo`). From one spot the unit sees enough of the guards to take the near gap for closed, so it turns to the other one. One step further away it loses sight of some of them, the near gap looks open again, and it turns back. `OrderQueue.blockedTicks` never counts up, because the unit is not held up by anybody.
 
-**Where:** `MovementPhase.arrivedAtBlockedGoal`, `stepToWaypoint` and `stepPatrol`.
+**Wanted:** The unit tries both gaps, and then stops and gives up.
 
-**Tests to add:**
-- `MovementSuite`: the four tanks above all finish their order, and so does a group of tanks ordered into a corner of a small test map. A unit that only passes an idle unit on its way does not finish early.
+- **Suggested:** Players remember where they last saw an enemy on hold position until they see that spot again, much like `GameState.rememberedBuildings` does for enemy buildings. The routes then avoid the remembered places too.
+- **Watch out for:** Enemies that were never seen, or that moved away unseen, must not be given away. The memory becomes part of `GameState` and `StateHash`, and both steppers have to update it in the same way.
+
+**Where:** `PlayerKnowledge.heldTiles`, `HoldingUnits.isKnownTo`, `VisionPhase`, `Reducer`, `GameState` and `StateHash`.
+
+**Tests to add (`HoldPositionSuite`):**
+- With enemies in both gaps of `wallMap`, units of every kind stop and their order ends.
+- An enemy that leaves its gap unseen is still avoided until the player sees the gap again.
+
+### How SC2 behaves, and the options (from Gemini's review)
+
+The statements about SC2 are Gemini's and have not been checked against a source.
+
+In SC2, mobile units are never part of the global pathfinder (the navmesh), not even on hold position. Only terrain, buildings (including remembered enemy buildings in the fog of war) and Force Fields are.
+
+- **Hold position is a local rule about who pushes whom.** Idle units yield and are pushed aside by moving units. Units on hold position cannot be moved, so other ground units collide with them and slide around them locally. Harvesting workers are the exception.
+- **Example, a Zealot in the wall:** If a Protoss player puts a Zealot on hold position in the ramp gap, Zerglings with a move order into the base do not turn around 8 tiles away to take a second open entrance across the map. They run up to the Zealot and press against it, or attack it on attack-move. Own units that want to get out past their own Zealot also walk right up to it.
+- **Enemy units in the fog of war are not remembered,** only enemy buildings are. As mobile units are not in the global pathfinder, units cannot jump between two gaps like this, and enemy units that come into sight and leave it again never cause new paths.
+
+This leaves three options:
+
+1. **Keep the routes around all holding units, and remember the enemy ones** (`rememberedHolding`, the suggestion above).
+   - Smarter than SC2: units find the way to a second open gap past both own and enemy units on hold position.
+   - Cost: adds `rememberedHolding` to `GameState`, `StateHash`, `FogView` and `VisionPhase`. It also has to be decided whether players remember forever or only for some time.
+2. **Routes only around own holding units. Enemy ones are only solid locally** (the middle ground).
+   - Units still find the way around their own guards to a second gap. Enemies on hold position behave as in SC2: solid through `stepAround` and `hasGivenUp`, and units on attack-move fight them anyway.
+   - Units no longer jump between two gaps, because own units never leave the player's sight. Nothing is added to `GameState`, `StateHash` or `FogView`, and enemies that enter or leave the fog never invalidate the `FlowFieldCache`.
+   - Trade-off: with a plain move order, units do not go to a distant second gap when enemies hold the first one. They walk up to the enemies and stop, as in SC2.
+3. **Like SC2: only solid locally, for all holding units,** without `heldTiles` in `FlowField`.
+   - The simplest and fastest: no `RouteKey.around`, no second pass in `FlowField`, and hold position never invalidates a cache.
+   - Trade-off: units do not find a way around large formations or to a second gap, whoever holds the first one. They only slide along the holding units, and give up if they are blocked.
+
+**Gemini's advice:** Option 1 if units should be smarter than in SC2 around enemy blockades. Option 2 for the simplicity of SC2 without a memory of units in the fog of war: it keeps the smart routes around own guards, and gets rid of both the jumping and the needless new flow fields.
+
+**Depends on the choice:** "Wanted" and "Tests to add" above describe option 1. With options 2 and 3 a unit stops at the first gap instead, and the tests in `HoldPositionSuite` that expect units to walk around enemies on hold position have to change.
 
 ## Players cannot attack their own units or buildings
 

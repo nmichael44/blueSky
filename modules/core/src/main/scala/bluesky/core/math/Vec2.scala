@@ -41,12 +41,9 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
     else if ry == 0L then
       if rx > 0L then Vec2.UnitX else Vec2.NegUnitX
     else
-      // `abs(Long.MinValue)` stays `Long.MinValue` (`2^63` unsigned), which `numberOfLeadingZeros` and `>>>` handle.
-      val absX: Long = java.lang.Math.abs(rx)
-      val absY: Long = java.lang.Math.abs(ry)
-      val shift: Int = java.lang.Long.numberOfLeadingZeros(absX | absY) - Vec2.NormalizeTargetLeadingZeros
-      val scaledAbsX: Long = if shift >= 0 then absX << shift else absX >>> -shift
-      val scaledAbsY: Long = if shift >= 0 then absY << shift else absY >>> -shift
+      val shift: Int = Vec2.scaleShift(rx, ry)
+      val scaledAbsX: Long = Vec2.scaledAbs(rx, shift)
+      val scaledAbsY: Long = Vec2.scaledAbs(ry, shift)
       val len: Long = Fixed.isqrtLong((scaledAbsX * scaledAbsX) + (scaledAbsY * scaledAbsY))
       val ux: Long = (scaledAbsX << Fixed.FractionalBits) / len
       val uy: Long = (scaledAbsY << Fixed.FractionalBits) / len
@@ -56,14 +53,27 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
       )
   end normalized
 
-  /** Clamps vector magnitude to at most `maxLength`. */
+  /** Clamps vector magnitude to at most `maxLength`, which must not be negative. Scaled like `normalized`, for the same
+    * reasons.
+    */
   def clampLength(maxLength: Fixed): Vec2 =
-    val lenSq: Fixed = lengthSquared
-    val maxSq: Fixed = maxLength * maxLength
-    if lenSq <= maxSq || lenSq.isZero then this
+    if isZero then this
     else
-      val len: Fixed = lenSq.sqrt
-      Vec2((x * maxLength) / len, (y * maxLength) / len)
+      val shift: Int = Vec2.scaleShift(x.raw, y.raw)
+      val scaledAbsX: Long = Vec2.scaledAbs(x.raw, shift)
+      val scaledAbsY: Long = Vec2.scaledAbs(y.raw, shift)
+      val len: Long = Fixed.isqrtLong((scaledAbsX * scaledAbsX) + (scaledAbsY * scaledAbsY))
+      // `len <= maxLength << shift`, without an overflow
+      val isShortEnough: Boolean =
+        if shift >= 0 then ((len - 1L) >> shift) < maxLength.raw else len <= (maxLength.raw >> -shift)
+      if isShortEnough then this
+      else
+        val clampedX: Long = Vec2.scaleBack(scaledAbsX, maxLength.raw, len)
+        val clampedY: Long = Vec2.scaleBack(scaledAbsY, maxLength.raw, len)
+        Vec2(
+          Fixed.fromRaw(if x.isNegative then -clampedX else clampedX),
+          Fixed.fromRaw(if y.isNegative then -clampedY else clampedY),
+        )
   end clampLength
 
 end Vec2
@@ -71,6 +81,8 @@ end Vec2
 object Vec2:
   // Target leading zeros for `max(|x|, |y|)` so it lies in `[2^29, 2^30)` and `x^2 + y^2 < 2^61 < Long.MaxValue`.
   private inline val NormalizeTargetLeadingZeros = 34
+  // `scaledAbs` is less than 2^30, so up to here its product with a length fits into a `Long`.
+  private inline val MaxExactLength = 1L << 33
 
   val Zero: Vec2 = Vec2(Fixed.Zero, Fixed.Zero)
   val UnitX: Vec2 = Vec2(Fixed.One, Fixed.Zero)
@@ -79,4 +91,19 @@ object Vec2:
   private val NegUnitY: Vec2 = Vec2(Fixed.Zero, Fixed.NegOne)
 
   def fromInts(x: Int, y: Int): Vec2 = Vec2(Fixed.fromInt(x), Fixed.fromInt(y))
+
+  // `abs(Long.MinValue)` stays `Long.MinValue` (`2^63` unsigned), which `numberOfLeadingZeros` and `>>>` handle.
+  private def scaleShift(rx: Long, ry: Long): Int =
+    java.lang.Long.numberOfLeadingZeros(java.lang.Math.abs(rx) | java.lang.Math.abs(ry)) - NormalizeTargetLeadingZeros
+  end scaleShift
+
+  private def scaledAbs(raw: Long, shift: Int): Long =
+    if shift >= 0 then java.lang.Math.abs(raw) << shift else java.lang.Math.abs(raw) >>> -shift
+  end scaledAbs
+
+  /** `scaled * maxLength / len` */
+  private def scaleBack(scaled: Long, maxLength: Long, len: Long): Long =
+    if maxLength <= MaxExactLength then scaled * maxLength / len
+    else (BigInt(scaled) * maxLength / len).toLong
+  end scaleBack
 end Vec2

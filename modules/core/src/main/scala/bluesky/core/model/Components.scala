@@ -102,10 +102,13 @@ final case class Projectile(
   splashRadius: Fixed,
 )
 
-final case class OrderQueue(orders: Vector[UnitOrder]):
+/** The orders of a unit. `blockedTicks` counts for how many ticks in a row units that hold their position have kept it
+  * from following the first one.
+  */
+final case class OrderQueue(orders: Vector[UnitOrder], blockedTicks: Int):
   def current: Option[UnitOrder] = orders.headOption
   def isEmpty: Boolean = orders.isEmpty
-  def enqueue(order: UnitOrder): OrderQueue = OrderQueue(orders :+ order)
+  def enqueue(order: UnitOrder): OrderQueue = copy(orders = orders :+ order)
   def replace(order: UnitOrder): OrderQueue = OrderQueue(Vector(order))
   def replaceHead(order: UnitOrder): OrderQueue =
     if orders.isEmpty then OrderQueue(Vector(order))
@@ -123,6 +126,8 @@ final case class OrderQueue(orders: Vector[UnitOrder]):
 end OrderQueue
 
 object OrderQueue:
+  def apply(orders: Vector[UnitOrder]): OrderQueue = OrderQueue(orders, blockedTicks = 0)
+
   val Empty: OrderQueue = OrderQueue(Vector.empty)
 end OrderQueue
 

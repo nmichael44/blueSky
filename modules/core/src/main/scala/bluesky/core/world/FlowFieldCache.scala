@@ -5,14 +5,16 @@ import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Pure immutable memoization cache of one player's computed `FlowField`s, keyed by packed goal tile index.
   *
-  * All entries avoid the same `blocked` tiles, so they are only valid while the player knows of exactly these
-  * (`forBlocked`). Bounded to `MaxEntries` with deterministic eviction of oldest inactive entries.
+  * All entries avoid the same `blocked` tiles, and the `held` ones where possible, so they are only valid while the
+  * player knows of exactly these (`forTiles`). Bounded to `MaxEntries` with deterministic eviction of oldest
+  * inactive entries.
   * An entry also depends on the building that covers its goal (`FlowField.building`), so callers have to check that it
   * is still the same one. Excluded from `StateHash` because every cached entry is a pure function of
-  * `(StaticMap, blocked, goal, building)`.
+  * `(StaticMap, blocked, held, goal, building)`.
   */
 final case class FlowFieldCache(
   blocked: BitSet,
+  held: BitSet,
   fields: IntMap[FlowField],
   insertedTicks: IntMap[Long],
 ) derives CanEqual:
@@ -23,12 +25,13 @@ final case class FlowFieldCache(
 
   def get(goalKey: Int): Option[FlowField] = fields.get(goalKey)
 
-  /** This cache if its entries avoid exactly the `current` tiles, otherwise an empty one for them. */
-  def forBlocked(current: BitSet): FlowFieldCache =
-    if blocked == current then this else FlowFieldCache(current, IntMap.empty, IntMap.empty)
-  end forBlocked
+  /** This cache if its entries avoid exactly these tiles, otherwise an empty one for them. */
+  def forTiles(currentBlocked: BitSet, currentHeld: BitSet): FlowFieldCache =
+    if blocked == currentBlocked && held == currentHeld then this
+    else FlowFieldCache(currentBlocked, currentHeld, IntMap.empty, IntMap.empty)
+  end forTiles
 
-  /** Stores newly computed flow fields that avoid `blocked`, dropping excess entries. */
+  /** Stores newly computed flow fields that avoid the same tiles, dropping excess entries. */
   def putAll(
     currentTick: Long,
     computed: Vector[FlowField],
@@ -44,7 +47,7 @@ final case class FlowFieldCache(
         updatedFields = updatedFields.updated(key, field)
         updatedTicks = updatedTicks.updated(key, currentTick)
 
-      if updatedFields.size <= MaxEntries then FlowFieldCache(blocked, updatedFields, updatedTicks)
+      if updatedFields.size <= MaxEntries then FlowFieldCache(blocked, held, updatedFields, updatedTicks)
       else evictExcess(updatedFields, updatedTicks, activeGoalKeys)
   end putAll
 
@@ -67,7 +70,7 @@ final case class FlowFieldCache(
       prunedFields = prunedFields - key
       prunedTicks = prunedTicks - key
 
-    FlowFieldCache(blocked, prunedFields, prunedTicks)
+    FlowFieldCache(blocked, held, prunedFields, prunedTicks)
   end evictExcess
 
 end FlowFieldCache
@@ -78,6 +81,7 @@ object FlowFieldCache:
 
   val Empty: FlowFieldCache = FlowFieldCache(
     blocked = BitSet.empty,
+    held = BitSet.empty,
     fields = IntMap.empty,
     insertedTicks = IntMap.empty,
   )

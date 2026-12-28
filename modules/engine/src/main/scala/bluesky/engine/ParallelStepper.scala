@@ -1,6 +1,6 @@
 package bluesky.engine
 
-import bluesky.core.model.{ GameRules, GameState, PlayerId }
+import bluesky.core.model.{ GameRules, GameState, PlayerId, TileCoord }
 import bluesky.core.sim.*
 import bluesky.core.util.VectorConcat
 import bluesky.core.world.FlowFieldCache
@@ -60,12 +60,13 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         (afterEcon, VectorConcat.concat(cmdEvents, cmdReduceEvents, econEvents, econReduceEvents))
       (afterEconomy, events1) = preMoveResult
 
-      routeResult <- computeRoutesParallel(afterEconomy, rules)
+      standing <- sync.delay(StandingUnits.of(afterEconomy))
+      routeResult <- computeRoutesParallel(afterEconomy, standing, rules)
       (routes, updatedCachesOpt) = routeResult
 
       entityIds: Vector[Int] = afterEconomy.entities.keysIterator.toVector
       moveShards: Vector[Vector[Int]] = entityIds.grouped(shardSize).toVector
-      moveShardResults <- runMovementShardsParallel(moveShards, afterEconomy, rules, routes)
+      moveShardResults <- runMovementShardsParallel(moveShards, afterEconomy, standing, rules, routes)
 
       afterMoveResult <- sync.delay:
         val moveDeltas: Vector[WorldDelta] = MovementPhase.mergeShards(moveShardResults)
@@ -117,10 +118,12 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
 
   private def computeRoutesParallel(
     state: GameState,
+    standing: StandingUnits,
     rules: GameRules,
   ): F[(IntMap[PlayerRoutes], Option[IntMap[FlowFieldCache]])] =
     sync.defer:
-      val plans: Vector[RoutePlan] = MovementPhase.planRoutes(MovementPhase.collectGoals(state, rules), state, rules)
+      val goals: IntMap[Vector[TileCoord]] = MovementPhase.collectGoals(state, standing, rules)
+      val plans: Vector[RoutePlan] = MovementPhase.planRoutes(goals, state, standing, rules)
       val requests: Vector[FlowFieldRequest] = MovementPhase.flowFieldRequests(plans, rules)
       if requests.size <= SingleWorkItemThreshold then
         sync.delay:
@@ -134,13 +137,14 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
   private def runMovementShardsParallel(
     shards: Vector[Vector[Int]],
     state: GameState,
+    standing: StandingUnits,
     rules: GameRules,
     routes: IntMap[PlayerRoutes],
   ): F[Vector[MovementShardResult]] =
     if shards.size <= SingleWorkItemThreshold then
-      sync.delay(shards.map(MovementPhase.runShard(_, state, rules, routes)))
+      sync.delay(shards.map(MovementPhase.runShard(_, state, standing, rules, routes)))
     else
-      shards.parTraverse(shard => sync.delay(MovementPhase.runShard(shard, state, rules, routes)))
+      shards.parTraverse(shard => sync.delay(MovementPhase.runShard(shard, state, standing, rules, routes)))
   end runMovementShardsParallel
 
   private def runCombatShardsParallel(

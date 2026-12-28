@@ -12,6 +12,8 @@ final class HeadingCache:
 
   /** Resolves and caches a unit's visual facing with strict short-circuiting:
     * active combat target -> movement velocity -> cached heading -> player spawn default.
+    *
+    * A parked unit that others push aside does not turn to where it is pushed.
     */
   def resolve(rawId: Int, base: EntityBase, state: GameState): Rotation =
     val targetBaseOpt: Option[EntityBase] =
@@ -32,8 +34,8 @@ final class HeadingCache:
         )
       case None =>
         state.velocities.get(rawId) match
-          case Some(vel) => facing(vel.x.toDouble, vel.y.toDouble, rawId, base)
-          case None      => fallbackHeading(rawId, base)
+          case Some(vel) if !isParked(rawId, state) => facing(vel.x.toDouble, vel.y.toDouble, rawId, base)
+          case _                                    => fallbackHeading(rawId, base)
 
     headings.update(rawId, heading)
     heading
@@ -43,6 +45,11 @@ final class HeadingCache:
   def prune(state: GameState): Unit =
     if headings.nonEmpty then headings.filterInPlace((id, _) => state.entities.contains(id))
   end prune
+
+  /** A harvesting worker has no order at times, but it is on its way somewhere. */
+  private def isParked(rawId: Int, state: GameState): Boolean =
+    state.orders.get(rawId).forall(_.isEmpty) && !state.harvesters.contains(rawId)
+  end isParked
 
   /** Faces along `(dx, dy)`, or keeps the previous heading when that is too short to give a direction. */
   private def facing(dx: Double, dy: Double, rawId: Int, base: EntityBase): Rotation =
