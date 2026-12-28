@@ -26,7 +26,7 @@ object StandingUnits:
     state.orders.foreachEntry: (rawId, queue) =>
       if !queue.isEmpty then
         if queue.orders.head.tag == UnitOrder.HoldPositionTag then ordered = rawId :: ordered else parked -= rawId
-    state.harvesters.keysIterator.foreach(parked -= _)
+    state.harvesters.foreachEntry((rawId, _) => parked -= rawId)
 
     val holding: BitSet =
       if ordered.isEmpty then BitSet.empty
