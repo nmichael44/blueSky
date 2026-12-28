@@ -2533,5 +2533,44 @@
       "visionGrid": 0.1115,
       "total": 2.0267
     }
+  },
+  {
+    "sha": "4b572cd6d42749d7742596bc805a4104828337e1",
+    "shortSha": "4b572cd",
+    "date": "2026-12-28T22:31:12Z",
+    "message": "fix(core): calm groups and crossing units, and solid units on hold position (#149)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 510,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-7760843201027186390",
+    "sequential": {
+      "avgMs": 2.0052,
+      "p50Ms": 1.918,
+      "p95Ms": 2.7021,
+      "p99Ms": 3.7481,
+      "maxMs": 4.4588
+    },
+    "parallel": {
+      "avgMs": 1.5984,
+      "p50Ms": 1.3324,
+      "p95Ms": 2.7757,
+      "p99Ms": 4.2114,
+      "maxMs": 5.0232
+    },
+    "phasesMs": {
+      "command": 0.031,
+      "economy": 0.0625,
+      "flowFields": 0.153,
+      "movement": 1.478,
+      "combat": 0.1181,
+      "resolution": 0.0108,
+      "spatialGrid": 0.0303,
+      "visionGrid": 0.1254,
+      "total": 2.0092
+    }
   }
 ]
