@@ -259,4 +259,57 @@ final class ParallelStepperSuite extends CatsEffectSuite:
       .traverse(battle)
       .map(discoveries => assert(discoveries.forall(_ >= 3), s"Too little was discovered: $discoveries"))
 
+  test("both steppers agree on every tick while units pass others that hold their position"):
+    val tankKind: UnitKindId = UnitKindId(2)
+    val marine: UnitSpec = rules.specOf(marineKind).get.copy(weapon = None)
+    val tank: UnitSpec = marine.copy(kind = tankKind, radius = Fixed.fromRatio(3L, 4L))
+    val passRules: GameRules = GameRules.fromSpecs(Seq(marine, tank), walledMap)
+    def commandsFor(state: GameState, random: Random): Vector[PlayerCommand] =
+      if state.tick == Tick.Zero then
+        Vector.tabulate(80): i =>
+          val (owner, left) = if i % 2 == 0 then (player1, 2) else (player2, 19)
+          val kind: UnitKindId = if i % 8 < 2 then tankKind else marineKind
+          val at: Vec2 = Vec2.fromInts(left + (i / 2) % 10, 4 + 2 * (i / 20))
+          PlayerCommand(state.tick, owner, CommandPayload.SpawnUnit(kind, at))
+      else if state.tick.value % 5L != 1L then Vector.empty
+      else
+        Vector(player1, player2).map: owner =>
+          val units: Vector[EntityId] = state.entities.iterator
+            .collect { case (id, base) if base.owner == owner => EntityId(id) }
+            .filter(_ => random.nextInt(3) == 0)
+            .toVector
+          val target: Vec2 = Vec2.fromInts(2 + random.nextInt(MapSize - 4), 2 + random.nextInt(MapSize - 4))
+          val order: UnitOrder =
+            random.nextInt(4) match
+              case 0 => UnitOrder.HoldPosition
+              case 1 => UnitOrder.Patrol(target, None)
+              case _ => UnitOrder.MoveTo(target)
+          PlayerCommand(state.tick, owner, CommandPayload.IssueOrder(units, order, queued = false))
+    end commandsFor
+
+    val stepper: ParallelStepper[IO] = ParallelStepper[IO](shardSize = TestShardSize)
+    /** On how many ticks there were routes around holding units, and units that these held up. */
+    def battle(seed: Long): IO[(Int, Int)] =
+      val random: Random = Random(seed)
+      (0 until 200)
+        .foldLeft(IO.pure((initialMatch, initialMatch, 0, 0))): (acc, _) =>
+          for
+            previous <- acc
+            (sequential, parallel, around, blocked) = previous
+            commands: Vector[PlayerCommand] = commandsFor(sequential, random)
+            (expected, expectedEvents) = Simulation.step(sequential, commands, passRules)
+            result <- stepper.step(parallel, commands, passRules)
+          yield
+            assertEquals(result._1, expected, s"seed $seed, tick ${sequential.tick.value}")
+            assertEquals(result._2, expectedEvents)
+            val hasAround: Boolean = expected.flowFieldCaches.keysIterator.exists(!RouteKey.fromRaw(_).isDirect)
+            val hasBlocked: Boolean = expected.orders.valuesIterator.exists(_.blockedTicks > 0)
+            (expected, result._1, around + (if hasAround then 1 else 0), blocked + (if hasBlocked then 1 else 0))
+        .map((_, _, around, blocked) => (around, blocked))
+    end battle
+    (1L to 3L).toVector
+      .traverse(battle)
+      .map: counts =>
+        assert(counts.forall((around, blocked) => around >= 100 && blocked >= 10), s"Too little happened: $counts")
+
 end ParallelStepperSuite
