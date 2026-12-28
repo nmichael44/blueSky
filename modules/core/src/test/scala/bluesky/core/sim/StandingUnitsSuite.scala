@@ -42,4 +42,10 @@ final class StandingUnitsSuite extends FunSuite:
     assertEquals(standing.holding, BitSet(holding.value))
     assert(standing.anyParked && standing.anyHolding)
 
+    // Others can still pass through a worker that is to hold its position after harvesting.
+    val holdLater: OrderQueue = OrderQueue(Vector(UnitOrder.HoldPosition))
+    val harvesting: GameState = state.copy(orders = state.orders.updated(worker.value, holdLater))
+    assert(harvesting.harvesters.contains(worker.value))
+    assertEquals(StandingUnits.of(harvesting), standing)
+
 end StandingUnitsSuite

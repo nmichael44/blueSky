@@ -21,6 +21,7 @@ final class FlowFieldSuite extends ScalaCheckSuite:
   private inline val MaxSteps = 60
   private inline val ExtraEntriesBeyondCap = 10
   private inline val DeterminismTicks = 25
+  private inline val HeldCost = 100000
 
   private val openMap: StaticMap = StaticMap.open(GridSize, GridSize)
 
@@ -241,6 +242,41 @@ final class FlowFieldSuite extends ScalaCheckSuite:
             assert(ways.contains((next, field.distanceAt(tile))), s"$tile leads to $next, which is a detour")
           case None =>
             assert(ways.isEmpty, s"$tile has a way to the goal, but no direction")
+      Prop.passed
+
+  property("every direction is the first step of a way that crosses as few held tiles as possible"):
+    val someTiles: Gen[List[TileCoord]] = Gen.choose(0, 40).flatMap(Gen.listOfN(_, tiles))
+    Prop.forAll(tiles, someTiles, someTiles): (goal, obstacles, holders) =>
+      val blocked: Set[TileCoord] = obstacles.toSet - goal
+      val held: Set[TileCoord] = holders.toSet
+      def indicesOf(coords: Set[TileCoord]): BitSet =
+        BitSet.fromSpecific(coords.map(tile => openMap.indexOf(tile.x, tile.y)))
+      def isFree(tile: TileCoord): Boolean = openMap.inBounds(tile) && !blocked.contains(tile)
+      def crossingCost(from: TileCoord, to: TileCoord): Int =
+        val isBetweenHeld: Boolean =
+          from.x != to.x && from.y != to.y &&
+            (held.contains(TileCoord(from.x, to.y)) || held.contains(TileCoord(to.x, from.y)))
+        (if held.contains(to) then HeldCost else 0) + (if isBetweenHeld then HeldCost else 0)
+      end crossingCost
+
+      val mask: IArray[Boolean] = FlowField.buildPassabilityMask(openMap, indicesOf(blocked))
+      val field: FlowField = FlowField.computeWithMask(openMap, mask, indicesOf(held), goal, None)
+      assertEquals(field.distanceAt(goal), 0)
+      assertEquals(field.isGoalHeld, held.contains(goal))
+      for
+        y <- 0 until GridSize
+        x <- 0 until GridSize
+        tile = TileCoord(x, y)
+        if tile != goal && isFree(tile)
+      do
+        val ways: Vector[(TileCoord, Int)] =
+          stepsFrom(tile, isFree).collect:
+            case (next, cost) if field.isReachable(next) =>
+              (next, field.distanceAt(next) + cost + crossingCost(tile, next))
+        assertEquals(field.isReachable(tile), ways.nonEmpty, s"$tile")
+        field.nextTileFrom(tile).foreach: next =>
+          assertEquals(field.distanceAt(tile), ways.map(_._2).min, s"$tile")
+          assert(ways.contains((next, field.distanceAt(tile))), s"$tile leads to $next, which is a detour")
       Prop.passed
 
   test("a passability mask of another size than the map is refused"):

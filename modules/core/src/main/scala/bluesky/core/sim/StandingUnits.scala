@@ -8,7 +8,7 @@ import scala.collection.mutable
   * this so often that it is worked out once per tick and shared by all shards.
   *
   * `parked` units have nowhere to go: they have no order, or hold their position. A worker that is harvesting has no
-  * order at times, but is not parked. `holding` are the ground units that hold their position.
+  * order at times, but is not parked. `holding` are the parked ground units that hold their position.
   */
 final case class StandingUnits(parked: BitSet, holding: BitSet) derives CanEqual:
   val anyParked: Boolean = parked.nonEmpty
@@ -17,19 +17,24 @@ end StandingUnits
 
 object StandingUnits:
   def of(state: GameState): StandingUnits =
-    val busy: mutable.BitSet = mutable.BitSet.empty
-    val ordered: mutable.BitSet = mutable.BitSet.empty
-    state.orders.foreach: (rawId, queue) =>
+    val idCount: Int = if state.entities.isEmpty then 0 else state.entities.lastKey + 1
+    val parked: mutable.BitSet = new mutable.BitSet(idCount)
+    // `foreachEntry` needs no tuple for each entry, unlike `foreach`.
+    state.entities.foreachEntry: (rawId, base) =>
+      if base.spec.moveSpeed.isPositive then parked += rawId
+    var ordered: List[Int] = Nil
+    state.orders.foreachEntry: (rawId, queue) =>
       if !queue.isEmpty then
-        if queue.orders.head.tag == UnitOrder.HoldPositionTag then ordered += rawId else busy += rawId
-    state.harvesters.keysIterator.foreach(busy += _)
+        if queue.orders.head.tag == UnitOrder.HoldPositionTag then ordered = rawId :: ordered else parked -= rawId
+    state.harvesters.keysIterator.foreach(parked -= _)
 
-    val parked: mutable.BitSet = mutable.BitSet.empty
-    val holding: mutable.BitSet = mutable.BitSet.empty
-    state.entities.foreach: (rawId, base) =>
-      if base.spec.moveSpeed.isPositive then
-        if !busy.contains(rawId) then parked += rawId
-        if ordered.contains(rawId) && base.spec.layer == MovementLayer.Ground then holding += rawId
-    StandingUnits(BitSet.fromBitMaskNoCopy(parked.toBitMask), BitSet.fromBitMaskNoCopy(holding.toBitMask))
+    val holding: BitSet =
+      if ordered.isEmpty then BitSet.empty
+      else BitSet.fromSpecific(ordered.iterator.filter(rawId => parked.contains(rawId) && isGround(state, rawId)))
+    StandingUnits(BitSet.fromBitMaskNoCopy(parked.toBitMask), holding)
   end of
+
+  private def isGround(state: GameState, rawId: Int): Boolean =
+    state.entities.get(rawId).exists(_.spec.layer == MovementLayer.Ground)
+  end isGround
 end StandingUnits

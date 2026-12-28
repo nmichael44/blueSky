@@ -453,6 +453,7 @@ object MovementPhase:
         hasGivenUp(rawId, base, target, toTargetDistSq, queue)
       then
         orderUpdates += (rawId -> queue.pop)
+        // Not `clearVelocity`: a unit that gives up may just have got a velocity from its last step.
         velocityUpdates += (rawId -> Vec2.Zero)
     end stepToWaypoint
 
