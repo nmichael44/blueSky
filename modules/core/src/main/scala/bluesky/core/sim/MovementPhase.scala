@@ -143,7 +143,8 @@ object MovementPhase:
           if isMovingGround then
             val tile: TileCoord = rules.map.worldToTile(target)
             goals.getOrElseUpdate(RouteKey.direct(base.owner).raw, mutable.HashSet.empty) += tile
-            if standing.anyHolding then goals.getOrElseUpdate(keyAround(base).raw, mutable.HashSet.empty) += tile
+            if standing.anyHolding && !isHarvesting(rawId, base, state) then
+              goals.getOrElseUpdate(keyAround(base).raw, mutable.HashSet.empty) += tile
 
     IntMap.from(goals.view.mapValues(_.toVector.sortBy(c => (c.y, c.x))))
   end collectGoals
@@ -152,6 +153,11 @@ object MovementPhase:
   private def keyAround(base: EntityBase): RouteKey =
     RouteKey.around(base.owner, isWide = base.transform.radius > Fixed.Half)
   end keyAround
+
+  /** Like in SC2, harvesting workers pass through units that hold their position, so they take the direct way. */
+  private def isHarvesting(rawId: Int, base: EntityBase, state: GameState): Boolean =
+    base.spec.isWorker && state.harvesters.contains(rawId)
+  end isHarvesting
 
   /** Looks up each player's goals among the cached flow fields that avoid exactly the tiles the player knows of, and
     * lead to the building that the player knows of at the goal. Each player's `goals` must be in-bounds tiles sorted
@@ -337,7 +343,7 @@ object MovementPhase:
                     case Some(site) if ConstructionPhase.isInReach(base, site) =>
                       workAlongWalls(rawId, base, site)
                     case Some(site) =>
-                      siteWaypoint(base, site) match
+                      siteWaypoint(rawId, base, site) match
                         case Some(target) =>
                           moveToward(rawId, base, target, base.transform.position.distanceSquaredTo(target))
                         case None =>
@@ -352,24 +358,22 @@ object MovementPhase:
         case _ => ()
     end stepEntity
 
-    /** The routes of a unit around those that hold their position, as far as its player knows of any. */
-    private def routesOf(base: EntityBase): Option[PlayerRoutes] =
-      aroundRoutesOf(base).orElse(directRoutesOf(base))
+    /** The routes of a unit around those that can stop it, as far as its player knows of any. */
+    private def routesOf(rawId: Int, base: EntityBase): Option[PlayerRoutes] =
+      aroundRoutesOf(rawId, base).orElse(directRoutesOf(base))
     end routesOf
 
-    private def aroundRoutesOf(base: EntityBase): Option[PlayerRoutes] =
-      if standing.anyHolding then routes.get(keyAround(base).raw) else None
+    private def aroundRoutesOf(rawId: Int, base: EntityBase): Option[PlayerRoutes] =
+      if isStoppable(rawId, base) then routes.get(keyAround(base).raw) else None
     end aroundRoutesOf
 
     private def directRoutesOf(base: EntityBase): Option[PlayerRoutes] =
       routes.get(RouteKey.direct(base.owner).raw)
     end directRoutesOf
 
-    /** The way of a ground unit to `target` around units that hold their position, if its player knows of any. */
-    private def wayAround(base: EntityBase, target: Vec2): Option[FlowField] =
-      if base.spec.layer == MovementLayer.Ground then
-        aroundRoutesOf(base).flatMap(_.fields.get(rules.map.worldToTile(target)))
-      else None
+    /** The way of a unit to `target` around those that can stop it, if its player knows of any. */
+    private def wayAround(rawId: Int, base: EntityBase, target: Vec2): Option[FlowField] =
+      aroundRoutesOf(rawId, base).flatMap(_.fields.get(rules.map.worldToTile(target)))
     end wayAround
 
     /** Whether units that hold their position have to make room before a unit can go on. */
@@ -378,16 +382,10 @@ object MovementPhase:
       field.isCutOff(tile) || field.isAtHeldTile(tile)
     end hasNoWayOn
 
-    /** Whether units that hold their position can stop this one. Like in SC2, harvesting workers pass through all
-      * others, and aircraft are never stopped.
-      */
+    /** Whether units that hold their position can stop this one. They never stop aircraft and harvesting workers. */
     private def isStoppable(rawId: Int, base: EntityBase): Boolean =
-      standing.anyHolding && base.spec.layer == MovementLayer.Ground && !isHarvesting(rawId, base)
+      standing.anyHolding && base.spec.layer == MovementLayer.Ground && !isHarvesting(rawId, base, state)
     end isStoppable
-
-    private def isHarvesting(rawId: Int, base: EntityBase): Boolean =
-      base.spec.isWorker && state.harvesters.contains(rawId)
-    end isHarvesting
 
     def result(): MovementShardResult =
       MovementShardResult(
@@ -494,7 +492,7 @@ object MovementPhase:
       */
     private def isBehindStoppedUnits(rawId: Int, base: EntityBase, target: Vec2): Boolean =
       standing.anyParked && isStoppable(rawId, base) &&
-        wayAround(base, target).exists: around =>
+        wayAround(rawId, base, target).exists: around =>
           val tile: TileCoord = rules.map.worldToTile(base.transform.position)
           val isCutOff: Boolean = around.isCutOff(tile)
           (isCutOff || around.isGoalHeld) &&
@@ -518,9 +516,9 @@ object MovementPhase:
         val goalTile: TileCoord = rules.map.worldToTile(target)
         val isGround: Boolean = base.spec.layer == MovementLayer.Ground
         // `EconomyPhase` decides when a harvesting worker has arrived.
-        val isAtWork: Boolean = isHarvesting(rawId, base)
+        val isAtWork: Boolean = isHarvesting(rawId, base, state)
         if isGround && !rules.map.isWalkable(goalTile) then
-          routesOf(base)
+          routesOf(rawId, base)
             .flatMap(_.fields.get(goalTile))
             .exists: field =>
               val tile: TileCoord = rules.map.worldToTile(base.transform.position)
@@ -536,7 +534,7 @@ object MovementPhase:
           val isNear: Boolean = toTargetDistSq <= (radius + maxSlack).squared
           // Most units are still far away from a target that nobody is at. This is cheaper than looking for room there.
           (isNear || parkedCrowds.isCovered(base.owner, base.spec.layer, target, maxSlack)) && {
-            val slack: Fixed = if fitsAt(base, target) then Fixed.Zero else maxSlack
+            val slack: Fixed = if fitsAt(rawId, base, target) then Fixed.Zero else maxSlack
             (isNear && !slack.isZero) ||
             parkedCrowds.isCovered(base.owner, base.spec.layer, target, slack) &&
             parkedCrowds.hasJoined(rawId, base, target, toTargetDistSq): member =>
@@ -545,11 +543,11 @@ object MovementPhase:
     end hasArrived
 
     /** Whether a unit has room at `target`, as far as its player knows. */
-    private def fitsAt(base: EntityBase, target: Vec2): Boolean =
+    private def fitsAt(rawId: Int, base: EntityBase, target: Vec2): Boolean =
       val radius: Fixed = base.transform.radius
       rules.map.clampToBounds(target, radius) == target &&
       (base.spec.layer != MovementLayer.Ground ||
-        canOccupy(target, radius, rules.map, routesOf(base).fold(BitSet.empty)(_.blocked)) &&
+        canOccupy(target, radius, rules.map, routesOf(rawId, base).fold(BitSet.empty)(_.blocked)) &&
         !holdingUnits.isTaken(base, target))
     end fitsAt
 
@@ -560,7 +558,7 @@ object MovementPhase:
       val spec: UnitSpec = base.spec
       val pos: Vec2 = base.transform.position
       val currentTile: TileCoord = rules.map.worldToTile(pos)
-      val hasWay: Boolean = !wayAround(base, target).exists(hasNoWayOn(base, _))
+      val hasWay: Boolean = !wayAround(rawId, base, target).exists(hasNoWayOn(base, _))
       val isInsideBuilding: Boolean =
         spec.layer == MovementLayer.Ground &&
           state.dynamicBlocked.contains(rules.map.indexOf(currentTile.x, currentTile.y))
@@ -576,7 +574,7 @@ object MovementPhase:
             base.transform.radius,
             spec.layer,
             rules.map,
-            if hasWay then routesOf(base) else directRoutesOf(base),
+            if hasWay then routesOf(rawId, base) else directRoutesOf(base),
           )
       val dir: Vec2 =
         if sepForce.isZero then desiredDir
@@ -592,19 +590,20 @@ object MovementPhase:
     end moveToward
 
     private def separationOf(rawId: Int, base: EntityBase, isParked: Boolean, ignoreBuildings: Boolean): Vec2 =
-      computeSeparation(rawId, base, isParked, state, standing, ignoreBuildings)
+      val passesHolding: Boolean = standing.anyHolding && isHarvesting(rawId, base, state)
+      computeSeparation(rawId, base, isParked, state, standing, ignoreBuildings, passesHolding)
     end separationOf
 
     /** Where a worker heads on its way to a site: the site itself, unless the flow field ends here, for example because
       * it leads to another side of a walled-in site, or because the worker stands inside a building. It then heads for
       * the nearest side of the site it can get to. `None` when its player knows of no way to any side.
       */
-    private def siteWaypoint(base: EntityBase, site: ConstructionPhase.Site): Option[Vec2] =
+    private def siteWaypoint(rawId: Int, base: EntityBase, site: ConstructionPhase.Site): Option[Vec2] =
       val pos: Vec2 = base.transform.position
       val tile: TileCoord = rules.map.worldToTile(pos)
       val goalTile: TileCoord = rules.map.worldToTile(site.center)
       val hasRoute: Boolean =
-        tile == goalTile || routesOf(base)
+        tile == goalTile || routesOf(rawId, base)
           .flatMap(_.fields.get(goalTile))
           .exists(_.nextTileFrom(tile).isDefined)
       if hasRoute then Some(site.center)
@@ -824,6 +823,9 @@ object MovementPhase:
     *
     * A unit on its way ignores the parked units of its own player, which make way for it instead. If both pushed each
     * other, the pushes of a crowd would turn it to and fro at every step.
+    *
+    * With `passesHolding` it also ignores all units that hold their position. As these never give way, a line of them
+    * could otherwise push it back forever.
     */
   private def computeSeparation(
     selfId: Int,
@@ -832,6 +834,7 @@ object MovementPhase:
     state: GameState,
     standing: StandingUnits,
     ignoreBuildings: Boolean,
+    passesHolding: Boolean,
   ): Vec2 =
     val selfLayer: MovementLayer = selfBase.spec.layer
     val selfPos: Vec2 = selfBase.transform.position
@@ -848,6 +851,7 @@ object MovementPhase:
           val sameLayer: Boolean =
             !otherBase.spec.isResource &&
               !(ignoreBuildings && otherBase.spec.isBuilding) &&
+              !(passesHolding && standing.holding.contains(otherId)) &&
               otherBase.spec.layer == selfLayer
           val isOneParked: Boolean =
             sameLayer && standing.parked.contains(otherId) != isSelfParked && otherBase.owner == selfBase.owner &&

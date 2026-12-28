@@ -5,6 +5,7 @@ import bluesky.core.model.*
 import bluesky.core.scenario.StandardUnits
 import bluesky.core.world.{ Footprint, StaticMap, Tile }
 import munit.FunSuite
+import scala.collection.immutable.IntMap
 
 final class MovementSuite extends FunSuite:
 
@@ -1057,6 +1058,16 @@ final class MovementSuite extends FunSuite:
     (Simulation.step(spawned, orders, rules)._1, parked, moving)
   end sendPast
 
+  /** Puts a mineral patch at `mineral` and sends `worker` there. */
+  private def sendToHarvest(state: GameState, rules: GameRules, worker: EntityId, mineral: Vec2): GameState =
+    val spawn: CommandPayload = CommandPayload.SpawnResourceNode(ResourceKind.Minerals, mineral, 500)
+    val (withMineral, _) = Simulation.step(state, Vector(PlayerCommand(state.tick, player1, spawn)), rules)
+    val mineralId: EntityId = EntityId(withMineral.resources.keysIterator.next())
+    val gather: CommandPayload =
+      CommandPayload.IssueOrder(Vector(worker), UnitOrder.Gather(mineralId), queued = false)
+    Simulation.step(withMineral, Vector(PlayerCommand(withMineral.tick, player1, gather)), rules)._1
+  end sendToHarvest
+
   private def positionOf(state: GameState, id: EntityId): Vec2 = state.entityOf(id).get.transform.position
 
   /** Steps until all `moving` units have no order left. Asserts that they never overlap the `holding` units, and that
@@ -1201,17 +1212,30 @@ final class MovementSuite extends FunSuite:
     val at: Vec2 = Vec2(Fixed.fromInt(15), mineral.y)
     val (start, holding, worker) =
       sendPast(gapRules, gapGuards, isHolding = true, Vector(UnitKinds.Worker -> at), target = at)
-    val spawnMineral: CommandPayload = CommandPayload.SpawnResourceNode(ResourceKind.Minerals, mineral, 500)
-    val (withMineral, _) =
-      Simulation.step(start, Vector(PlayerCommand(start.tick, player1, spawnMineral)), gapRules)
-    val mineralId: EntityId = EntityId(withMineral.resources.keysIterator.next())
-    val gather: CommandPayload = CommandPayload.IssueOrder(worker, UnitOrder.Gather(mineralId), queued = false)
-    val (gathering, _) = Simulation.runScript(
-      withMineral,
-      gapRules,
-      Map(withMineral.tick -> Vector(PlayerCommand(withMineral.tick, player1, gather))),
-      200L,
-    )
+    val (gathering, _) =
+      Simulation.runScript(sendToHarvest(start, gapRules, worker.head, mineral), gapRules, Map.empty, 199L)
     assert(positionOf(gathering, worker.head).x > Fixed.fromInt(30), "The worker is held up")
     holding.foreach(id => assertEquals(positionOf(gathering, id), positionOf(start, id)))
+
+  test("units that hold their position do not change the way of a harvesting worker, whoever they belong to"):
+    val unarmedRules: GameRules = GameRules.fromSpecs(StandardUnits.Specs.map(_.copy(weapon = None)), gapMap)
+    val mineral: Vec2 = Vec2.fromInts(35, 5)
+    val at: Vec2 = Vec2(Fixed.fromInt(8), Fixed.fromRatio(41L, 2L))
+    // The marine far away from the others needs routes around the holding ones, so there are some.
+    val movers: Vector[(UnitKindId, Vec2)] =
+      Vector(UnitKinds.Worker -> at, UnitKinds.Marine -> Vec2.fromInts(4, 36))
+    def wayPast(isHolding: Boolean, owner: PlayerId): Vector[Vec2] =
+      val (start, marines, moving) =
+        sendPast(unarmedRules, marineBlock, isHolding, movers, target = Vec2.fromInts(45, 36))
+      val entities: IntMap[EntityBase] = marines.foldLeft(start.entities): (acc, id) =>
+        acc.updated(id.value, acc(id.value).copy(owner = owner))
+      val sent: GameState = sendToHarvest(start.copy(entities = entities), unarmedRules, moving.head, mineral)
+      Vector
+        .iterate(sent, 300)(Simulation.step(_, Vector.empty, unarmedRules)._1)
+        .map(positionOf(_, moving.head))
+    end wayPast
+    val way: Vector[Vec2] = wayPast(isHolding = false, player1)
+    assert(way.last.distanceTo(mineral) <= Fixed.fromInt(2), s"The worker only gets to ${way.last}")
+    assertEquals(wayPast(isHolding = true, player1), way)
+    assertEquals(wayPast(isHolding = true, PlayerId(2)), way)
 end MovementSuite
