@@ -538,6 +538,33 @@ Measured with a single unit in simulation:
 - With enemies in both gaps of `wallMap`, units of every kind stop and their order ends.
 - An enemy that leaves its gap unseen is still avoided until the player sees the gap again.
 
+### How SC2 behaves, and the options (from Gemini's review)
+
+The statements about SC2 are Gemini's and have not been checked against a source.
+
+In SC2, mobile units are never part of the global pathfinder (the navmesh), not even on hold position. Only terrain, buildings (including remembered enemy buildings in the fog of war) and Force Fields are.
+
+- **Hold position is a local rule about who pushes whom.** Idle units yield and are pushed aside by moving units. Units on hold position cannot be moved, so other ground units collide with them and slide around them locally. Harvesting workers are the exception.
+- **Example, a Zealot in the wall:** If a Protoss player puts a Zealot on hold position in the ramp gap, Zerglings with a move order into the base do not turn around 8 tiles away to take a second open entrance across the map. They run up to the Zealot and press against it, or attack it on attack-move. Own units that want to get out past their own Zealot also walk right up to it.
+- **Enemy units in the fog of war are not remembered,** only enemy buildings are. As mobile units are not in the global pathfinder, units cannot jump between two gaps like this, and enemy units that come into sight and leave it again never cause new paths.
+
+This leaves three options:
+
+1. **Keep the routes around all holding units, and remember the enemy ones** (`rememberedHolding`, the suggestion above).
+   - Smarter than SC2: units find the way to a second open gap past both own and enemy units on hold position.
+   - Cost: adds `rememberedHolding` to `GameState`, `StateHash`, `FogView` and `VisionPhase`. It also has to be decided whether players remember forever or only for some time.
+2. **Routes only around own holding units. Enemy ones are only solid locally** (the middle ground).
+   - Units still find the way around their own guards to a second gap. Enemies on hold position behave as in SC2: solid through `stepAround` and `hasGivenUp`, and units on attack-move fight them anyway.
+   - Units no longer jump between two gaps, because own units never leave the player's sight. Nothing is added to `GameState`, `StateHash` or `FogView`, and enemies that enter or leave the fog never invalidate the `FlowFieldCache`.
+   - Trade-off: with a plain move order, units do not go to a distant second gap when enemies hold the first one. They walk up to the enemies and stop, as in SC2.
+3. **Like SC2: only solid locally, for all holding units,** without `heldTiles` in `FlowField`.
+   - The simplest and fastest: no `RouteKey.around`, no second pass in `FlowField`, and hold position never invalidates a cache.
+   - Trade-off: units do not find a way around large formations or to a second gap, whoever holds the first one. They only slide along the holding units, and give up if they are blocked.
+
+**Gemini's advice:** Option 1 if units should be smarter than in SC2 around enemy blockades. Option 2 for the simplicity of SC2 without a memory of units in the fog of war: it keeps the smart routes around own guards, and gets rid of both the jumping and the needless new flow fields.
+
+**Depends on the choice:** "Wanted" and "Tests to add" above describe option 1. With options 2 and 3 a unit stops at the first gap instead, and the tests in `HoldPositionSuite` that expect units to walk around enemies on hold position have to change.
+
 ## Players cannot attack their own units or buildings
 
 **Problem:** There is no way to order an attack on something you own. Pressing `A` and clicking an own unit or building gives an attack-move to that spot instead, so the units walk there and nobody shoots. In SC2 the same clicks attack the target. Players use this to destroy a building that blocks their way, to deny a unit to the enemy, or to get rid of units they no longer want.
