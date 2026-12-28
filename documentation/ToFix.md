@@ -315,6 +315,65 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
   - Overwriting an existing `goalKey` (e.g., replaced building footprint on the same tile) replaces the `FlowField` and updates its tick without increasing `size`.
   - Oversubscribed active goals (`> MaxEntries` active on one tick): all active goals stay retrievable on that tick and excess entries are evicted once inactive.
 
+## Three small speedups for flow fields
+
+**Problem:** On most ticks nearly all flow fields come from the cache, so the search itself takes little time. Most of the rest is bookkeeping that is repeated on every tick, and some of it is wasted.
+
+**What to expect:** Simpler code more than speed. On the benchmark (160x160 map, 584 entities) all work on flow fields takes about 0.11 ms of a 1.6 ms tick, and the budget is 50 ms. Changes 1 and 2 together save at most about 35 µs per tick, or 2%. Change 3 mostly helps on ticks with units on hold position.
+
+These came up in the review of PR #149. None of them may change what units do.
+
+### 1. Use the cached map in `finishRoutes`
+
+**Now:** `FlowFieldCache.fields` is already an `IntMap[FlowField]` by packed tile index (`y * width + x`). On every tick `MovementPhase.finishRoutes` still builds a new `Map[TileCoord, FlowField]` for each plan, even if every field comes from the cache. All of `finishRoutes` takes about 13 µs per tick (measured).
+
+**Change:** `PlayerRoutes.fields` becomes the `IntMap[FlowField]` of the cache, without a copy. Lookups use `map.indexOf(goalTile.x, goalTile.y)`. There are five of them, in `wayAround`, `isBehindStoppedUnits`, `hasArrived`, `siteWaypoint` and `computeMoveDirection`. A method on `PlayerRoutes` that takes the tile and the map keeps the packing in one place.
+
+**Watch out for:** The cache also holds fields for goals that nobody has on this tick. Today a lookup for such a goal finds nothing. With the cached map it could find an old field, which may even lead to a building that is gone, because `FlowField.building` is only compared for the goals of the tick (`planRoutes`). What a unit does would then depend on what happens to be cached, and the cache is not part of `StateHash`. So first check that all five places only ask for goals that `collectGoals` returned on the same tick. An attacker whose target is out of sight and a worker that has reached its site have none, for example.
+
+### 2. Leaner `collectGoals`
+
+**Now:** For every order, `MovementPhase.collectGoals` gets a tuple from `state.orders.foreach`, and creates an `Option` and a `TileCoord`. It collects the tiles in a `mutable.HashSet[TileCoord]` for each `RouteKey`, and then sorts them by `(y, x)` tuples. Gemini estimates 20-25 µs per tick for all of it. This has not been measured.
+
+**Change:**
+- `foreachEntry` instead of `foreach`, as in `StandingUnits.of`.
+- Collect packed tile indices (`Int`) instead of `TileCoord`s. Their ascending order is the same as `(y, x)` order, so plain `Int`s can be sorted.
+- For collecting, try a `mutable.BitSet` (sorted and without duplicates by itself, but as large as the map) and an `ArrayBuffer[Int]` that is sorted and freed of duplicates at the end. Keep the faster one.
+- Look up the entity once per order, not up to twice.
+
+**Watch out for:** The order of the goals must stay the same, because `finishRoutes` hands them to `SortedVector.fromSorted`. If `RoutePlan.goals` holds packed indices as well, `finishRoutes` no longer has to convert them. This fits "Make key packing symmetric" in "`FlowFieldCache` follow-up cleanups" above, so do both together.
+
+### 3. Share the masks between flow fields
+
+**Now:**
+- `MovementPhase.flowFieldRequests` calls `FlowField.buildPassabilityMask` once per plan. A player has up to three plans (`direct`, and `around` for small and for wide units), all with the same blocked tiles, so the same mask is built up to three times.
+- `FlowField.computeWithMask` calls `withoutHeld` for every goal. Each call copies the whole mask (25,600 tiles on a 160x160 map), although all goals of a plan have the same held tiles.
+
+**Change:**
+- Build `passable` once per player, and only if one of the player's plans has misses.
+- Build `free` (`passable` without the held tiles) once per plan with misses, and pass it along in `FlowFieldRequest`. Without held tiles it is `passable` itself.
+- `computeWithMask` takes `free` as a parameter. It still needs `held` for `enqueueNearHeld`. Keep a version that works out `free` by itself for the tests in `FlowFieldSuite`.
+
+**Watch out for:** `ParallelStepper` computes the requests on several cores. Sharing the masks is safe because they are `IArray`s that nobody changes after they are built.
+
+### How to check them
+
+- One commit per change. Run the benchmark against `main` several times, in turns, and leave out a change that makes the code longer without a measurable gain. Single runs in CI vary too much for this: the parallel time was once 30% higher without any change to the game code.
+- The `StateHash` of the benchmark must stay the same, in both steppers. The benchmark has no units on hold position, so it does not cover everything.
+- These tests cover the rest: "battles replay bit-identically, with and without cached flow fields" (`PathingPropertySuite`), the same with units on hold position (`HoldPositionSuite`), and "both steppers agree on every tick ..." (`ParallelStepperSuite`). For change 1, first make sure that they fail when a unit follows an old field, and add a test if they do not.
+
+### Looked at and left out
+
+| Idea | Why not |
+| :--- | :--- |
+| Keep each player's blocked tiles between ticks | Maybe later. They rarely change, but a second copy that has to be kept up to date by hand invites bugs |
+| Update `StandingUnits` step by step in `Reducer` | Saves at most 17 µs per tick, and one missed update makes units behave wrongly |
+| Pack x and y in the queue of the search, to avoid a division | Slower: 304 instead of 253 µs per field |
+| A border around the map, to avoid checks at its edge | Only 3% faster: 246 µs per field |
+| A queue with 16 buckets, on top of the border | Twice as slow: about 520 µs per field. Tiles are only visited 1.01 times on average, so there is nothing to gain. It may also change which of several equally short ways is taken |
+| Keep unused routes around units on hold position | Dropping them caused none of the 409 recalculations that were measured |
+| Compute direct routes only when they are needed | Would have saved only 23 fields in the same measurement |
+
 ## The bot never trains workers on `Skirmish160x160`
 
 **Problem:** The bot's income never grows on the 160x160 map. It only trains workers while it has fewer than `BotConfig.DefaultTargetWorkers` (6), but starts with 8 there. On `Skirmish80x56` it starts with 4.
