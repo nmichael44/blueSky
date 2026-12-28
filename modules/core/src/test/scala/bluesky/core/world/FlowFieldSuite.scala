@@ -274,9 +274,12 @@ final class FlowFieldSuite extends ScalaCheckSuite:
             case (next, cost) if field.isReachable(next) =>
               (next, field.distanceAt(next) + cost + crossingCost(tile, next))
         assertEquals(field.isReachable(tile), ways.nonEmpty, s"$tile")
-        field.nextTileFrom(tile).foreach: next =>
-          assertEquals(field.distanceAt(tile), ways.map(_._2).min, s"$tile")
-          assert(ways.contains((next, field.distanceAt(tile))), s"$tile leads to $next, which is a detour")
+        field.nextTileFrom(tile) match
+          case Some(next) =>
+            assertEquals(field.distanceAt(tile), ways.map(_._2).min, s"$tile")
+            assert(ways.contains((next, field.distanceAt(tile))), s"$tile leads to $next, which is a detour")
+          case None =>
+            assert(ways.isEmpty, s"$tile has a way to the goal, but no direction")
       Prop.passed
 
   test("a passability mask of another size than the map is refused"):
