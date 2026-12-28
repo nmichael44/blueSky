@@ -519,6 +519,25 @@ Measured with a single unit in simulation:
 - `MovementSuite`: the five orders above finish. A tank takes the longer way around when the shortest one is too narrow, while a marine still takes the shortest.
 - `ScenarioRegistrySuite`: on every map, a tank finishes a fixed set of random trips between open tiles.
 
+## Units jump back and forth forever between two gaps held by enemies
+
+**Problem:** A ground unit that can choose between two gaps, both closed by enemies on hold position, may jump back and forth between two spots on every tick, and its order never ends. It should walk up to the enemies, push against them for half a second and give up, as it does when there is only one gap.
+
+**Seen when:** On `PathingWorld.wallMap` (a wall with a gap in the north and one in the south), four marines of player 2 hold each gap, and a unit of player 1 is sent from `West` to `East`. A marine ends up jumping between (19.50, 12.03) and (19.50, 11.83). The marine, worker, scout and tank of `PathingWorld` all do it, and are still at it after 1500 ticks. With own marines in the gaps a marine gives up normally, because a player always knows where the own units are.
+
+**Cause:** `PlayerKnowledge.heldTiles` only counts enemies that the player sees right now (`HoldingUnits.isKnownTo`). From one spot the unit sees enough of the guards to take the near gap for closed, so it turns to the other one. One step further away it loses sight of some of them, the near gap looks open again, and it turns back. `OrderQueue.blockedTicks` never counts up, because the unit is not held up by anybody.
+
+**Wanted:** The unit tries both gaps, and then stops and gives up.
+
+- **Suggested:** Players remember where they last saw an enemy on hold position until they see that spot again, much like `GameState.rememberedBuildings` does for enemy buildings. The routes then avoid the remembered places too.
+- **Watch out for:** Enemies that were never seen, or that moved away unseen, must not be given away. The memory becomes part of `GameState` and `StateHash`, and both steppers have to update it in the same way.
+
+**Where:** `PlayerKnowledge.heldTiles`, `HoldingUnits.isKnownTo`, `VisionPhase`, `Reducer`, `GameState` and `StateHash`.
+
+**Tests to add (`HoldPositionSuite`):**
+- With enemies in both gaps of `wallMap`, units of every kind stop and their order ends.
+- An enemy that leaves its gap unseen is still avoided until the player sees the gap again.
+
 ## Players cannot attack their own units or buildings
 
 **Problem:** There is no way to order an attack on something you own. Pressing `A` and clicking an own unit or building gives an attack-move to that spot instead, so the units walk there and nobody shoots. In SC2 the same clicks attack the target. Players use this to destroy a building that blocks their way, to deny a unit to the enemy, or to get rid of units they no longer want.
