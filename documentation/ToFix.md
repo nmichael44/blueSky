@@ -315,11 +315,11 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
   - Overwriting an existing `goalKey` (e.g., replaced building footprint on the same tile) replaces the `FlowField` and updates its tick without increasing `size`.
   - Oversubscribed active goals (`> MaxEntries` active on one tick): all active goals stay retrievable on that tick and excess entries are evicted once inactive.
 
-## Three small speedups for flow fields
+## Four small speedups for flow fields
 
 **Problem:** On most ticks nearly all flow fields come from the cache, so the search itself takes little time. Most of the rest is bookkeeping that is repeated on every tick, and some of it is wasted.
 
-**What to expect:** Simpler code more than speed. On the benchmark (160x160 map, 584 entities) all work on flow fields takes about 0.11 ms of a 1.6 ms tick, and the budget is 50 ms. Changes 1 and 2 together save at most about 35 µs per tick, or 2%. Change 3 mostly helps on ticks with units on hold position.
+**What to expect:** Simpler code more than speed. On the benchmark (160x160 map, 584 entities) all work on flow fields takes about 0.11 ms of a 1.6 ms tick, and the budget is 50 ms. Changes 1 and 2 together save at most about 35 µs per tick, or 2%. Change 3 mostly helps on ticks with units on hold position. Change 4 saves a part of `planRoutes`, which takes about 30 µs per tick in total (measured).
 
 These came up in the review of PR #149. None of them may change what units do.
 
@@ -356,6 +356,24 @@ These came up in the review of PR #149. None of them may change what units do.
 
 **Watch out for:** `ParallelStepper` computes the requests on several cores. Sharing the masks is safe because they are `IArray`s that nobody changes after they are built.
 
+### 4. Keep each player's blocked tiles between ticks
+
+Do this one last, and only if it is still worth it after the others. It is the only one that keeps something new between ticks.
+
+**Now:** On every tick `planRoutes` calls `PlayerKnowledge.blockedTiles` for each player with moving ground units. It goes over all buildings that the player knows of and marks their tiles in a new `BitSet` of the size of the map (3.2 KB at 160x160). `FlowFieldCache.forTiles` then compares it with the one of the cache, which almost always has the same tiles. They only change when a building of the player goes up or down, or when the player discovers an enemy building or learns that one is gone.
+
+**Change:** Buildings never move, and ids are not used again, so the blocked tiles follow from the ids of the known buildings. Keep these ids next to `blocked` in the player's direct `FlowFieldCache`. If they are still the same, use the `blocked` of the cache again instead of marking the tiles. `forTiles` then compares a `BitSet` with itself, which takes no time.
+
+This way nothing has to be kept up to date by hand. Gemini suggested a `knownBlocked` in `GameState` that `Reducer` and `VisionPhase` update whenever a building changes. A single missed update there would send units through buildings, or around some that are gone.
+
+**Watch out for:**
+- Which buildings a player knows of is decided in `PlayerKnowledge.knownBuildings`: the own and neutral ones and `rememberedBuildings`, or all of them without a fog of war. Get the ids from there, so that there is only one rule.
+- `rememberedBuildings` is a new map whenever an enemy building is in sight, because its hit points are recorded too. So compare the ids, not the maps by reference.
+- Comparing the ids also takes time. With only a few buildings the gain may be too small to matter, so measure it first.
+- The ids must not end up in `StateHash`, like the rest of the cache.
+
+**Test to add:** With random buildings going up and down, seen and unseen, the kept tiles are the same as the ones from `PlayerKnowledge.blockedTiles` on every tick. `PathingPropertySuite` already has such battles (`chaos`).
+
 ### How to check them
 
 - One commit per change. Run the benchmark against `main` several times, in turns, and leave out a change that makes the code longer without a measurable gain. Single runs in CI vary too much for this: the parallel time was once 30% higher without any change to the game code.
@@ -366,7 +384,6 @@ These came up in the review of PR #149. None of them may change what units do.
 
 | Idea | Why not |
 | :--- | :--- |
-| Keep each player's blocked tiles between ticks | Maybe later. They rarely change, but a second copy that has to be kept up to date by hand invites bugs |
 | Update `StandingUnits` step by step in `Reducer` | Saves at most 17 µs per tick, and one missed update makes units behave wrongly |
 | Pack x and y in the queue of the search, to avoid a division | Slower: 304 instead of 253 µs per field |
 | A border around the map, to avoid checks at its edge | Only 3% faster: 246 µs per field |
