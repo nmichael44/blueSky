@@ -38,4 +38,12 @@ final class IntPairsSuite extends FunSuite:
     val collected = Vector.newBuilder[(Int, String)]
     merged.foreach((k, v) => collected += (k -> v))
     assertEquals(collected.result(), Vector(1 -> "a", 2 -> "b", 300 -> "c", 400 -> "d", 500 -> "e"))
+
+  test("valueAt returns the value of each key, and isSorted accepts repeated but not descending keys"):
+    val pairs: IntPairs[String] = IntPairs.from(Vector(1 -> "a", 5 -> "b", 5 -> "c", 9 -> "d"))
+    assertEquals(Vector(0, 1, 2, 3).map(pairs.valueAt), Vector("a", "b", "c", "d"))
+    assert(pairs.isSorted)
+    assert(IntPairs.empty[String].isSorted)
+    assert(IntPairs.single(3, "a").isSorted)
+    assert(!IntPairs.from(Vector(1 -> "a", 5 -> "b", 4 -> "c")).isSorted)
 end IntPairsSuite

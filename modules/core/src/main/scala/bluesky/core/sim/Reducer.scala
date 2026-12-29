@@ -11,6 +11,10 @@ import scala.collection.mutable
 
 object Reducer:
   private inline val MinPlayersForVictory = 2
+  // A single update copies the way down to its entry, and a rebuild copies the whole table. So a rebuild takes at least
+  // this many updates to pay off, and one for this many entries.
+  private inline val MinBulkUpdates = 32
+  private inline val EntriesPerBulkUpdate = 4
 
   def applyDeltas(
     initialState: GameState,
@@ -674,11 +678,15 @@ object Reducer:
     entities: IntMap[EntityBase],
     transforms: IntPairs[Transform],
   ): IntMap[EntityBase] =
-    var acc: IntMap[EntityBase] = entities
-    transforms.foreach: (key, newTransform) =>
-      val base: EntityBase | Null = acc.getOrNull(key)
-      if base ne null then acc = acc.updated(key, base.copy(transform = newTransform))
-    acc
+    if isBulk(transforms, entities) then
+      rebuildWith(entities, transforms, _ => ()): (_, base, newTransform) =>
+        base.copy(transform = newTransform)
+    else
+      var acc: IntMap[EntityBase] = entities
+      transforms.foreach: (key, newTransform) =>
+        val base: EntityBase | Null = acc.getOrNull(key)
+        if base ne null then acc = acc.updated(key, base.copy(transform = newTransform))
+      acc
   end applyTransformBatch
 
   private def applyComponentBatch[A](
@@ -686,11 +694,52 @@ object Reducer:
     entities: IntMap[EntityBase],
     updates: IntPairs[A],
   ): IntMap[A] =
-    var acc: IntMap[A] = table
-    updates.foreach: (key, value) =>
-      if entities.hasKey(key) then acc = acc.updated(key, value)
-    acc
+    if isBulk(updates, table) then
+      val newEntries: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
+      val rebuilt: IntMap[A] =
+        rebuildWith(table, updates, index => newEntries += index): (key, old, value) =>
+          if entities.hasKey(key) then value else old
+      newEntries.result().foldLeft(rebuilt): (acc, index) =>
+        val key: Int = updates.keys(index)
+        if entities.hasKey(key) then acc.updated(key, updates.valueAt(index)) else acc
+    else
+      var acc: IntMap[A] = table
+      updates.foreach: (key, value) =>
+        if entities.hasKey(key) then acc = acc.updated(key, value)
+      acc
   end applyComponentBatch
+
+  /** Whether `rebuildWith` can take these updates, and is likely to be faster than updating entries one by one. */
+  private def isBulk(updates: IntPairs[?], table: IntMap[?]): Boolean =
+    updates.size >= MinBulkUpdates && updates.size * EntriesPerBulkUpdate >= table.size && updates.isSorted
+  end isBulk
+
+  /** Rebuilds `table` in one pass, with `merge(key, old, update)` in place of each entry that has an update. The last
+    * update counts where a key repeats. `onMissing` gets the index of each update without an entry, in ascending order.
+    *
+    * `updates` must be sorted. This relies on `IntMap` going through its keys in ascending order, as they are never
+    * negative.
+    */
+  private inline def rebuildWith[A, U](table: IntMap[A], updates: IntPairs[U], inline onMissing: Int => Unit)(
+    inline merge: (Int, A, U) => A,
+  ): IntMap[A] =
+    val count: Int = updates.size
+    var next: Int = 0
+    val rebuilt: IntMap[A] = table.transform: (key, old) =>
+      while next < count && updates.keys(next) < key do
+        onMissing(next)
+        next += 1
+      if next < count && updates.keys(next) == key then
+        while next + 1 < count && updates.keys(next + 1) == key do next += 1
+        val update: U = updates.valueAt(next)
+        next += 1
+        merge(key, old, update)
+      else old
+    while next < count do
+      onMissing(next)
+      next += 1
+    rebuilt
+  end rebuildWith
 
   /** Whether the square is on buildable ground without buildings. `Placement` adds the rules for resource nodes. */
   private[sim] def canPlaceFootprint(

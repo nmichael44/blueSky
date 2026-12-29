@@ -7,9 +7,9 @@ import scala.collection.immutable.IntMap
 
 /** The entities of one frozen `GameState` in flat arrays, ordered by the cells of its `SpatialGrid`.
   *
-  * Visits the same entities in the same order as `SpatialGrid.foreachInRadius`, which looks up each entity in the cells
-  * around the center every time. Here each one is looked up only once. After that a query reads positions and radii that
-  * lie next to each other in memory, and only touches the entities it finds.
+  * Visits the same entities in the same order as `SpatialGrid.foreachInRadius`, which looks up each entity in the
+  * cells around the center every time. Here each one is looked up only once. After that a query reads positions and
+  * radii that lie next to each other in memory, and only touches the entities it finds.
   *
   * The cells are those of the grid, which is as old as the last `SpatialPhase`. The positions are the current ones.
   */
@@ -31,7 +31,9 @@ final class NearbyEntities private (
 ):
   import NearbyEntities.*
 
-  /** Visits every entity whose bounding circle intersects `(center, radius)`, in cell `(cy, cx)` + ascending id order. */
+  /** Visits every entity whose bounding circle intersects `(center, radius)`, in the order of the cells `(cy, cx)` and
+    * by ascending id within each.
+    */
   def foreachInRadius(center: Vec2, radius: Fixed)(visitor: SpatialGrid.RadiusVisitor): Unit =
     foreachCellRow(center, radius): (firstCell, lastCell) =>
       // The cells of a row follow each other, and so do their entities.
