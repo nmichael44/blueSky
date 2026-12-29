@@ -590,15 +590,13 @@ object ResolutionPhase:
     state: GameState,
     rules: GameRules,
   ): (Vector[WorldDelta], Vector[GameEvent]) =
-    if state.vitals.forall((_, vitals) => vitals.isAlive) then EmptyResult
+    if state.vitals.valuesIterator.forall(_.isAlive) then EmptyResult
     else
       // `IntMap` iterates in strict ascending key order, so DestroyEntity deltas are already sorted.
-      val deaths: Vector[WorldDelta] =
-        state.vitals.iterator
-          .collect:
-            case (id, vitals) if !vitals.isAlive => WorldDelta.DestroyEntity(EntityId(id))
-          .toVector
-      (deaths, Vector.empty)
+      val deaths = Vector.newBuilder[WorldDelta]
+      state.vitals.foreachEntry: (id, vitals) =>
+        if !vitals.isAlive then deaths += WorldDelta.DestroyEntity(EntityId(id))
+      (deaths.result(), Vector.empty)
   end run
 
 end ResolutionPhase

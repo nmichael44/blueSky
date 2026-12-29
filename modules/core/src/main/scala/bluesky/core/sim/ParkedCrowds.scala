@@ -60,7 +60,8 @@ private[sim] final class ParkedCrowds(state: GameState, standing: StandingUnits,
   end isStuck
 
   private def findCrowd(startId: Int, start: EntityBase): Crowd =
-    val seen: mutable.HashSet[Int] = mutable.HashSet(startId)
+    val seen: mutable.BitSet = new mutable.BitSet
+    seen += startId
     val members: mutable.ArrayBuffer[EntityBase] = mutable.ArrayBuffer(start)
     var radiusSqSum: Fixed = Fixed.Zero
     var next: Int = 0
@@ -75,7 +76,7 @@ private[sim] final class ParkedCrowds(state: GameState, standing: StandingUnits,
     crowd
   end findCrowd
 
-  private def foreachTouching(unit: EntityBase)(visit: (Int, EntityBase) => Unit): Unit =
+  private inline def foreachTouching(unit: EntityBase)(inline visit: (Int, EntityBase) => Unit): Unit =
     val reach: Fixed = unit.transform.radius + TouchMargin
     state.spatialGrid.foreachInRadius(unit.transform.position, reach, state.entities): (otherId, other, _) =>
       visit(otherId, other)
