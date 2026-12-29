@@ -12,6 +12,15 @@ final class IntPairs[+A] private (
   def nonEmpty: Boolean = keys.nonEmpty
   def size: Int = keys.length
 
+  def valueAt(index: Int): A = rawValues(index).asInstanceOf[A]
+
+  /** Whether the keys never go down. The same key may repeat. */
+  def isSorted: Boolean =
+    var i: Int = 1
+    while i < keys.length && keys(i - 1) <= keys(i) do i += 1
+    i >= keys.length
+  end isSorted
+
   inline def foreach(inline f: (Int, A) => Unit): Unit =
     var i: Int = 0
     val len: Int = keys.length

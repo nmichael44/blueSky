@@ -874,7 +874,7 @@ object MovementPhase:
     var forceX: Fixed = Fixed.Zero
     var forceY: Fixed = Fixed.Zero
 
-    state.spatialGrid.foreachInRadius(selfPos, queryRadius, state.entities): (otherId, otherBase, distSq) =>
+    state.nearby.foreachInRadius(selfPos, queryRadius): (otherId, otherBase, distSq) =>
       if otherId != selfId then
         val minDist: Fixed = selfRadius + otherBase.transform.radius
         if distSq < minDist.squared then

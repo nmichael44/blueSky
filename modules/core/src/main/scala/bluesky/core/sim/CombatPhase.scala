@@ -155,7 +155,7 @@ object CombatPhase:
     (VectorConcat.concat(deltas.result(), projDeltas), VectorConcat.concat(events.result(), projEvents))
   end run
 
-  /** Finds the nearest visible living enemy within `searchRange` of `base` (using zero-allocation `SpatialGrid`). */
+  /** Finds the nearest visible living enemy within `searchRange` of `base` (using `GameState.nearby`). */
   def findNearestEnemy(
     selfBase: EntityBase,
     searchRange: Fixed,
@@ -167,18 +167,17 @@ object CombatPhase:
     var bestBase: EntityBase | Null = null
     var bestDistSq: Fixed = Fixed.MaxValue
 
-    state.spatialGrid.foreachInRadius(selfBase.transform.position, searchRange, state.entities):
+    state.nearby.foreachEnemyInRadius(selfOwner, selfBase.transform.position, searchRange):
       (rawId, otherBase, distSq) =>
-        if !otherBase.owner.isNeutral && otherBase.owner != selfOwner then
-          val isBetter: Boolean =
-            bestId == NoEntityId || distSq < bestDistSq || (distSq == bestDistSq && rawId < bestId)
-          if isBetter &&
-            state.vitals.get(rawId).exists(_.isAlive) &&
-            isPositionVisibleTo(otherBase.transform.position, visionOpt)
-          then
-            bestId = rawId
-            bestBase = otherBase
-            bestDistSq = distSq
+        val isBetter: Boolean =
+          bestId == NoEntityId || distSq < bestDistSq || (distSq == bestDistSq && rawId < bestId)
+        if isBetter &&
+          state.vitals.get(rawId).exists(_.isAlive) &&
+          isPositionVisibleTo(otherBase.transform.position, visionOpt)
+        then
+          bestId = rawId
+          bestBase = otherBase
+          bestDistSq = distSq
 
     if bestId == NoEntityId then None
     else Some((EntityId(bestId), bestBase.nn))

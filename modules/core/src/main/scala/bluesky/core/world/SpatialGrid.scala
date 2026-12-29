@@ -16,7 +16,7 @@ final class SpatialGrid private (
   val cols: Int,
   val rows: Int,
   val cellSize: Int,
-  private val cells: IArray[IArray[Int]],
+  private[world] val cells: IArray[IArray[Int]],
 ):
   import SpatialGrid.*
 
@@ -26,6 +26,8 @@ final class SpatialGrid private (
     *
     * Calls `visitor.visit(rawId, base, distSq)` in deterministic cell `(cy, cx)` + ascending `rawId` order with
     * zero `Int`/`Fixed` boxing. Callers requiring strict global ascending `EntityId` order should use `queryRadius`.
+    *
+    * Phases that ask for many units use `GameState.nearby` instead, which is faster.
     */
   def foreachInRadius(
     center: Vec2,
@@ -121,7 +123,7 @@ object SpatialGrid:
   inline val DefaultCellSize = 4
   private inline val MaxEntityMarginTiles = 2
 
-  private val MaxIndexedEntityMargin: Fixed = Fixed.fromInt(MaxEntityMarginTiles)
+  private[world] val MaxIndexedEntityMargin: Fixed = Fixed.fromInt(MaxEntityMarginTiles)
   private val EmptyBucket: IArray[Int] = IArray.empty[Int]
 
   /** Unboxed SAM callback for `foreachInRadius` (avoids `Int`/`Long` boxing of generic `Function3`). */
@@ -169,7 +171,7 @@ object SpatialGrid:
     SpatialGrid(cols, rows, cellSize, IArray.unsafeFromArray(frozenCells))
   end build
 
-  private def clampCell(coord: Int, limit: Int): Int =
+  private[world] def clampCell(coord: Int, limit: Int): Int =
     if coord < 0 then 0
     else if coord >= limit then limit - 1
     else coord

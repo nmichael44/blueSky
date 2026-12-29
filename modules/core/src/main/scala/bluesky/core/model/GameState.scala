@@ -2,7 +2,7 @@ package bluesky.core.model
 
 import bluesky.core.math.{ DeterministicRng, Vec2 }
 import bluesky.core.util.IntMapOps.*
-import bluesky.core.world.{ FlowFieldCache, SpatialGrid, VisionGrid }
+import bluesky.core.world.{ FlowFieldCache, NearbyEntities, SpatialGrid, VisionGrid }
 import scala.collection.immutable.{ BitSet, IntMap }
 
 /** Immutable simulation world state using Hybrid ECS backed by deterministic `IntMap`s. */
@@ -32,6 +32,9 @@ final case class GameState(
   outcome: MatchOutcome,
   flowFieldCaches: IntMap[FlowFieldCache],
 ) derives CanEqual:
+  /** Finds the entities around a point. It follows from `spatialGrid` and `entities`, and is built on first use. */
+  lazy val nearby: NearbyEntities = NearbyEntities.of(spatialGrid, entities)
+
   def entityCount: Int = entities.size
   def playerOf(id: PlayerId): Option[PlayerState] = players.get(id.value)
   def entityOf(id: EntityId): Option[EntityBase] = entities.get(id.value)
