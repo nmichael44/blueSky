@@ -1,6 +1,7 @@
 package bluesky.core.model
 
 import bluesky.core.math.{ DeterministicRng, Vec2 }
+import bluesky.core.util.IntMapOps.*
 import bluesky.core.world.{ FlowFieldCache, SpatialGrid, VisionGrid }
 import scala.collection.immutable.{ BitSet, IntMap }
 
@@ -38,7 +39,7 @@ final case class GameState(
   /** Returns true if `owner` has at least one completed structure of `kind` (for Tech Tree checks). */
   def hasCompletedBuilding(owner: PlayerId, kind: UnitKindId): Boolean =
     entities.exists: (rawId, base) =>
-      base.owner == owner && base.kind == kind && !underConstruction.contains(rawId)
+      base.owner == owner && base.kind == kind && !underConstruction.hasKey(rawId)
   end hasCompletedBuilding
 
   /** Whether workers of `player` can harvest from this node: it has not run out and, if it is a geyser, a completed
@@ -49,7 +50,7 @@ final case class GameState(
       !node.isDepleted && (
         node.kind == ResourceKind.Minerals ||
           node.refineryId.exists: refineryId =>
-            !underConstruction.contains(refineryId.value) && entityOf(refineryId).exists(_.owner == player)
+            !underConstruction.hasKey(refineryId.value) && entityOf(refineryId).exists(_.owner == player)
       )
   end isHarvestableBy
 

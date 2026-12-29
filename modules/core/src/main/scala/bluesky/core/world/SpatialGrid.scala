@@ -3,8 +3,9 @@ package bluesky.core.world
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.math.HashCodes.HashPrime
 import bluesky.core.model.{ EntityBase, EntityId }
+import bluesky.core.util.IntMapOps.*
 import scala.collection.immutable.IntMap
-import scala.collection.mutable.ArrayBuffer
+import scala.collection.mutable
 
 /** Immutable coarse uniform spatial hash grid rebuilt deterministically per tick.
   *
@@ -48,13 +49,12 @@ final class SpatialGrid private (
           var i: Int = 0
           while i < len do
             val rawId: Int = bucket(i)
-            entities.get(rawId) match
-              case Some(base) =>
-                val combinedRadius: Fixed = radius + base.transform.radius
-                val distSq: Fixed = base.transform.position.distanceSquaredTo(center)
-                if distSq <= combinedRadius.squared then
-                  visitor.visit(rawId, base, distSq)
-              case None => ()
+            val base: EntityBase | Null = entities.getOrNull(rawId)
+            if base ne null then
+              val combinedRadius: Fixed = radius + base.transform.radius
+              val distSq: Fixed = base.transform.position.distanceSquaredTo(center)
+              if distSq <= combinedRadius.squared then
+                visitor.visit(rawId, base, distSq)
             i += 1
           cx += 1
         cy += 1
@@ -68,11 +68,20 @@ final class SpatialGrid private (
   ): Vector[EntityId] =
     if isEmpty || radius.isNegative then Vector.empty
     else
-      val results = ArrayBuffer.empty[EntityId]
+      val rawIds: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
       foreachInRadius(center, radius, entities): (rawId, _, _) =>
-        results += EntityId(rawId)
-      results.sortInPlace()
-      results.toVector
+        rawIds += rawId
+      val arr: Array[Int] = rawIds.result()
+      if arr.isEmpty then Vector.empty
+      else
+        java.util.Arrays.sort(arr)
+        val builder = Vector.newBuilder[EntityId]
+        builder.sizeHint(arr.length)
+        var i: Int = 0
+        while i < arr.length do
+          builder += EntityId(arr(i))
+          i += 1
+        builder.result()
   end queryRadius
 
   override def equals(other: Any): Boolean =
@@ -133,15 +142,17 @@ object SpatialGrid:
     val cols: Int = (mapWidth + cellSize - 1) / cellSize
     val rows: Int = (mapHeight + cellSize - 1) / cellSize
     val totalCells: Int = cols * rows
-    val buckets: Array[ArrayBuffer[Int] | Null] = new Array[ArrayBuffer[Int] | Null](totalCells)
+    val buckets: Array[mutable.ArrayBuilder.ofInt | Null] =
+      new Array[mutable.ArrayBuilder.ofInt | Null](totalCells)
 
-    entities.foreach: (rawId, base) =>
+    entities.foreachEntry: (rawId, base) =>
       val cx: Int = clampCell(base.transform.position.x.floorInt / cellSize, cols)
       val cy: Int = clampCell(base.transform.position.y.floorInt / cellSize, rows)
       val cellIdx: Int = cy * cols + cx
-      val existing: ArrayBuffer[Int] | Null = buckets(cellIdx)
+      val existing: mutable.ArrayBuilder.ofInt | Null = buckets(cellIdx)
       if existing eq null then
-        val fresh = ArrayBuffer(rawId)
+        val fresh: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
+        fresh += rawId
         buckets(cellIdx) = fresh
       else
         existing += rawId
@@ -149,10 +160,10 @@ object SpatialGrid:
     val frozenCells: Array[IArray[Int]] = new Array[IArray[Int]](totalCells)
     var i: Int = 0
     while i < totalCells do
-      val buf: ArrayBuffer[Int] | Null = buckets(i)
+      val buf: mutable.ArrayBuilder.ofInt | Null = buckets(i)
       frozenCells(i) =
         if buf eq null then EmptyBucket
-        else IArray.unsafeFromArray(buf.toArray)
+        else IArray.unsafeFromArray(buf.result())
       i += 1
 
     SpatialGrid(cols, rows, cellSize, IArray.unsafeFromArray(frozenCells))

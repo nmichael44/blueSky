@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.util.IntMapOps.*
 import bluesky.core.world.{ FlowField, Footprint, StaticMap, VisionGrid }
 import scala.collection.immutable.{ BitSet, IntMap }
 import scala.collection.mutable
@@ -95,8 +96,8 @@ object PlayerKnowledge:
       state.rememberedBuildings
         .getOrElse(player.value, IntMap.empty)
         .filter: (id, remembered) =>
-          state.entities.contains(id) || !isGroundKnown(state, player, vision, remembered.base)
-    state.buildings.foreach: (ownerId, ids) =>
+          state.entities.hasKey(id) || !isGroundKnown(state, player, vision, remembered.base)
+    state.buildings.foreachEntry: (ownerId, ids) =>
       if isEnemy(player, PlayerId(ownerId)) then
         ids.foreach: id =>
           state.entityOf(id).foreach: base =>
@@ -161,7 +162,7 @@ object PlayerKnowledge:
     * the last tick. Without a fog of war, a player knows of everything.
     */
   private def knownBuildings(state: GameState, player: PlayerId): Iterator[EntityBase] =
-    if state.fogOfWar.contains(player.value) then
+    if state.fogOfWar.hasKey(player.value) then
       val enemies: Iterator[EntityBase] =
         state.rememberedBuildings.getOrElse(player.value, IntMap.empty).valuesIterator.map(_.base)
       standingBuildings(state, ownerId => !isEnemy(player, ownerId)) ++ enemies

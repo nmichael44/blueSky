@@ -116,7 +116,7 @@ object VisionGrid:
     val mapMaxElev: Int = map.maxElevation
     val elevations: IArray[Int] = map.elevations
 
-    entities.foreach: (_, base) =>
+    entities.foreachValue: base =>
       if base.owner == owner then
         val mask: IArray[Int] = base.spec.sightMask
         if mask.nonEmpty then

@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.util.IntMapOps.*
 import bluesky.core.util.VectorConcat
 import bluesky.core.world.VisionGrid
 import scala.annotation.switch
@@ -46,7 +47,7 @@ object CombatPhase:
     deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
     events: mutable.Builder[GameEvent, Vector[GameEvent]],
   ): Unit =
-    if state.underConstruction.isEmpty || state.underConstruction.get(rawId).isEmpty then
+    if !state.underConstruction.hasKey(rawId) then
       base.spec.weapon match
         case Some(weapon) =>
           val attackerId: EntityId = EntityId(rawId)
@@ -111,7 +112,7 @@ object CombatPhase:
       val events = Vector.newBuilder[GameEvent]
       var surviving: IntMap[Projectile] = IntMap.empty
 
-      state.projectiles.foreach: (rawId, proj) =>
+      state.projectiles.foreachEntry: (rawId, proj) =>
         val aimPos: Vec2 = proj.targetId
           .flatMap(state.entityOf)
           .map(_.transform.position)
@@ -125,11 +126,11 @@ object CombatPhase:
           if proj.splashRadius.isPositive then
             val victims: Vector[EntityId] = state.spatialGrid.queryRadius(aimPos, proj.splashRadius, state.entities)
             victims.foreach: victimId =>
-              if state.vitals.contains(victimId.value) then
+              if state.vitals.hasKey(victimId.value) then
                 deltas += WorldDelta.DealDamage(victimId, proj.damage, proj.owner)
           else
             proj.targetId.foreach: tid =>
-              if state.vitals.contains(tid.value) then
+              if state.vitals.hasKey(tid.value) then
                 deltas += WorldDelta.DealDamage(tid, proj.damage, proj.owner)
           events += GameEvent.ProjectileImpacted(aimPos, proj.splashRadius)
         else
