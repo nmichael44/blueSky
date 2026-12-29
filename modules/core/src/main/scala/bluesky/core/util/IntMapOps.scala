@@ -11,13 +11,13 @@ import scala.collection.immutable.IntMap
 object IntMapOps:
   private val AbsentSentinel: AnyRef = new AnyRef
 
-  extension [V](map: IntMap[V])
-    /** Returns `true` iff `key` is present in `map`, without boxing `key` or allocating `Some`. */
+  extension [V](m: IntMap[V])
+    /** Returns `true` iff `key` is present in `m`, without boxing `key` or allocating `Some`. */
     inline def hasKey(key: Int): Boolean =
-      map.asInstanceOf[IntMap[AnyRef]].getOrElse(key, AbsentSentinel) ne AbsentSentinel
+      m.asInstanceOf[IntMap[AnyRef]].getOrElse(key, AbsentSentinel) ne AbsentSentinel
 
     /** Returns the value for `key`, or `null` if absent, without allocating `Some`. */
     inline def getOrNull(key: Int)(using V <:< AnyRef): V | Null =
-      map.getOrElse(key, null)
+      m.getOrElse(key, null)
   end extension
 end IntMapOps
