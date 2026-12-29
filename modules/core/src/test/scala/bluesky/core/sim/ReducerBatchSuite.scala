@@ -9,8 +9,8 @@ import org.scalacheck.Gen
 import org.scalacheck.Prop.*
 import scala.collection.immutable.IntMap
 
-/** Large `BatchUpdateMovement` deltas rebuild whole tables in one pass. The result must be the same as with one delta for
-  * each update, which are too small for that.
+/** Large `BatchUpdateMovement` deltas rebuild whole tables in one pass. The result must be the same as with one delta
+  * for each update, which are too small for that.
   */
 final class ReducerBatchSuite extends ScalaCheckSuite:
   private inline val DefaultSeed = 7L
@@ -105,7 +105,8 @@ final class ReducerBatchSuite extends ScalaCheckSuite:
     val (deadId, repeatedId, lastValue) = (10, 20, 7)
     val state: GameState = emptyState.copy(
       entities = IntMap.from(ids.filter(_ != deadId).map(id => id -> EntityBase(spec, player, transformAt(id, 0)))),
-      velocities = IntMap(deadId -> Vec2.UnitX, repeatedId -> Vec2.UnitX),
+      // Half of the entries are missing, and there are still enough for a rebuild.
+      velocities = IntMap.from(ids.filter(_ % 2 == 0).map(_ -> Vec2.UnitX)),
     )
     val updated: Vector[(Int, Vec2)] =
       ids.flatMap: id =>

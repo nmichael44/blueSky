@@ -12,8 +12,8 @@ import scala.collection.mutable
 object Reducer:
   private inline val MinPlayersForVictory = 2
   // A single update copies the way down to its entry, and a rebuild copies the whole table. So a rebuild takes at least
-  // this many updates to pay off, and one for this many entries.
-  private inline val MinBulkUpdates = 32
+  // this many updates and entries to pay off, and one update for this many entries.
+  private inline val MinBulkSize = 32
   private inline val EntriesPerBulkUpdate = 4
 
   def applyDeltas(
@@ -696,12 +696,17 @@ object Reducer:
   ): IntMap[A] =
     if isBulk(updates, table) then
       val newEntries: mutable.ArrayBuilder.ofInt = new mutable.ArrayBuilder.ofInt
-      val rebuilt: IntMap[A] =
+      var acc: IntMap[A] =
         rebuildWith(table, updates, index => newEntries += index): (key, old, value) =>
           if entities.hasKey(key) then value else old
-      newEntries.result().foldLeft(rebuilt): (acc, index) =>
-        val key: Int = updates.keys(index)
-        if entities.hasKey(key) then acc.updated(key, updates.valueAt(index)) else acc
+      // Not `foldLeft`, which boxes each index.
+      val missing: Array[Int] = newEntries.result()
+      var i: Int = 0
+      while i < missing.length do
+        val key: Int = updates.keys(missing(i))
+        if entities.hasKey(key) then acc = acc.updated(key, updates.valueAt(missing(i)))
+        i += 1
+      acc
     else
       var acc: IntMap[A] = table
       updates.foreach: (key, value) =>
@@ -711,7 +716,10 @@ object Reducer:
 
   /** Whether `rebuildWith` can take these updates, and is likely to be faster than updating entries one by one. */
   private def isBulk(updates: IntPairs[?], table: IntMap[?]): Boolean =
-    updates.size >= MinBulkUpdates && updates.size * EntriesPerBulkUpdate >= table.size && updates.isSorted
+    updates.size >= MinBulkSize && {
+      val entryCount: Int = table.size
+      entryCount >= MinBulkSize && updates.size * EntriesPerBulkUpdate >= entryCount && updates.isSorted
+    }
   end isBulk
 
   /** Rebuilds `table` in one pass, with `merge(key, old, update)` in place of each entry that has an update. The last
