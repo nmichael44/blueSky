@@ -2,7 +2,8 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ DeterministicRng, Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.util.VectorConcat
+import bluesky.core.util.{ IntPairs, VectorConcat }
+import bluesky.core.util.IntMapOps.*
 import bluesky.core.world.{ FlowFieldCache, SpatialGrid, StaticMap, VisionGrid }
 import scala.annotation.switch
 import scala.collection.immutable.{ BitSet, IntMap }
@@ -223,7 +224,7 @@ object Reducer:
 
         case WorldDelta.SetCombatStateTag =>
           val d: WorldDelta.SetCombatState = delta.asInstanceOf[WorldDelta.SetCombatState]
-          if entities.contains(d.entityId.value) then
+          if entities.hasKey(d.entityId.value) then
             combat = combat.updated(d.entityId.value, d.state)
             mutated = true
 
@@ -273,7 +274,7 @@ object Reducer:
 
         case WorldDelta.SetProductionQueueTag =>
           val d: WorldDelta.SetProductionQueue = delta.asInstanceOf[WorldDelta.SetProductionQueue]
-          if entities.contains(d.buildingId.value) then
+          if entities.hasKey(d.buildingId.value) then
             producers = producers.updated(d.buildingId.value, d.queue)
             mutated = true
 
@@ -313,11 +314,11 @@ object Reducer:
           val d: WorldDelta.SetHarvesterState = delta.asInstanceOf[WorldDelta.SetHarvesterState]
           val key: Int = d.workerId.value
           d.state match
-            case Some(harvester) if entities.contains(key) =>
+            case Some(harvester) if entities.hasKey(key) =>
               harvesters = harvesters.updated(key, harvester)
               mutated = true
             case _ =>
-              if harvesters.contains(key) then
+              if harvesters.hasKey(key) then
                 harvesters = harvesters - key
                 mutated = true
 
@@ -325,11 +326,11 @@ object Reducer:
           val d: WorldDelta.SetCargo = delta.asInstanceOf[WorldDelta.SetCargo]
           val key: Int = d.workerId.value
           d.cargo match
-            case Some(carried) if entities.contains(key) =>
+            case Some(carried) if entities.hasKey(key) =>
               cargo = cargo.updated(key, carried)
               mutated = true
             case _ =>
-              if cargo.contains(key) then
+              if cargo.hasKey(key) then
                 cargo = cargo - key
                 mutated = true
 
@@ -433,7 +434,7 @@ object Reducer:
             else
               initialOrders.current match
                 case Some(gather: UnitOrder.Gather)
-                    if spec.isWorker && resources.contains(gather.resourceId.value) =>
+                    if spec.isWorker && resources.hasKey(gather.resourceId.value) =>
                   val harvester: HarvesterState = HarvesterState(
                     resourceId = gather.resourceId,
                     dropoffId = None,
@@ -584,7 +585,7 @@ object Reducer:
           mutated = true
           emit(GameEvent.BuildingCompleted(buildingId, base.kind, base.owner))
         case None =>
-          if underConstruction.contains(key) then
+          if underConstruction.hasKey(key) then
             underConstruction = underConstruction - key
             mutated = true
     end completeBuilding
@@ -596,9 +597,10 @@ object Reducer:
 
         case Some(base) =>
           val spec: UnitSpec = base.spec
+          val isCompleted: Boolean = !underConstruction.hasKey(key)
           val supplyRefund: Int = -spec.supplyCost
           val supplyCapLoss: Int =
-            if !underConstruction.contains(key) then -spec.supplyProvided else 0
+            if isCompleted then -spec.supplyProvided else 0
           val buildingDelta: Int = if spec.isBuilding then -1 else 0
           if supplyRefund != 0 || supplyCapLoss != 0 || buildingDelta != 0 then
             updatePlayer(base.owner, _.adjustCounts(supplyRefund, supplyCapLoss, buildingDelta))
@@ -608,7 +610,7 @@ object Reducer:
             buildings = removeOwned(buildings, base.owner, entityId)
             buildingDestroyed = true
           if spec.isRefinery then detachRefinery(entityId)
-          if spec.isDropoff && !underConstruction.contains(key) then
+          if spec.isDropoff && isCompleted then
             dropoffs = removeOwned(dropoffs, base.owner, entityId)
             dropoffVersion += 1
           refundDroppedBuilds(entityId, base.owner, OrderQueue.Empty)
@@ -670,23 +672,24 @@ object Reducer:
 
   private def applyTransformBatch(
     entities: IntMap[EntityBase],
-    transforms: Vector[(Int, Transform)],
+    transforms: IntPairs[Transform],
   ): IntMap[EntityBase] =
-    transforms.foldLeft(entities):
-      case (acc, (key, newTransform)) =>
-        acc.get(key) match
-          case Some(base) => acc.updated(key, base.copy(transform = newTransform))
-          case None       => acc
+    var acc: IntMap[EntityBase] = entities
+    transforms.foreach: (key, newTransform) =>
+      val base: EntityBase | Null = acc.getOrNull(key)
+      if base ne null then acc = acc.updated(key, base.copy(transform = newTransform))
+    acc
   end applyTransformBatch
 
   private def applyComponentBatch[A](
     table: IntMap[A],
     entities: IntMap[EntityBase],
-    updates: Vector[(Int, A)],
+    updates: IntPairs[A],
   ): IntMap[A] =
-    updates.foldLeft(table):
-      case (acc, (key, value)) =>
-        if entities.contains(key) then acc.updated(key, value) else acc
+    var acc: IntMap[A] = table
+    updates.foreach: (key, value) =>
+      if entities.hasKey(key) then acc = acc.updated(key, value)
+    acc
   end applyComponentBatch
 
   /** Whether the square is on buildable ground without buildings. `Placement` adds the rules for resource nodes. */

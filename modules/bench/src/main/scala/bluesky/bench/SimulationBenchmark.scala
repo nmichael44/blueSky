@@ -242,8 +242,8 @@ object SimulationBenchmark extends IOApp:
       val (routes, updatedCachesOpt) = MovementPhase.resolveRoutesSequential(goals, afterEcon, standing, rules)
       val t3: Long = System.nanoTime()
 
-      val allIds: Vector[Int] = afterEcon.entities.keysIterator.toVector
-      val moveRes: MovementShardResult = MovementPhase.runShard(allIds, afterEcon, standing, rules, routes)
+      val allEntities: EntityShard = EntityShard.allOf(afterEcon.entities)
+      val moveRes: MovementShardResult = MovementPhase.runShard(allEntities, afterEcon, standing, rules, routes)
       val moveDeltas: Vector[WorldDelta] = MovementPhase.mergeShards(Vector(moveRes))
       val allMoveDeltas: Vector[WorldDelta] = moveDeltas ++ updatedCachesOpt.map(WorldDelta.SetFlowFieldCaches(_))
       val (afterMove, _) = Reducer.applyDeltas(afterEcon, allMoveDeltas, rules)

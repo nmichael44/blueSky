@@ -314,8 +314,7 @@ object StateHash:
 
     def intMap[A](table: IntMap[A])(f: (Int, A) => Unit): Unit =
       int(table.size)
-      table.foreach: (k, v) =>
-        f(k, v)
+      table.foreachEntry(f)
     end intMap
 
     def bitSet(bits: BitSet): Unit =

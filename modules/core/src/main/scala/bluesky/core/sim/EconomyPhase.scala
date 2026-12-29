@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.util.IntMapOps.*
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
 
@@ -94,7 +95,7 @@ object EconomyPhase:
     /** Claims the node for `workerId`. Returns `false` when another worker is extracting from it or is next in line. */
     def tryClaim(resourceId: EntityId, workerId: EntityId, durationTicks: Int): Boolean =
       val isFree: Boolean =
-        !busyTicks.contains(resourceId.value) && nextInLine.get(resourceId.value).forall((id, _) => id == workerId)
+        !busyTicks.hasKey(resourceId.value) && nextInLine.get(resourceId.value).forall((id, _) => id == workerId)
       if isFree then busyTicks = busyTicks.updated(resourceId.value, durationTicks)
       isFree
     end tryClaim
@@ -109,7 +110,7 @@ object EconomyPhase:
       */
     def nearestFreePatch(from: Vec2): Option[(EntityId, EntityBase)] =
       nearestNode(state, from, ResourceKind.Minerals): (rawId, distSq) =>
-        distSq <= PatchSwitchRadiusSq && !busyTicks.contains(rawId) && !nextInLine.contains(rawId)
+        distSq <= PatchSwitchRadiusSq && !busyTicks.hasKey(rawId) && !nextInLine.hasKey(rawId)
     end nearestFreePatch
   end NodeOccupancy
 
@@ -120,15 +121,19 @@ object EconomyPhase:
     isEligible: (Int, Fixed) => Boolean,
   ): Option[(EntityId, EntityBase)] =
     var bestDistSq: Fixed = Fixed.MaxValue
-    var best: Option[(EntityId, EntityBase)] = None
-    state.resources.foreach: (rawId, node) =>
+    var bestId: Int = NoEntityId
+    var bestBase: EntityBase | Null = null
+    state.resources.foreachEntry: (rawId, node) =>
       if node.kind == kind && !node.isDepleted then
-        state.entities.get(rawId).foreach: base =>
+        val base: EntityBase | Null = state.entities.getOrNull(rawId)
+        if base ne null then
           val distSq: Fixed = base.transform.position.distanceSquaredTo(from)
           if distSq < bestDistSq && isEligible(rawId, distSq) then
             bestDistSq = distSq
-            best = Some((EntityId(rawId), base))
-    best
+            bestId = rawId
+            bestBase = base
+    if bestId == NoEntityId then None
+    else Some((EntityId(bestId), bestBase.nn))
   end nearestNode
 
   /** The nearest mineral patch with minerals left anywhere on the map, busy or not. */

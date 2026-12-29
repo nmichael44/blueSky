@@ -64,8 +64,7 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
       routeResult <- computeRoutesParallel(afterEconomy, standing, rules)
       (routes, updatedCachesOpt) = routeResult
 
-      entityIds: Vector[Int] = afterEconomy.entities.keysIterator.toVector
-      moveShards: Vector[Vector[Int]] = entityIds.grouped(shardSize).toVector
+      moveShards: Vector[EntityShard] = EntityShard.shardsOf(afterEconomy.entities, shardSize)
       moveShardResults <- runMovementShardsParallel(moveShards, afterEconomy, standing, rules, routes)
 
       afterMoveResult <- sync.delay:
@@ -77,8 +76,7 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
         (afterMove, VectorConcat.concat(moveShardResults.flatMap(_.events), moveReduceEvents), acquiredTargets)
       (afterMove, moveEvents, acquiredTargets) = afterMoveResult
 
-      combatEntityIds: Vector[Int] = afterMove.entities.keysIterator.toVector
-      combatShards: Vector[Vector[Int]] = combatEntityIds.grouped(shardSize).toVector
+      combatShards: Vector[EntityShard] = EntityShard.shardsOf(afterMove.entities, shardSize)
       combatShardResults <- runCombatShardsParallel(combatShards, afterMove, rules, acquiredTargets)
 
       afterSpatialResult <- sync.delay:
@@ -135,7 +133,7 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
   end computeRoutesParallel
 
   private def runMovementShardsParallel(
-    shards: Vector[Vector[Int]],
+    shards: Vector[EntityShard],
     state: GameState,
     standing: StandingUnits,
     rules: GameRules,
@@ -148,7 +146,7 @@ final class ParallelStepper[F[_]: { Sync as sync, Parallel }](
   end runMovementShardsParallel
 
   private def runCombatShardsParallel(
-    shards: Vector[Vector[Int]],
+    shards: Vector[EntityShard],
     state: GameState,
     rules: GameRules,
     preAcquiredTargets: AcquiredTargets,

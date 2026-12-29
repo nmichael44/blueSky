@@ -2,7 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
-import bluesky.core.util.SortedVector
+import bluesky.core.util.{ IntPairs, SortedVector }
 import bluesky.core.world.{ FlowField, FlowFieldCache, SpatialGrid }
 import munit.FunSuite
 import scala.collection.immutable.IntMap
@@ -183,9 +183,12 @@ final class ReducerSuite extends FunSuite:
       WorldDelta.DepleteResource(resourceId, 10, player1),
       WorldDelta.SetOrderQueue(marineId, OrderQueue(Vector(UnitOrder.MoveTo(Vec2.fromInts(15, 15))))),
       WorldDelta.BatchUpdateMovement(
-        transforms = Vector(marineId.value -> Transform(Vec2.fromInts(13, 13), Fixed.One, Fixed.fromRatio(3L, 8L))),
-        velocities = Vector(marineId.value -> Vec2.fromInts(1, 0)),
-        orders = Vector(marineId.value -> OrderQueue.Empty),
+        transforms = IntPairs.single(
+          marineId.value,
+          Transform(Vec2.fromInts(13, 13), Fixed.One, Fixed.fromRatio(3L, 8L)),
+        ),
+        velocities = IntPairs.single(marineId.value, Vec2.fromInts(1, 0)),
+        orders = IntPairs.single(marineId.value, OrderQueue.Empty),
       ),
       WorldDelta.SetCombatState(marineId, CombatState(cooldownTicks = 8, targetId = Some(workerId))),
       WorldDelta.SpawnProjectile(

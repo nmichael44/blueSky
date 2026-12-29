@@ -2,6 +2,7 @@ package bluesky.core.sim
 
 import bluesky.core.math.{ Fixed, Vec2 }
 import bluesky.core.model.*
+import bluesky.core.util.IntPairs
 import bluesky.core.world.{ FlowFieldCache, SpatialGrid, VisionGrid }
 import scala.collection.immutable.IntMap
 
@@ -70,9 +71,9 @@ enum WorldDelta(val tag: Int):
   case SetOrderQueue(entityId: EntityId, queue: OrderQueue)
       extends WorldDelta(WorldDelta.SetOrderQueueTag)
   case BatchUpdateMovement(
-    transforms: Vector[(Int, Transform)],
-    velocities: Vector[(Int, Vec2)],
-    orders: Vector[(Int, OrderQueue)],
+    transforms: IntPairs[Transform],
+    velocities: IntPairs[Vec2],
+    orders: IntPairs[OrderQueue],
   ) extends WorldDelta(WorldDelta.BatchUpdateMovementTag)
   case SetCombatState(entityId: EntityId, state: CombatState)
       extends WorldDelta(WorldDelta.SetCombatStateTag)
