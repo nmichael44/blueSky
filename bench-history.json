@@ -2650,5 +2650,44 @@
       "visionGrid": 0.0818,
       "total": 0.7302
     }
+  },
+  {
+    "sha": "61c95dfe895b671be0b4123fea4d9e5be085d251",
+    "shortSha": "61c95df",
+    "date": "2026-12-29T22:22:00+02:00",
+    "message": "fix(core): stop units that share a target from pushing each other forever (#154)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 510,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-7760843201027186390",
+    "sequential": {
+      "avgMs": 1.1576,
+      "p50Ms": 1.066,
+      "p95Ms": 1.2754,
+      "p99Ms": 3.6062,
+      "maxMs": 4.2754
+    },
+    "parallel": {
+      "avgMs": 1.4489,
+      "p50Ms": 1.261,
+      "p95Ms": 3.1002,
+      "p99Ms": 4.1716,
+      "maxMs": 4.3502
+    },
+    "phasesMs": {
+      "command": 0.0398,
+      "economy": 0.0832,
+      "flowFields": 0.1857,
+      "movement": 0.6669,
+      "combat": 0.1399,
+      "resolution": 0.0118,
+      "spatialGrid": 0.0301,
+      "visionGrid": 0.1264,
+      "total": 1.2837
+    }
   }
 ]
