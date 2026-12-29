@@ -2611,5 +2611,44 @@
       "visionGrid": 0.0974,
       "total": 2.0057
     }
+  },
+  {
+    "sha": "6d9e4bed422918c5fe54ecb062ceaad9bb94704c",
+    "shortSha": "6d9e4be",
+    "date": "2026-12-29T22:10:37+02:00",
+    "message": "perf(core): halve the sequential tick time with NearbyEntities and one-pass movement batches (#153)",
+    "cores": 4,
+    "mapWidth": 160,
+    "mapHeight": 160,
+    "initialEntities": 584,
+    "survivingEntities": 510,
+    "measuredTicks": 120,
+    "bitIdentical": true,
+    "stateHash": "-7760843201027186390",
+    "sequential": {
+      "avgMs": 0.6768,
+      "p50Ms": 0.6313,
+      "p95Ms": 0.7763,
+      "p99Ms": 2.1827,
+      "maxMs": 2.3578
+    },
+    "parallel": {
+      "avgMs": 0.9355,
+      "p50Ms": 0.7456,
+      "p95Ms": 2.1259,
+      "p99Ms": 3.2127,
+      "maxMs": 3.801
+    },
+    "phasesMs": {
+      "command": 0.0561,
+      "economy": 0.0398,
+      "flowFields": 0.0884,
+      "movement": 0.3747,
+      "combat": 0.0696,
+      "resolution": 0.0058,
+      "spatialGrid": 0.0141,
+      "visionGrid": 0.0818,
+      "total": 0.7302
+    }
   }
 ]
