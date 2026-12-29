@@ -6,6 +6,7 @@ import bluesky.core.util.VectorConcat
 import bluesky.core.world.VisionGrid
 import scala.annotation.switch
 import scala.collection.immutable.IntMap
+import scala.collection.mutable
 
 final case class CombatShardResult(
   deltas: Vector[WorldDelta],
@@ -22,70 +23,85 @@ object CombatPhase:
   private inline val ReadyCooldown = 0
   private inline val NoEntityId = -1
 
-  /** Runs weapon cooldowns, target acquisition, and firing for a deterministic shard of entity IDs. */
+  /** Runs weapon cooldowns, target acquisition, and firing for a deterministic shard of entities. */
   def runUnitShard(
-    entityIds: Vector[Int],
+    shard: EntityShard,
     state: GameState,
     rules: GameRules,
     preAcquiredTargets: AcquiredTargets = AcquiredTargets.Empty,
   ): CombatShardResult =
-    val deltas = Vector.newBuilder[WorldDelta]
-    val events = Vector.newBuilder[GameEvent]
+    val deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]] = Vector.newBuilder[WorldDelta]
+    val events: mutable.Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
 
-    entityIds.foreach: rawId =>
-      state.entities.get(rawId) match
-        case Some(base) if !state.underConstruction.contains(rawId) =>
-          base.spec.weapon match
-            case Some(weapon) =>
-              val attackerId: EntityId = EntityId(rawId)
-              val currentCombat: CombatState = state.combat.getOrElse(rawId, CombatState.Ready)
-              val nextCooldown: Int = math.max(ReadyCooldown, currentCombat.cooldownTicks - CooldownStep)
-
-              if nextCooldown > ReadyCooldown then
-                deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, currentCombat.targetId))
-              else
-                val targetOpt: Option[(EntityId, EntityBase)] =
-                  resolveTarget(attackerId, base, weapon, state, preAcquiredTargets)
-
-                targetOpt match
-                  case Some((targetId, targetBase)) =>
-                    val effectiveRange: Fixed = base.spec.attackReach + targetBase.transform.radius
-                    val distSq: Fixed = base.transform.position.distanceSquaredTo(targetBase.transform.position)
-
-                    if distSq <= effectiveRange.squared then
-                      deltas += WorldDelta.SetCombatState(
-                        attackerId,
-                        CombatState(weapon.cooldownTicks, Some(targetId)),
-                      )
-                      if weapon.isProjectile then
-                        deltas += WorldDelta.SpawnProjectile(
-                          owner = base.owner,
-                          startPos = base.transform.position,
-                          targetPos = targetBase.transform.position,
-                          targetId = Some(targetId),
-                          speed = weapon.projectileSpeed,
-                          damage = weapon.damage,
-                          splashRadius = weapon.splashRadius,
-                        )
-                      else
-                        deltas += WorldDelta.DealDamage(targetId, weapon.damage, base.owner)
-                      events += GameEvent.WeaponFired(
-                        attackerId,
-                        targetId,
-                        base.transform.position,
-                        targetBase.transform.position,
-                      )
-                    else if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId != Some(targetId) then
-                      deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, Some(targetId)))
-
-                  case None =>
-                    if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId.isDefined then
-                      deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, None))
-            case None => ()
-        case _ => ()
+    shard.foreach((rawId, base) => stepUnit(rawId, base, state, preAcquiredTargets, deltas, events))
 
     CombatShardResult(deltas.result(), events.result())
   end runUnitShard
+
+  private def stepUnit(
+    rawId: Int,
+    base: EntityBase,
+    state: GameState,
+    preAcquiredTargets: AcquiredTargets,
+    deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]],
+    events: mutable.Builder[GameEvent, Vector[GameEvent]],
+  ): Unit =
+    if state.underConstruction.isEmpty || state.underConstruction.get(rawId).isEmpty then
+      base.spec.weapon match
+        case Some(weapon) =>
+          val attackerId: EntityId = EntityId(rawId)
+          val currentCombat: CombatState = state.combat.getOrElse(rawId, CombatState.Ready)
+          val nextCooldown: Int = math.max(ReadyCooldown, currentCombat.cooldownTicks - CooldownStep)
+
+          if nextCooldown > ReadyCooldown then
+            deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, currentCombat.targetId))
+          else
+            val targetOpt: Option[(EntityId, EntityBase)] =
+              resolveTarget(attackerId, base, weapon, state, preAcquiredTargets)
+
+            targetOpt match
+              case Some((targetId, targetBase)) =>
+                val effectiveRange: Fixed = base.spec.attackReach + targetBase.transform.radius
+                val distSq: Fixed = base.transform.position.distanceSquaredTo(targetBase.transform.position)
+
+                if distSq <= effectiveRange.squared then
+                  deltas += WorldDelta.SetCombatState(
+                    attackerId,
+                    CombatState(weapon.cooldownTicks, Some(targetId)),
+                  )
+                  if weapon.isProjectile then
+                    deltas += WorldDelta.SpawnProjectile(
+                      owner = base.owner,
+                      startPos = base.transform.position,
+                      targetPos = targetBase.transform.position,
+                      targetId = Some(targetId),
+                      speed = weapon.projectileSpeed,
+                      damage = weapon.damage,
+                      splashRadius = weapon.splashRadius,
+                    )
+                  else
+                    deltas += WorldDelta.DealDamage(targetId, weapon.damage, base.owner)
+                  events += GameEvent.WeaponFired(
+                    attackerId,
+                    targetId,
+                    base.transform.position,
+                    targetBase.transform.position,
+                  )
+                else if nextCooldown != currentCombat.cooldownTicks || !hasTarget(currentCombat.targetId, targetId)
+                then
+                  deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, Some(targetId)))
+
+              case None =>
+                if nextCooldown != currentCombat.cooldownTicks || currentCombat.targetId.isDefined then
+                  deltas += WorldDelta.SetCombatState(attackerId, CombatState(nextCooldown, None))
+        case None => ()
+  end stepUnit
+
+  private def hasTarget(targetOpt: Option[EntityId], targetId: EntityId): Boolean =
+    targetOpt match
+      case Some(existing) => existing == targetId
+      case None           => false
+  end hasTarget
 
   /** Advances all in-flight projectiles, resolving direct hits and AoE splash impacts. */
   def stepProjectiles(state: GameState): (Vector[WorldDelta], Vector[GameEvent]) =
@@ -130,10 +146,12 @@ object CombatPhase:
     rules: GameRules,
     preAcquiredTargets: AcquiredTargets = AcquiredTargets.Empty,
   ): (Vector[WorldDelta], Vector[GameEvent]) =
-    val allIds: Vector[Int] = state.entities.keysIterator.toVector
-    val unitResult: CombatShardResult = runUnitShard(allIds, state, rules, preAcquiredTargets)
+    val deltas: mutable.Builder[WorldDelta, Vector[WorldDelta]] = Vector.newBuilder[WorldDelta]
+    val events: mutable.Builder[GameEvent, Vector[GameEvent]] = Vector.newBuilder[GameEvent]
+    state.entities.foreachEntry: (rawId, base) =>
+      stepUnit(rawId, base, state, preAcquiredTargets, deltas, events)
     val (projDeltas, projEvents) = stepProjectiles(state)
-    (VectorConcat.concat(unitResult.deltas, projDeltas), VectorConcat.concat(unitResult.events, projEvents))
+    (VectorConcat.concat(deltas.result(), projDeltas), VectorConcat.concat(events.result(), projEvents))
   end run
 
   /** Finds the nearest visible living enemy within `searchRange` of `base` (using zero-allocation `SpatialGrid`). */

@@ -269,16 +269,16 @@ object MovementPhase:
     finishRoutes(plans, flowFieldRequests(plans, rules).map(computeFlowField(_, rules)), state, rules)
   end resolveRoutesSequential
 
-  /** Runs movement and local separation for a deterministic slice of entity IDs. */
+  /** Runs movement and local separation for a deterministic shard of entities. */
   def runShard(
-    entityIds: Vector[Int],
+    shard: EntityShard,
     state: GameState,
     standing: StandingUnits,
     rules: GameRules,
     routes: IntMap[PlayerRoutes],
   ): MovementShardResult =
     val runner: ShardRunner = ShardRunner(state, standing, rules, routes)
-    entityIds.foreach(runner.stepEntity)
+    shard.foreach((rawId, base) => runner.stepEntity(rawId, base))
     runner.result()
   end runShard
 
@@ -302,60 +302,58 @@ object MovementPhase:
     private lazy val stoppedCrowds: ParkedCrowds = ParkedCrowds(state, standing, includesHolding = false)
     private val holdingUnits: HoldingUnits = HoldingUnits(state, standing)
 
-    def stepEntity(rawId: Int): Unit =
-      state.entities.get(rawId) match
-        case Some(base) if base.spec.moveSpeed.isPositive =>
-          val queue: OrderQueue = state.orders.getOrElse(rawId, OrderQueue.Empty)
-          queue.current match
-            case None =>
-              idleSeparate(rawId, base)
-            case Some(order) =>
-              (order.tag: @switch) match
-                case UnitOrder.HoldPositionTag =>
-                  clearVelocity(rawId)
+    def stepEntity(rawId: Int, base: EntityBase): Unit =
+      if base.spec.moveSpeed.isPositive then
+        val queue: OrderQueue = state.orders.getOrElse(rawId, OrderQueue.Empty)
+        queue.current match
+          case None =>
+            idleSeparate(rawId, base)
+          case Some(order) =>
+            (order.tag: @switch) match
+              case UnitOrder.HoldPositionTag =>
+                clearVelocity(rawId)
 
-                case UnitOrder.MoveToTag =>
-                  stepToWaypoint(rawId, base, order.asInstanceOf[UnitOrder.MoveTo].target, queue)
+              case UnitOrder.MoveToTag =>
+                stepToWaypoint(rawId, base, order.asInstanceOf[UnitOrder.MoveTo].target, queue)
 
-                case UnitOrder.AttackMoveTag =>
-                  val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
-                  scanEnemyForMove(rawId, base) match
-                    case Some((_, enemyBase)) => engageOrChase(rawId, base, enemyBase)
-                    case None                 => stepToWaypoint(rawId, base, target, queue)
+              case UnitOrder.AttackMoveTag =>
+                val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
+                scanEnemyForMove(rawId, base) match
+                  case Some((_, enemyBase)) => engageOrChase(rawId, base, enemyBase)
+                  case None                 => stepToWaypoint(rawId, base, target, queue)
 
-                case UnitOrder.PatrolTag =>
-                  stepPatrol(rawId, base, order.asInstanceOf[UnitOrder.Patrol], queue)
+              case UnitOrder.PatrolTag =>
+                stepPatrol(rawId, base, order.asInstanceOf[UnitOrder.Patrol], queue)
 
-                case UnitOrder.AttackTag =>
-                  val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
-                  val visionOpt: Option[VisionGrid] = state.fogOfWar.get(base.owner.value)
-                  state.entityOf(targetId) match
-                    case Some(targetBase)
-                        if state.vitals.get(targetId.value).exists(_.isAlive) &&
-                          visionOpt.forall(_.isPositionVisible(targetBase.transform.position)) =>
-                      engageOrChase(rawId, base, targetBase)
-                    case _ =>
-                      orderUpdates += (rawId -> queue.pop)
-                      clearVelocity(rawId)
+              case UnitOrder.AttackTag =>
+                val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
+                val visionOpt: Option[VisionGrid] = state.fogOfWar.get(base.owner.value)
+                state.entityOf(targetId) match
+                  case Some(targetBase)
+                      if state.vitals.get(targetId.value).exists(_.isAlive) &&
+                        visionOpt.forall(_.isPositionVisible(targetBase.transform.position)) =>
+                    engageOrChase(rawId, base, targetBase)
+                  case _ =>
+                    orderUpdates += (rawId -> queue.pop)
+                    clearVelocity(rawId)
 
-                case UnitOrder.BuildTag | UnitOrder.ConstructTag =>
-                  ConstructionPhase.siteOf(order, state, rules) match
-                    case Some(site) if ConstructionPhase.isInReach(base, site) =>
-                      workAlongWalls(rawId, base, site)
-                    case Some(site) =>
-                      siteWaypoint(rawId, base, site) match
-                        case Some(target) =>
-                          moveToward(rawId, base, target, base.transform.position.distanceSquaredTo(target))
-                        case None =>
-                          abandonedSites += WorldDelta.SetOrderQueue(EntityId(rawId), queue.pop)
-                          events += ConstructionPhase.noWayEvent(base.owner, order, site, state, rules)
-                          clearVelocity(rawId)
-                    case None =>
-                      idleSeparate(rawId, base)
+              case UnitOrder.BuildTag | UnitOrder.ConstructTag =>
+                ConstructionPhase.siteOf(order, state, rules) match
+                  case Some(site) if ConstructionPhase.isInReach(base, site) =>
+                    workAlongWalls(rawId, base, site)
+                  case Some(site) =>
+                    siteWaypoint(rawId, base, site) match
+                      case Some(target) =>
+                        moveToward(rawId, base, target, base.transform.position.distanceSquaredTo(target))
+                      case None =>
+                        abandonedSites += WorldDelta.SetOrderQueue(EntityId(rawId), queue.pop)
+                        events += ConstructionPhase.noWayEvent(base.owner, order, site, state, rules)
+                        clearVelocity(rawId)
+                  case None =>
+                    idleSeparate(rawId, base)
 
-                case _ =>
-                  idleSeparate(rawId, base)
-        case _ => ()
+              case _ =>
+                idleSeparate(rawId, base)
     end stepEntity
 
     /** The routes of a unit around those that can stop it, as far as its player knows of any. */
@@ -696,8 +694,9 @@ object MovementPhase:
     val standing: StandingUnits = StandingUnits.of(state)
     val goals: IntMap[Vector[TileCoord]] = collectGoals(state, standing, rules)
     val (routes, updatedCachesOpt) = resolveRoutesSequential(goals, state, standing, rules)
-    val allIds: Vector[Int] = state.entities.keysIterator.toVector
-    val result: MovementShardResult = runShard(allIds, state, standing, rules, routes)
+    val runner: ShardRunner = ShardRunner(state, standing, rules, routes)
+    state.entities.foreachEntry(runner.stepEntity)
+    val result: MovementShardResult = runner.result()
     val moveDeltas: Vector[WorldDelta] = mergeShards(Vector(result))
     val allDeltas: Vector[WorldDelta] = moveDeltas ++ updatedCachesOpt.map(WorldDelta.SetFlowFieldCaches(_))
     (allDeltas, result.events, result.acquiredTargets)
