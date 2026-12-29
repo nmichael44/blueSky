@@ -14,11 +14,10 @@ object IntMapOps:
   extension [V](map: IntMap[V])
     /** Returns `true` iff `key` is present in `map`, without boxing `key` or allocating `Some`. */
     inline def hasKey(key: Int): Boolean =
-      map.nonEmpty && (map.asInstanceOf[IntMap[AnyRef]].getOrElse(key, AbsentSentinel) ne AbsentSentinel)
+      map.asInstanceOf[IntMap[AnyRef]].getOrElse(key, AbsentSentinel) ne AbsentSentinel
 
     /** Returns the value for `key`, or `null` if absent, without allocating `Some`. */
     inline def getOrNull(key: Int)(using V <:< AnyRef): V | Null =
-      if map.isEmpty then null
-      else map.getOrElse(key, null)
+      map.getOrElse(key, null)
   end extension
 end IntMapOps
