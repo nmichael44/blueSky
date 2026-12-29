@@ -1,7 +1,7 @@
 package bluesky.core.world
 
 import bluesky.core.math.{ Fixed, Vec2 }
-import bluesky.core.model.EntityBase
+import bluesky.core.model.{ EntityBase, PlayerId }
 import bluesky.core.util.IntMapOps.*
 import scala.collection.immutable.IntMap
 
@@ -25,7 +25,12 @@ final class NearbyEntities private (
   xs: IArray[Long],
   ys: IArray[Long],
   radii: IArray[Long],
+  owners: IArray[Int],
+  // The players with entities in each cell, as a set of `playerBit`s.
+  cellPlayers: IArray[Int],
 ):
+  import NearbyEntities.*
+
   /** Visits every entity whose bounding circle intersects `(center, radius)`, in cell `(cy, cx)` + ascending id order. */
   def foreachInRadius(center: Vec2, radius: Fixed)(visitor: SpatialGrid.RadiusVisitor): Unit =
     foreachCellRow(center, radius): (firstCell, lastCell) =>
@@ -36,6 +41,25 @@ final class NearbyEntities private (
         visitIfInRadius(i, center, radius, visitor)
         i += 1
   end foreachInRadius
+
+  /** Like `foreachInRadius`, but only visits the entities of other players than `owner`, and no neutral ones. Skips
+    * cells without any, as most units are surrounded by their own.
+    */
+  def foreachEnemyInRadius(owner: PlayerId, center: Vec2, radius: Fixed)(visitor: SpatialGrid.RadiusVisitor): Unit =
+    val ownerId: Int = owner.value
+    val enemyBits: Int = if hasOwnBit(ownerId) then ~playerBit(ownerId) else AllPlayers
+    foreachCellRow(center, radius): (firstCell, lastCell) =>
+      var cell: Int = firstCell
+      while cell <= lastCell do
+        if (cellPlayers(cell) & enemyBits) != 0 then
+          val end: Int = cellStarts(cell + 1)
+          var i: Int = cellStarts(cell)
+          while i < end do
+            val otherId: Int = owners(i)
+            if otherId != ownerId && !PlayerId(otherId).isNeutral then visitIfInRadius(i, center, radius, visitor)
+            i += 1
+        cell += 1
+  end foreachEnemyInRadius
 
   private inline def foreachCellRow(center: Vec2, radius: Fixed)(inline visitRow: (Int, Int) => Unit): Unit =
     if cols > 0 && !radius.isNegative then
@@ -60,6 +84,15 @@ final class NearbyEntities private (
 end NearbyEntities
 
 object NearbyEntities:
+  private inline val AllPlayers = -1
+  private inline val MaxOwnBit = 30
+  private inline val SharedBit = 31
+
+  private def hasOwnBit(playerId: Int): Boolean = playerId >= 0 && playerId <= MaxOwnBit
+
+  /** Players with a higher id share one bit. Their cells are never skipped. */
+  private def playerBit(playerId: Int): Int = 1 << (if hasOwnBit(playerId) then playerId else SharedBit)
+
   /** Leaves out what is in `grid` but no longer in `entities`, and what has been added since `grid` was built. */
   def of(grid: SpatialGrid, entities: IntMap[EntityBase]): NearbyEntities =
     val cells: IArray[IArray[Int]] = grid.cells
@@ -75,6 +108,8 @@ object NearbyEntities:
     val xs: Array[Long] = new Array[Long](capacity)
     val ys: Array[Long] = new Array[Long](capacity)
     val radii: Array[Long] = new Array[Long](capacity)
+    val owners: Array[Int] = new Array[Int](capacity)
+    val cellPlayers: Array[Int] = new Array[Int](cells.length)
     var count: Int = 0
     c = 0
     while c < cells.length do
@@ -89,6 +124,8 @@ object NearbyEntities:
           xs(count) = base.transform.position.x.raw
           ys(count) = base.transform.position.y.raw
           radii(count) = base.transform.radius.raw
+          owners(count) = base.owner.value
+          if !base.owner.isNeutral then cellPlayers(c) |= playerBit(base.owner.value)
           count += 1
         i += 1
       c += 1
@@ -104,6 +141,8 @@ object NearbyEntities:
       xs = IArray.unsafeFromArray(xs),
       ys = IArray.unsafeFromArray(ys),
       radii = IArray.unsafeFromArray(radii),
+      owners = IArray.unsafeFromArray(owners),
+      cellPlayers = IArray.unsafeFromArray(cellPlayers),
     )
   end of
 end NearbyEntities

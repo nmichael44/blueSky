@@ -18,7 +18,8 @@ final class NearbyEntitiesSuite extends ScalaCheckSuite:
   private type Visit = (Int, EntityBase, Fixed)
 
   private val spec: UnitSpec = StandardUnits.Specs(UnitKinds.Marine.value)
-  private val owners: Vector[PlayerId] = Vector(0, 1, 2, 3).map(PlayerId(_))
+  // Neutral, some usual players, and some around the highest id with a bit of its own.
+  private val owners: Vector[PlayerId] = Vector(0, 1, 2, 30, 31, 32).map(PlayerId(_))
   private val radii: Vector[Fixed] =
     Vector(Fixed.fromRatio(3L, 8L), Fixed.fromRatio(3L, 4L), Fixed.fromRatio(3L, 2L))
 
@@ -62,6 +63,16 @@ final class NearbyEntitiesSuite extends ScalaCheckSuite:
         assertEquals(
           visitsOf(nearby.foreachInRadius(center, radius)(_)),
           visitsOf(grid.foreachInRadius(center, radius, now)(_)),
+        )
+
+  property("foreachEnemyInRadius visits the same as foreachInRadius without own and neutral entities"):
+    forAll(genEntities, genQuery, Gen.oneOf(owners)):
+      case (entities, (center, radius), owner) =>
+        val nearby: NearbyEntities = NearbyEntities.of(SpatialGrid.build(MapSize, MapSize, entities), entities)
+        val all: Vector[Visit] = visitsOf(nearby.foreachInRadius(center, radius)(_))
+        assertEquals(
+          visitsOf(nearby.foreachEnemyInRadius(owner, center, radius)(_)),
+          all.filter((_, base, _) => base.owner != owner && !base.owner.isNeutral),
         )
 
   test("nothing is visited without a grid, without entities, or with a negative radius"):

@@ -167,18 +167,17 @@ object CombatPhase:
     var bestBase: EntityBase | Null = null
     var bestDistSq: Fixed = Fixed.MaxValue
 
-    state.nearby.foreachInRadius(selfBase.transform.position, searchRange):
+    state.nearby.foreachEnemyInRadius(selfOwner, selfBase.transform.position, searchRange):
       (rawId, otherBase, distSq) =>
-        if !otherBase.owner.isNeutral && otherBase.owner != selfOwner then
-          val isBetter: Boolean =
-            bestId == NoEntityId || distSq < bestDistSq || (distSq == bestDistSq && rawId < bestId)
-          if isBetter &&
-            state.vitals.get(rawId).exists(_.isAlive) &&
-            isPositionVisibleTo(otherBase.transform.position, visionOpt)
-          then
-            bestId = rawId
-            bestBase = otherBase
-            bestDistSq = distSq
+        val isBetter: Boolean =
+          bestId == NoEntityId || distSq < bestDistSq || (distSq == bestDistSq && rawId < bestId)
+        if isBetter &&
+          state.vitals.get(rawId).exists(_.isAlive) &&
+          isPositionVisibleTo(otherBase.transform.position, visionOpt)
+        then
+          bestId = rawId
+          bestBase = otherBase
+          bestDistSq = distSq
 
     if bestId == NoEntityId then None
     else Some((EntityId(bestId), bestBase.nn))
