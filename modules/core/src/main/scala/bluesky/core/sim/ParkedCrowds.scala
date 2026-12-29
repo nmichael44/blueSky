@@ -25,7 +25,7 @@ private[sim] final class ParkedCrowds(state: GameState, standing: StandingUnits,
     standing.anyParked && coveredGoals.getOrElseUpdate(
       (owner, layer, goal, slack), {
         var covered: Boolean = false
-        state.spatialGrid.foreachInRadius(goal, slack, state.entities): (rawId, base, _) =>
+        state.nearby.foreachInRadius(goal, slack): (rawId, base, _) =>
           if !covered && isParked(rawId, base, owner, layer) then covered = true
         covered
       },
@@ -78,7 +78,7 @@ private[sim] final class ParkedCrowds(state: GameState, standing: StandingUnits,
 
   private inline def foreachTouching(unit: EntityBase)(inline visit: (Int, EntityBase) => Unit): Unit =
     val reach: Fixed = unit.transform.radius + TouchMargin
-    state.spatialGrid.foreachInRadius(unit.transform.position, reach, state.entities): (otherId, other, _) =>
+    state.nearby.foreachInRadius(unit.transform.position, reach): (otherId, other, _) =>
       visit(otherId, other)
   end foreachTouching
 

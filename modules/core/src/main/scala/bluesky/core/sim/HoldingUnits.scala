@@ -48,7 +48,7 @@ private[sim] final class HoldingUnits(state: GameState, standing: StandingUnits)
   private def existsKnown(unit: EntityBase, at: Vec2, margin: Fixed): Boolean =
     var found: Boolean = false
     if standing.anyHolding then
-      state.spatialGrid.foreachInRadius(at, unit.transform.radius + margin, state.entities): (otherId, other, _) =>
+      state.nearby.foreachInRadius(at, unit.transform.radius + margin): (otherId, other, _) =>
         if !found && (other ne unit) && standing.holding.contains(otherId) && isKnownTo(unit.owner, other, state) then
           found = true
     found
@@ -60,7 +60,7 @@ private[sim] final class HoldingUnits(state: GameState, standing: StandingUnits)
   private def obstacleAt(unit: EntityBase, to: Vec2): EntityBase | Null =
     var nearest: EntityBase | Null = null
     var nearestDistSq: Fixed = Fixed.MaxValue
-    state.spatialGrid.foreachInRadius(to, unit.transform.radius, state.entities): (otherId, other, distSq) =>
+    state.nearby.foreachInRadius(to, unit.transform.radius): (otherId, other, distSq) =>
       if distSq < nearestDistSq && (other ne unit) && standing.holding.contains(otherId) then
         val minDist: Fixed = unit.transform.radius + other.transform.radius
         val isCloser: Boolean = distSq < unit.transform.position.distanceSquaredTo(other.transform.position)
