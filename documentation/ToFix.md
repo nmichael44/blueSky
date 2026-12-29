@@ -315,35 +315,15 @@ Remaining items from the review of `FlowFieldCache.scala` (after switching `evic
   - Overwriting an existing `goalKey` (e.g., replaced building footprint on the same tile) replaces the `FlowField` and updates its tick without increasing `size`.
   - Oversubscribed active goals (`> MaxEntries` active on one tick): all active goals stay retrievable on that tick and excess entries are evicted once inactive.
 
-## Four small speedups for flow fields
+## Two small speedups for flow fields
 
 **Problem:** On most ticks nearly all flow fields come from the cache, so the search itself takes little time. Most of the rest is bookkeeping that is repeated on every tick, and some of it is wasted.
 
-**What to expect:** Simpler code more than speed. On the benchmark (160x160 map, 584 entities) all work on flow fields takes about 0.11 ms of a 1.6 ms tick, and the budget is 50 ms. Changes 1 and 2 together save at most about 35 µs per tick, or 2%. Change 3 mostly helps on ticks with units on hold position. Change 4 saves a part of `planRoutes`, which takes about 30 µs per tick in total (measured).
+**What to expect:** Simpler code more than speed. On the benchmark (160x160 map, 584 entities) all work on flow fields takes about 0.11 ms of a 1.6 ms tick, and the budget is 50 ms. Change 1 mostly helps on ticks with units on hold position. Change 2 saves a part of `planRoutes`, which takes about 30 µs per tick in total (measured).
 
 These came up in the review of PR #149. None of them may change what units do.
 
-### 1. Use the cached map in `finishRoutes`
-
-**Now:** `FlowFieldCache.fields` is already an `IntMap[FlowField]` by packed tile index (`y * width + x`). On every tick `MovementPhase.finishRoutes` still builds a new `Map[TileCoord, FlowField]` for each plan, even if every field comes from the cache. All of `finishRoutes` takes about 13 µs per tick (measured).
-
-**Change:** `PlayerRoutes.fields` becomes the `IntMap[FlowField]` of the cache, without a copy. Lookups use `map.indexOf(goalTile.x, goalTile.y)`. There are five of them, in `wayAround`, `isBehindStoppedUnits`, `hasArrived`, `siteWaypoint` and `computeMoveDirection`. A method on `PlayerRoutes` that takes the tile and the map keeps the packing in one place.
-
-**Watch out for:** The cache also holds fields for goals that nobody has on this tick. Today a lookup for such a goal finds nothing. With the cached map it could find an old field, which may even lead to a building that is gone, because `FlowField.building` is only compared for the goals of the tick (`planRoutes`). What a unit does would then depend on what happens to be cached, and the cache is not part of `StateHash`. So first check that all five places only ask for goals that `collectGoals` returned on the same tick. An attacker whose target is out of sight and a worker that has reached its site have none, for example.
-
-### 2. Leaner `collectGoals`
-
-**Now:** For every order, `MovementPhase.collectGoals` gets a tuple from `state.orders.foreach`, and creates an `Option` and a `TileCoord`. It collects the tiles in a `mutable.HashSet[TileCoord]` for each `RouteKey`, and then sorts them by `(y, x)` tuples. Gemini estimates 20-25 µs per tick for all of it. This has not been measured.
-
-**Change:**
-- `foreachEntry` instead of `foreach`, as in `StandingUnits.of`.
-- Collect packed tile indices (`Int`) instead of `TileCoord`s. Their ascending order is the same as `(y, x)` order, so plain `Int`s can be sorted.
-- For collecting, try a `mutable.BitSet` (sorted and without duplicates by itself, but as large as the map) and an `ArrayBuffer[Int]` that is sorted and freed of duplicates at the end. Keep the faster one.
-- Look up the entity once per order, not up to twice.
-
-**Watch out for:** The order of the goals must stay the same, because `finishRoutes` hands them to `SortedVector.fromSorted`. If `RoutePlan.goals` holds packed indices as well, `finishRoutes` no longer has to convert them. This fits "Make key packing symmetric" in "`FlowFieldCache` follow-up cleanups" above, so do both together.
-
-### 3. Share the masks between flow fields
+### 1. Share the masks between flow fields
 
 **Now:**
 - `MovementPhase.flowFieldRequests` calls `FlowField.buildPassabilityMask` once per plan. A player has up to three plans (`direct`, and `around` for small and for wide units), all with the same blocked tiles, so the same mask is built up to three times.
@@ -356,7 +336,7 @@ These came up in the review of PR #149. None of them may change what units do.
 
 **Watch out for:** `ParallelStepper` computes the requests on several cores. Sharing the masks is safe because they are `IArray`s that nobody changes after they are built.
 
-### 4. Keep each player's blocked tiles between ticks
+### 2. Keep each player's blocked tiles between ticks
 
 Do this one last, and only if it is still worth it after the others. It is the only one that keeps something new between ticks.
 
@@ -378,7 +358,7 @@ This way nothing has to be kept up to date by hand. Gemini suggested a `knownBlo
 
 - One commit per change. Run the benchmark against `main` several times, in turns, and leave out a change that makes the code longer without a measurable gain. Single runs in CI vary too much for this: the parallel time was once 30% higher without any change to the game code.
 - The `StateHash` of the benchmark must stay the same, in both steppers. The benchmark has no units on hold position, so it does not cover everything.
-- These tests cover the rest: "battles replay bit-identically, with and without cached flow fields" (`PathingPropertySuite`), the same with units on hold position (`HoldPositionSuite`), and "both steppers agree on every tick ..." (`ParallelStepperSuite`). For change 1, first make sure that they fail when a unit follows an old field, and add a test if they do not.
+- These tests cover the rest: "battles replay bit-identically, with and without cached flow fields" (`PathingPropertySuite`), the same with units on hold position (`HoldPositionSuite`), and "both steppers agree on every tick ..." (`ParallelStepperSuite`).
 
 ### Looked at and left out
 
