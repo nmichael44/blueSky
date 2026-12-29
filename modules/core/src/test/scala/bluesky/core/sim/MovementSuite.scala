@@ -1114,6 +1114,19 @@ final class MovementSuite extends FunSuite:
         val drift: Fixed = positionOf(later, id).distanceTo(at)
         assert(drift <= Fixed.fromRatio(1L, 10L), s"$id is still moving, by $drift in 20 ticks")
 
+  test("a unit that is touched from behind by another one still goes all the way to the target of both"):
+    val y: Fixed = Fixed.fromRatio(41L, 2L)
+    val target: Vec2 = Vec2(Fixed.fromRatio(41L, 2L), y)
+    // Two tanks in single file that touch each other all the way
+    val spots: Vector[Vec2] = Vector(Vec2(Fixed.fromInt(10), y), Vec2(Fixed.fromRatio(17L, 2L), y))
+    val (start, _, moving) =
+      sendPast(openTankRules, Vector.empty, isHolding = false, spots.map(UnitKinds.ArtilleryTank -> _), target)
+    val leader: EntityId = moving.head
+    val arrived: GameState = runUntilIdle(start, openTankRules, Vector(leader), 1, 90)
+    val at: Vec2 = positionOf(arrived, leader)
+    assert(at.distanceTo(target) <= Fixed.fromRatio(1L, 4L), s"The first tank stopped early at $at")
+    runUntilIdle(arrived, openTankRules, moving, moving.size, 20)
+
   test("a tank keeps its course through its own parked marines, which make way for it"):
     val startAt: Vec2 = Vec2(Fixed.fromInt(8), Fixed.fromRatio(41L, 2L))
     val target: Vec2 = Vec2(Fixed.fromRatio(65L, 2L), startAt.y)

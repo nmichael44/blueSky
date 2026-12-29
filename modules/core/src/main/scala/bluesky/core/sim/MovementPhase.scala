@@ -590,11 +590,15 @@ object MovementPhase:
     end isSharingTarget
 
     private def isSentTo(rawId: Int, target: Vec2): Boolean =
-      state.orders.getOrElse(rawId, OrderQueue.Empty).current match
-        case Some(UnitOrder.MoveTo(goal))     => goal == target
-        case Some(UnitOrder.AttackMove(goal)) => goal == target
-        case Some(UnitOrder.Patrol(goal, _))  => goal == target
-        case _                                => false
+      val queue: OrderQueue | Null = state.orders.getOrNull(rawId)
+      if (queue eq null) || queue.isEmpty then false
+      else
+        val order: UnitOrder = queue.orders.head
+        (order.tag: @switch) match
+          case UnitOrder.MoveToTag     => order.asInstanceOf[UnitOrder.MoveTo].target == target
+          case UnitOrder.AttackMoveTag => order.asInstanceOf[UnitOrder.AttackMove].target == target
+          case UnitOrder.PatrolTag     => order.asInstanceOf[UnitOrder.Patrol].target == target
+          case _                       => false
     end isSentTo
 
     /** Whether a unit has room at `target`, as far as its player knows. */
