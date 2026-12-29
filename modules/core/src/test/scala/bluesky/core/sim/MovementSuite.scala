@@ -1098,6 +1098,22 @@ final class MovementSuite extends FunSuite:
     current
   end runPastHolding
 
+  test("two units sent to a spot right between them come to rest there side by side"):
+    val target: Vec2 = Vec2.fromInts(20, 20)
+    val (left, right) =
+      (Vec2(Fixed.fromRatio(37L, 2L), Fixed.fromInt(30)), Vec2(Fixed.fromRatio(43L, 2L), Fixed.fromInt(30)))
+    for other <- Vector(UnitKinds.ArtilleryTank, UnitKinds.Worker) do
+      val movers: Vector[(UnitKindId, Vec2)] = Vector(UnitKinds.ArtilleryTank -> left, other -> right)
+      val (start, _, moving) = sendPast(openTankRules, Vector.empty, isHolding = false, movers, target)
+      val arrived: GameState = runUntilIdle(start, openTankRules, moving, moving.size, 90)
+      val (settled, _) = Simulation.runScript(arrived, openTankRules, Map.empty, 20L)
+      val (later, _) = Simulation.runScript(settled, openTankRules, Map.empty, 20L)
+      moving.foreach: id =>
+        val at: Vec2 = positionOf(settled, id)
+        assert(at.distanceTo(target) <= Fixed.fromRatio(5L, 4L), s"$id stopped too far away, at $at")
+        val drift: Fixed = positionOf(later, id).distanceTo(at)
+        assert(drift <= Fixed.fromRatio(1L, 10L), s"$id is still moving, by $drift in 20 ticks")
+
   test("a tank keeps its course through its own parked marines, which make way for it"):
     val startAt: Vec2 = Vec2(Fixed.fromInt(8), Fixed.fromRatio(41L, 2L))
     val target: Vec2 = Vec2(Fixed.fromRatio(65L, 2L), startAt.y)

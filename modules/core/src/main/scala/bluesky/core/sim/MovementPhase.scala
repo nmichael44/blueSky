@@ -539,7 +539,7 @@ object MovementPhase:
     end isBehindStoppedUnits
 
     /** True when a unit is at `target`, or as close to it as it gets: the target may be in a wall or water, too close
-      * to a wall for a unit of this size, or taken by a crowd of the player's own units.
+      * to a wall for a unit of this size, or taken by a crowd of the player's own units or by another one sent there.
       */
     private def hasArrived(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Boolean =
       if toTargetDistSq <= ArrivalThresholdSq then true
@@ -567,11 +567,35 @@ object MovementPhase:
           (isNear || parkedCrowds.isCovered(base.owner, base.spec.layer, target, maxSlack)) && {
             val slack: Fixed = if fitsAt(rawId, base, target) then Fixed.Zero else maxSlack
             (isNear && !slack.isZero) ||
+            isSharingTarget(rawId, base, target, toTargetDistSq) ||
             parkedCrowds.isCovered(base.owner, base.spec.layer, target, slack) &&
             parkedCrowds.hasJoined(rawId, base, target, toTargetDistSq): member =>
               member.transform.position.distanceSquaredTo(target) <= (member.transform.radius + slack).squared
           }
     end hasArrived
+
+    /** Whether a unit stands on `target`, and touches another one of its player that was sent there as well and is in
+      * its way. Neither lets the other one get any closer, so they would push each other to and fro forever.
+      */
+    private def isSharingTarget(rawId: Int, base: EntityBase, target: Vec2, toTargetDistSq: Fixed): Boolean =
+      val pos: Vec2 = base.transform.position
+      val radius: Fixed = base.transform.radius
+      var isSharing: Boolean = false
+      if toTargetDistSq <= radius.squared then
+        state.nearby.foreachInRadius(pos, radius): (otherId, other, _) =>
+          if !isSharing && otherId != rawId && other.owner == base.owner && other.spec.layer == base.spec.layer &&
+            (other.transform.position - pos).dot(target - pos).isPositive && isSentTo(otherId, target)
+          then isSharing = true
+      isSharing
+    end isSharingTarget
+
+    private def isSentTo(rawId: Int, target: Vec2): Boolean =
+      state.orders.getOrElse(rawId, OrderQueue.Empty).current match
+        case Some(UnitOrder.MoveTo(goal))     => goal == target
+        case Some(UnitOrder.AttackMove(goal)) => goal == target
+        case Some(UnitOrder.Patrol(goal, _))  => goal == target
+        case _                                => false
+    end isSentTo
 
     /** Whether a unit has room at `target`, as far as its player knows. */
     private def fitsAt(rawId: Int, base: EntityBase, target: Vec2): Boolean =
