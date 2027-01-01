@@ -26,11 +26,10 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
 
   def isZero: Boolean = x.isZero && y.isZero
 
-  /** Unit vector in the same direction, or `Vec2.Zero` if this vector has zero
-    * length.
+  /** Unit vector in the same direction, or `Vec2.Zero` if this vector has zero length.
     *
-    * Scales raw coordinates into `[2^29, 2^30)` before computing length so
-    * short vectors keep full precision and large vectors never overflow `Long`.
+    * Scales raw coordinates into `[2^29, 2^30)` before computing length so short vectors keep full precision and
+    * large vectors never overflow `Long`.
     */
   def normalized: Vec2 =
     val rx: Long = x.raw
@@ -39,23 +38,23 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
       if ry == 0L then Vec2.Zero
       else if ry > 0L then Vec2.UnitY
       else Vec2.NegUnitY
-    else if ry == 0L then if rx > 0L then Vec2.UnitX else Vec2.NegUnitX
+    else if ry == 0L then
+      if rx > 0L then Vec2.UnitX else Vec2.NegUnitX
     else
       val shift: Int = Vec2.scaleShift(rx, ry)
       val scaledAbsX: Long = Vec2.scaledAbs(rx, shift)
       val scaledAbsY: Long = Vec2.scaledAbs(ry, shift)
-      val len: Long =
-        Fixed.isqrtLong((scaledAbsX * scaledAbsX) + (scaledAbsY * scaledAbsY))
+      val len: Long = Fixed.isqrtLong((scaledAbsX * scaledAbsX) + (scaledAbsY * scaledAbsY))
       val ux: Long = (scaledAbsX << Fixed.FractionalBits) / len
       val uy: Long = (scaledAbsY << Fixed.FractionalBits) / len
       Vec2(
         Fixed.fromRaw(if rx < 0L then -ux else ux),
-        Fixed.fromRaw(if ry < 0L then -uy else uy)
+        Fixed.fromRaw(if ry < 0L then -uy else uy),
       )
   end normalized
 
-  /** Clamps vector magnitude to at most `maxLength`, which must not be
-    * negative. Scaled like `normalized`, for the same reasons.
+  /** Clamps vector magnitude to at most `maxLength`, which must not be negative. Scaled like `normalized`, for the same
+    * reasons.
     */
   def clampLength(maxLength: Fixed): Vec2 =
     if isZero then this
@@ -63,19 +62,17 @@ final case class Vec2(x: Fixed, y: Fixed) derives CanEqual:
       val shift: Int = Vec2.scaleShift(x.raw, y.raw)
       val scaledAbsX: Long = Vec2.scaledAbs(x.raw, shift)
       val scaledAbsY: Long = Vec2.scaledAbs(y.raw, shift)
-      val len: Long =
-        Fixed.isqrtLong((scaledAbsX * scaledAbsX) + (scaledAbsY * scaledAbsY))
+      val len: Long = Fixed.isqrtLong((scaledAbsX * scaledAbsX) + (scaledAbsY * scaledAbsY))
       // `len <= maxLength << shift`, without an overflow
       val isShortEnough: Boolean =
-        if shift >= 0 then ((len - 1L) >> shift) < maxLength.raw
-        else len <= (maxLength.raw >> -shift)
+        if shift >= 0 then ((len - 1L) >> shift) < maxLength.raw else len <= (maxLength.raw >> -shift)
       if isShortEnough then this
       else
         val clampedX: Long = Vec2.scaleBack(scaledAbsX, maxLength.raw, len)
         val clampedY: Long = Vec2.scaleBack(scaledAbsY, maxLength.raw, len)
         Vec2(
           Fixed.fromRaw(if x.isNegative then -clampedX else clampedX),
-          Fixed.fromRaw(if y.isNegative then -clampedY else clampedY)
+          Fixed.fromRaw(if y.isNegative then -clampedY else clampedY),
         )
   end clampLength
 
@@ -90,7 +87,6 @@ object Vec2:
   val Zero: Vec2 = Vec2(Fixed.Zero, Fixed.Zero)
   val UnitX: Vec2 = Vec2(Fixed.One, Fixed.Zero)
   val UnitY: Vec2 = Vec2(Fixed.Zero, Fixed.One)
-
   private val NegUnitX: Vec2 = Vec2(Fixed.NegOne, Fixed.Zero)
   private val NegUnitY: Vec2 = Vec2(Fixed.Zero, Fixed.NegOne)
 
@@ -98,9 +94,7 @@ object Vec2:
 
   // `abs(Long.MinValue)` stays `Long.MinValue` (`2^63` unsigned), which `numberOfLeadingZeros` and `>>>` handle.
   private def scaleShift(rx: Long, ry: Long): Int =
-    java.lang.Long.numberOfLeadingZeros(
-      java.lang.Math.abs(rx) | java.lang.Math.abs(ry)
-    ) - NormalizeTargetLeadingZeros
+    java.lang.Long.numberOfLeadingZeros(java.lang.Math.abs(rx) | java.lang.Math.abs(ry)) - NormalizeTargetLeadingZeros
   end scaleShift
 
   private def scaledAbs(raw: Long, shift: Int): Long =
