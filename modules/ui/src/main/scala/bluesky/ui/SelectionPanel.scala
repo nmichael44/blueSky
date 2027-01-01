@@ -148,7 +148,7 @@ object SelectionPanel:
         val sk: SpriteKind = SpriteKind.require(spriteKinds, base.kind)
         val hpRatio: Double = state.vitals.get(id.value) match
           case Some(v) if v.maxHp.isPositive => Math.clamp(v.hp.raw.toDouble / v.maxHp.raw.toDouble, 0.0, 1.0)
-          case _                             => 1.0
+          case _ => 1.0
         WireframeSlot(id, sk, badgeFor(sk), hpRatio)
 
       val singleDetail: Option[SingleEntityDetail] =
@@ -156,7 +156,7 @@ object SelectionPanel:
           val (id, base) = owned.head
           val (hpInt, maxHpInt) = state.vitals.get(id.value) match
             case Some(v) => (v.hp.ceilInt, v.maxHp.ceilInt)
-            case None    => (base.spec.maxHp.ceilInt, base.spec.maxHp.ceilInt)
+            case None => (base.spec.maxHp.ceilInt, base.spec.maxHp.ceilInt)
           val (progLabel, progRatio) = state.underConstruction.get(id.value) match
             case Some(c) =>
               val pct: Double =
@@ -172,7 +172,7 @@ object SelectionPanel:
                     if item.totalTicks > 0 then 1.0 - (item.ticksRemaining.toDouble / item.totalTicks.toDouble) else 1.0
                   (Some(s"Training $unitName"), Math.clamp(pct, 0.0, 1.0))
                 case None if base.spec.isRefinery => remainingGas(state, id)
-                case None                         => (None, 0.0)
+                case None => (None, 0.0)
           Some(SingleEntityDetail(base.spec.name, hpInt, maxHpInt, progLabel, progRatio))
         else None
 
@@ -208,16 +208,16 @@ object SelectionPanel:
 
   def badgeFor(kind: SpriteKind): String =
     (kind.tag: @switch) match
-      case SpriteKind.WorkerTag        => "WRK"
-      case SpriteKind.MarineTag        => "MRN"
-      case SpriteKind.ScoutTag         => "SCT"
+      case SpriteKind.WorkerTag => "WRK"
+      case SpriteKind.MarineTag => "MRN"
+      case SpriteKind.ScoutTag => "SCT"
       case SpriteKind.ArtilleryTankTag => "TNK"
-      case SpriteKind.CommandBaseTag   => "CMD"
-      case SpriteKind.BarracksTag      => "BRX"
-      case SpriteKind.SupplyDepotTag   => "DEP"
-      case SpriteKind.FactoryTag       => "FAC"
-      case SpriteKind.RefineryTag      => "REF"
-      case other                       => throw IllegalStateException(s"Unhandled SpriteKind tag: $other")
+      case SpriteKind.CommandBaseTag => "CMD"
+      case SpriteKind.BarracksTag => "BRX"
+      case SpriteKind.SupplyDepotTag => "DEP"
+      case SpriteKind.FactoryTag => "FAC"
+      case SpriteKind.RefineryTag => "REF"
+      case other => throw IllegalStateException(s"Unhandled SpriteKind tag: $other")
   end badgeFor
 
 end SelectionPanel

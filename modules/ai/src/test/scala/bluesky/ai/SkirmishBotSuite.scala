@@ -207,13 +207,13 @@ final class SkirmishBotSuite extends CatsEffectSuite:
 
     assert(decisions.exists(_.payload match
       case CommandPayload.IssueOrder(_, UnitOrder.Gather(_), _) => true
-      case _                                                    => false))
+      case _ => false))
     assert(decisions.exists(_.payload match
       case CommandPayload.TrainUnit(_, kind) => kind == marineKind
-      case _                                 => false))
+      case _ => false))
     assert(decisions.exists(_.payload match
       case CommandPayload.IssueOrder(ids, UnitOrder.AttackMove(_), _) => ids.size == 2
-      case _                                                          => false))
+      case _ => false))
 
   test("concurrent AI vs AI fibers with ParallelStepper and RecordingCommandSource replay bit-identically"):
     val initialSpawns: Vector[PlayerCommand] = Vector(

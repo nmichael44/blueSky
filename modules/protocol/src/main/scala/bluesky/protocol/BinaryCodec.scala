@@ -275,7 +275,7 @@ object BinaryCodec:
         (tag: @switch) match
           case NoneTag => RightNone
           case SomeTag => readLong(context).map(Some(_))
-          case other   => Left(CodecError.UnknownTag("Option[Long]", other))
+          case other => Left(CodecError.UnknownTag("Option[Long]", other))
     end readOptionLong
 
     def readVec2(context: String): Either[CodecError, Vec2] =
@@ -311,11 +311,11 @@ object BinaryCodec:
           while i < size && error.isEmpty do
             readElem(this) match
               case Right(value) => builder += value
-              case Left(err)    => error = Some(err)
+              case Left(err) => error = Some(err)
             i += Step
           error match
             case Some(err) => Left(err)
-            case None      => Right(builder.result())
+            case None => Right(builder.result())
     end readVector
 
   end ByteReader
@@ -347,7 +347,7 @@ object BinaryCodec:
         out.writeLong(m.tick.value)
         writeVector(out, m.commands)(writePlayerCommand)
         m.stateHash match
-          case None       => out.writeByte(NoneTag)
+          case None => out.writeByte(NoneTag)
           case Some(hash) =>
             out.writeByte(SomeTag)
             out.writeLong(hash)
@@ -363,13 +363,13 @@ object BinaryCodec:
   private def readClientMessage(in: ByteReader): Either[CodecError, ClientMessage] =
     in.readUnsignedByte("ClientMessage tag").flatMap: tag =>
       (tag: @switch) match
-        case ClientMessage.HelloTag      => readHello(in)
+        case ClientMessage.HelloTag => readHello(in)
         case ClientMessage.CreateRoomTag => readCreateRoom(in)
-        case ClientMessage.JoinRoomTag   => readJoinRoom(in)
-        case ClientMessage.SetReadyTag   => readSetReady(in)
+        case ClientMessage.JoinRoomTag => readJoinRoom(in)
+        case ClientMessage.SetReadyTag => readSetReady(in)
         case ClientMessage.SubmitTurnTag => readSubmitTurn(in)
-        case ClientMessage.PingTag       => readPing(in)
-        case other                       => Left(CodecError.UnknownTag("ClientMessage", other))
+        case ClientMessage.PingTag => readPing(in)
+        case other => Left(CodecError.UnknownTag("ClientMessage", other))
   end readClientMessage
 
   private def readHello(in: ByteReader): Either[CodecError, ClientMessage] =
@@ -394,7 +394,7 @@ object BinaryCodec:
   private def readSetReady(in: ByteReader): Either[CodecError, ClientMessage] =
     in.readBoolean("SetReady.ready") match
       case Right(ready) => if ready then RightSetReadyTrue else RightSetReadyFalse
-      case Left(err)    => Left(err)
+      case Left(err) => Left(err)
   end readSetReady
 
   private def readSubmitTurn(in: ByteReader): Either[CodecError, ClientMessage] =
@@ -475,16 +475,16 @@ object BinaryCodec:
   private def readServerMessage(in: ByteReader): Either[CodecError, ServerMessage] =
     in.readUnsignedByte("ServerMessage tag").flatMap: tag =>
       (tag: @switch) match
-        case ServerMessage.WelcomeTag            => readWelcome(in)
-        case ServerMessage.RoomCreatedTag        => readRoomCreated(in)
-        case ServerMessage.RoomUpdatedTag        => readRoomUpdated(in)
-        case ServerMessage.MatchStartTag         => readMatchStart(in)
-        case ServerMessage.TurnBundleTag         => readTurnBundle(in)
-        case ServerMessage.DesyncDetectedTag     => readDesyncDetected(in)
+        case ServerMessage.WelcomeTag => readWelcome(in)
+        case ServerMessage.RoomCreatedTag => readRoomCreated(in)
+        case ServerMessage.RoomUpdatedTag => readRoomUpdated(in)
+        case ServerMessage.MatchStartTag => readMatchStart(in)
+        case ServerMessage.TurnBundleTag => readTurnBundle(in)
+        case ServerMessage.DesyncDetectedTag => readDesyncDetected(in)
         case ServerMessage.PlayerDisconnectedTag => readPlayerDisconnected(in)
-        case ServerMessage.PongTag               => readPong(in)
-        case ServerMessage.ProtocolErrorTag      => readProtocolError(in)
-        case other                               => Left(CodecError.UnknownTag("ServerMessage", other))
+        case ServerMessage.PongTag => readPong(in)
+        case ServerMessage.ProtocolErrorTag => readProtocolError(in)
+        case other => Left(CodecError.UnknownTag("ServerMessage", other))
   end readServerMessage
 
   private def readWelcome(in: ByteReader): Either[CodecError, ServerMessage] =
@@ -654,18 +654,18 @@ object BinaryCodec:
   private def readCommandPayload(in: ByteReader): Either[CodecError, CommandPayload] =
     in.readUnsignedByte("CommandPayload tag").flatMap: tag =>
       (tag: @switch) match
-        case CommandPayload.SpawnUnitTag          => readSpawnUnit(in)
-        case CommandPayload.SpawnResourceNodeTag  => readSpawnResourceNode(in)
-        case CommandPayload.IssueOrderTag         => readIssueOrder(in)
-        case CommandPayload.StopUnitsTag          => readStopUnits(in)
-        case CommandPayload.TrainUnitTag          => readTrainUnit(in)
-        case CommandPayload.PlaceBuildingTag      => readPlaceBuilding(in)
-        case CommandPayload.DebugDealDamageTag    => readDebugDealDamage(in)
-        case CommandPayload.CancelProductionTag   => readCancelProduction(in)
+        case CommandPayload.SpawnUnitTag => readSpawnUnit(in)
+        case CommandPayload.SpawnResourceNodeTag => readSpawnResourceNode(in)
+        case CommandPayload.IssueOrderTag => readIssueOrder(in)
+        case CommandPayload.StopUnitsTag => readStopUnits(in)
+        case CommandPayload.TrainUnitTag => readTrainUnit(in)
+        case CommandPayload.PlaceBuildingTag => readPlaceBuilding(in)
+        case CommandPayload.DebugDealDamageTag => readDebugDealDamage(in)
+        case CommandPayload.CancelProductionTag => readCancelProduction(in)
         case CommandPayload.CancelConstructionTag => readCancelConstruction(in)
-        case CommandPayload.ReturnCargoTag        => readReturnCargo(in)
-        case CommandPayload.HaltConstructionTag   => readHaltConstruction(in)
-        case other                                => Left(CodecError.UnknownTag("CommandPayload", other))
+        case CommandPayload.ReturnCargoTag => readReturnCargo(in)
+        case CommandPayload.HaltConstructionTag => readHaltConstruction(in)
+        case other => Left(CodecError.UnknownTag("CommandPayload", other))
   end readCommandPayload
 
   private def readSpawnUnit(in: ByteReader): Either[CodecError, CommandPayload] =
@@ -743,7 +743,7 @@ object BinaryCodec:
   private def writeUnitOrder(out: DataOutputStream, order: UnitOrder): Unit =
     out.writeByte(order.tag)
     (order.tag: @switch) match
-      case UnitOrder.StopTag   => ()
+      case UnitOrder.StopTag => ()
       case UnitOrder.MoveToTag =>
         writeVec2(out, order.asInstanceOf[UnitOrder.MoveTo].target)
       case UnitOrder.AttackTag =>
@@ -757,11 +757,11 @@ object BinaryCodec:
         out.writeInt(b.buildingKind.value)
         writeTileCoord(out, b.anchor)
       case UnitOrder.HoldPositionTag => ()
-      case UnitOrder.PatrolTag       =>
+      case UnitOrder.PatrolTag =>
         val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
         writeVec2(out, p.target)
         p.returnPoint match
-          case None         => out.writeByte(NoneTag)
+          case None => out.writeByte(NoneTag)
           case Some(origin) =>
             out.writeByte(SomeTag)
             writeVec2(out, origin)
@@ -774,16 +774,16 @@ object BinaryCodec:
   private def readUnitOrder(in: ByteReader): Either[CodecError, UnitOrder] =
     in.readUnsignedByte("UnitOrder tag").flatMap: tag =>
       (tag: @switch) match
-        case UnitOrder.StopTag         => RightUnitOrderStop
-        case UnitOrder.MoveToTag       => readMoveToOrder(in)
-        case UnitOrder.AttackTag       => readAttackOrder(in)
-        case UnitOrder.AttackMoveTag   => readAttackMoveOrder(in)
-        case UnitOrder.GatherTag       => readGatherOrder(in)
-        case UnitOrder.BuildTag        => readBuildOrder(in)
+        case UnitOrder.StopTag => RightUnitOrderStop
+        case UnitOrder.MoveToTag => readMoveToOrder(in)
+        case UnitOrder.AttackTag => readAttackOrder(in)
+        case UnitOrder.AttackMoveTag => readAttackMoveOrder(in)
+        case UnitOrder.GatherTag => readGatherOrder(in)
+        case UnitOrder.BuildTag => readBuildOrder(in)
         case UnitOrder.HoldPositionTag => RightUnitOrderHoldPosition
-        case UnitOrder.PatrolTag       => readPatrolOrder(in)
-        case UnitOrder.ConstructTag    => readConstructOrder(in)
-        case other                     => Left(CodecError.UnknownTag("UnitOrder", other))
+        case UnitOrder.PatrolTag => readPatrolOrder(in)
+        case UnitOrder.ConstructTag => readConstructOrder(in)
+        case other => Left(CodecError.UnknownTag("UnitOrder", other))
   end readUnitOrder
 
   private def readMoveToOrder(in: ByteReader): Either[CodecError, UnitOrder] =
@@ -825,25 +825,25 @@ object BinaryCodec:
       (tag: @switch) match
         case NoneTag => RightNoneVec2
         case SomeTag => in.readVec2(context).map(Some(_))
-        case other   => Left(CodecError.UnknownTag("Option[Vec2]", other))
+        case other => Left(CodecError.UnknownTag("Option[Vec2]", other))
   end readOptionVec2
 
   private def readResourceKind(in: ByteReader): Either[CodecError, ResourceKind] =
     in.readUnsignedByte("ResourceKind tag").flatMap: tag =>
       (tag: @switch) match
         case ResourceKind.MineralsTag => RightMinerals
-        case ResourceKind.GasTag      => RightGas
-        case other                    => Left(CodecError.UnknownTag("ResourceKind", other))
+        case ResourceKind.GasTag => RightGas
+        case other => Left(CodecError.UnknownTag("ResourceKind", other))
   end readResourceKind
 
   private def readDisconnectReason(in: ByteReader): Either[CodecError, DisconnectReason] =
     in.readUnsignedByte("DisconnectReason tag").flatMap: tag =>
       (tag: @switch) match
-        case DisconnectReason.ClientClosedTag  => RightClientClosed
-        case DisconnectReason.TurnTimeoutTag   => RightTurnTimeout
+        case DisconnectReason.ClientClosedTag => RightClientClosed
+        case DisconnectReason.TurnTimeoutTag => RightTurnTimeout
         case DisconnectReason.ProtocolErrorTag => RightProtocolError
-        case DisconnectReason.RoomClosedTag    => RightRoomClosed
-        case other                             => Left(CodecError.UnknownTag("DisconnectReason", other))
+        case DisconnectReason.RoomClosedTag => RightRoomClosed
+        case other => Left(CodecError.UnknownTag("DisconnectReason", other))
   end readDisconnectReason
 
   private def writeVec2(out: DataOutputStream, vec: Vec2): Unit =

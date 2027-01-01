@@ -51,8 +51,8 @@ object TerrainData:
                   dx * dx + dy * dy <= CitadelRadiusSq
                 if isCitadel then CitadelCode else WalkableCode
               case TerrainKind.UnbuildableTag => RampCode
-              case TerrainKind.BlockedTag     => BlockedCode
-              case other                      => throw IllegalStateException(s"Unhandled TerrainKind tag: $other")
+              case TerrainKind.BlockedTag => BlockedCode
+              case other => throw IllegalStateException(s"Unhandled TerrainKind tag: $other")
         val elevByte: Int = math.min(MaxByte, math.max(0, tile.elevation) * ElevationStep)
         val variationByte: Int = ((tx * HashMulX) ^ (ty * HashMulY) ^ HashXor) & MaxByte
         val base: Int = tileIdx * ChannelsPerTile

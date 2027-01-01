@@ -76,10 +76,10 @@ final class SoundPlayer private (
   /** Any variant but the last one, or the one after it when the order matters. */
   private def nextVariant(id: String, count: Int, inOrder: Boolean): Int =
     lastVariants.get(id) match
-      case None                     => if inOrder then 0 else random.nextInt(count)
+      case None => if inOrder then 0 else random.nextInt(count)
       case Some(last) if count == 1 => last
-      case Some(last) if inOrder    => (last + 1) % count
-      case Some(last)               => (last + 1 + random.nextInt(count - 1)) % count
+      case Some(last) if inOrder => (last + 1) % count
+      case Some(last) => (last + 1 + random.nextInt(count - 1)) % count
   end nextVariant
 
 end SoundPlayer

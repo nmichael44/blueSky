@@ -32,15 +32,15 @@ object EconomyPhase:
   private def harvestDuration(kind: ResourceKind): Int =
     (kind.tag: @switch) match
       case ResourceKind.MineralsTag => MineralHarvestDurationTicks
-      case ResourceKind.GasTag      => GasHarvestDurationTicks
-      case other                    => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
+      case ResourceKind.GasTag => GasHarvestDurationTicks
+      case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
   end harvestDuration
 
   private def carryCapacity(kind: ResourceKind): Int =
     (kind.tag: @switch) match
       case ResourceKind.MineralsTag => MineralCarryCapacity
-      case ResourceKind.GasTag      => GasCarryCapacity
-      case other                    => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
+      case ResourceKind.GasTag => GasCarryCapacity
+      case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
   end carryCapacity
 
   /** Whether `worker` is close enough to extract from or deposit at `target`.
@@ -298,7 +298,7 @@ object EconomyPhase:
                   cargo.foreach: carried =>
                     val (m, g) = (carried.kind.tag: @switch) match
                       case ResourceKind.MineralsTag => (carried.amount, 0)
-                      case ResourceKind.GasTag      => (0, carried.amount)
+                      case ResourceKind.GasTag => (0, carried.amount)
                       case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
                     deltas += WorldDelta.AddResources(worker.owner, m, g)
                     deltas += WorldDelta.SetCargo(workerId, None)
@@ -427,7 +427,7 @@ object EconomyPhase:
   ): Unit =
     val alreadyHeading: Boolean = state.orders.get(workerId.value).flatMap(_.current) match
       case Some(UnitOrder.MoveTo(existing)) if existing == target => true
-      case _                                                      => false
+      case _ => false
     if !alreadyHeading then
       deltas += WorldDelta.SetOrderQueue(workerId, OrderQueue(Vector(UnitOrder.MoveTo(target))))
   end ensureMovingToward
@@ -443,7 +443,7 @@ object EconomyPhase:
         case Some(cachedId) =>
           state.entityOf(cachedId) match
             case Some(base) => Some((cachedId, base))
-            case None       => findNearestDropoff(owner, from, state)
+            case None => findNearestDropoff(owner, from, state)
         case None =>
           findNearestDropoff(owner, from, state)
     else

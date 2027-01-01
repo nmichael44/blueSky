@@ -37,19 +37,19 @@ object ServerMain extends IOApp:
         case FlagHost :: value :: tail =>
           Host.fromString(value) match
             case Some(h) => loop(tail, acc.copy(host = h))
-            case None    => Left(s"Invalid host: $value")
+            case None => Left(s"Invalid host: $value")
         case FlagPort :: value :: tail =>
           value.toIntOption.flatMap(Port.fromInt) match
             case Some(p) => loop(tail, acc.copy(port = p))
-            case None    => Left(s"Invalid port: $value")
+            case None => Left(s"Invalid port: $value")
         case FlagInputDelay :: value :: tail =>
           value.toIntOption.filter(_ >= Zero) match
             case Some(d) => loop(tail, acc.copy(settings = acc.settings.copy(inputDelayTicks = d)))
-            case None    => Left(s"Invalid input-delay: $value")
+            case None => Left(s"Invalid input-delay: $value")
         case FlagHashInterval :: value :: tail =>
           value.toIntOption.filter(_ > Zero) match
             case Some(i) => loop(tail, acc.copy(settings = acc.settings.copy(hashIntervalTicks = i)))
-            case None    => Left(s"Invalid hash-interval: $value")
+            case None => Left(s"Invalid hash-interval: $value")
         case FlagReplayDir :: value :: tail =>
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left("Replay directory for --replay-dir cannot be empty")

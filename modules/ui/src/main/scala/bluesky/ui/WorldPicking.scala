@@ -260,15 +260,15 @@ object WorldPicking:
   /** Formats a compact top-bar network status badge string for any renderer HUD. */
   def formatNetBadge(status: NetworkStatus): String =
     (status.tag: @switch) match
-      case NetworkStatus.ConnectingTag     => "[NET: CONNECTING]"
-      case NetworkStatus.InLobbyTag        => "[NET: LOBBY]"
-      case NetworkStatus.RunningTag        => "[NET: SYNC]"
+      case NetworkStatus.ConnectingTag => "[NET: CONNECTING]"
+      case NetworkStatus.InLobbyTag => "[NET: LOBBY]"
+      case NetworkStatus.RunningTag => "[NET: SYNC]"
       case NetworkStatus.WaitingForTurnTag =>
         val waitTick: Long = status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
         s"[NET: WAIT T$waitTick]"
-      case NetworkStatus.DesyncedTag     => "[NET: DESYNC!]"
+      case NetworkStatus.DesyncedTag => "[NET: DESYNC!]"
       case NetworkStatus.DisconnectedTag => "[NET: DISCONNECTED]"
-      case other                         => throw IllegalStateException(s"Unhandled NetworkStatus tag: $other")
+      case other => throw IllegalStateException(s"Unhandled NetworkStatus tag: $other")
   end formatNetBadge
 
 end WorldPicking

@@ -12,7 +12,7 @@ private[renderergl] enum Json(val tag: Int):
   def get(key: String): Option[Json] =
     this match
       case Obj(fields) => fields.get(key)
-      case _           => None
+      case _ => None
   end get
 
   def apply(key: String): Json =
@@ -22,13 +22,13 @@ private[renderergl] enum Json(val tag: Int):
   def asVector: Vector[Json] =
     this match
       case Arr(items) => items
-      case _          => throw IllegalStateException("Expected a JSON array")
+      case _ => throw IllegalStateException("Expected a JSON array")
   end asVector
 
   def asDouble: Double =
     this match
       case Num(number) => number
-      case _           => throw IllegalStateException("Expected a JSON number")
+      case _ => throw IllegalStateException("Expected a JSON number")
   end asDouble
 
   def asInt: Int = asDouble.toInt
@@ -36,7 +36,7 @@ private[renderergl] enum Json(val tag: Int):
   def asString: String =
     this match
       case Str(text) => text
-      case _         => throw IllegalStateException("Expected a JSON string")
+      case _ => throw IllegalStateException("Expected a JSON string")
   end asString
 end Json
 
@@ -100,7 +100,7 @@ private[renderergl] object Json:
         case 't' => literal("true", Bool(true))
         case 'f' => literal("false", Bool(false))
         case 'n' => literal("null", Null)
-        case _   => number()
+        case _ => number()
     end value
 
     private def field(): (String, Json) =

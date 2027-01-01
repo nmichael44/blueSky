@@ -70,15 +70,15 @@ object DoodadLibrary:
   def isGroundClutter(model: Int): Boolean =
     (model: @switch) match
       case Fern | GrassGreen | GrassDry | FlowersGold | FlowersPale | Pebbles => true
-      case _                                                                  => false
+      case _ => false
   end isGroundClutter
 
   def modelFor(kind: LandmarkKind): Int =
     (kind.tag: @switch) match
       case LandmarkKind.OutpostDomeTag => LandmarkDome
-      case LandmarkKind.MonolithTag    => LandmarkMonolith
+      case LandmarkKind.MonolithTag => LandmarkMonolith
       case LandmarkKind.WatchBeaconTag => LandmarkBeacon
-      case other                       => throw IllegalStateException(s"Unhandled LandmarkKind tag: $other")
+      case other => throw IllegalStateException(s"Unhandled LandmarkKind tag: $other")
   end modelFor
 
   def loadAll(): Vector[ModelMesh] = FileNames.toVector.map(ModelLibrary.load)

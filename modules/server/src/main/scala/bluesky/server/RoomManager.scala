@@ -483,7 +483,7 @@ final class RoomManager[F[_]: { Sync as sync }] private (
               session.playerId.fold(room.members)(pid => room.members - pid.value)
             val notifications: Vector[Outbound[F]] =
               session.playerId match
-                case None      => Vector.empty
+                case None => Vector.empty
                 case Some(pid) =>
                   val msg: ServerMessage = ServerMessage.PlayerDisconnected(pid, reason)
                   updatedMembers.valuesIterator.map(m => Outbound(m.sink, msg)).toVector

@@ -21,7 +21,7 @@ final class HeadingCache:
         case Some(cs) =>
           cs.targetId match
             case Some(tid) => state.entityOf(tid)
-            case None      => None
+            case None => None
         case None => None
 
     val heading: Rotation = targetBaseOpt match
@@ -35,7 +35,7 @@ final class HeadingCache:
       case None =>
         state.velocities.get(rawId) match
           case Some(vel) if !isParked(rawId, state) => facing(vel.x.toDouble, vel.y.toDouble, rawId, base)
-          case _                                    => fallbackHeading(rawId, base)
+          case _ => fallbackHeading(rawId, base)
 
     headings.update(rawId, heading)
     heading

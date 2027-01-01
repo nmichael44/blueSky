@@ -100,7 +100,7 @@ object ModelMesh:
       // glTF is y-up with z toward the viewer, which is exactly the game's (x, height, south)
       val offset: Offset = node.get("translation").map(_.asVector.map(_.asDouble)) match
         case Some(t) => Offset(parent.x + t(0), parent.y + t(2), parent.z + t(1))
-        case None    => parent
+        case None => parent
       val startsTurning: Boolean = node.get("name").exists(n => YawPartNames.contains(n.asString))
       if startsTurning then yawPivot = Some(offset)
       val turns: Boolean = turning || startsTurning
@@ -150,10 +150,10 @@ object ModelMesh:
       var i: Int = 0
       while i < count do
         val index: Int = componentType match
-          case UnsignedByteType  => buffer.get(start + i) & 0xff
+          case UnsignedByteType => buffer.get(start + i) & 0xff
           case UnsignedShortType => buffer.getShort(start + i * 2) & 0xffff
-          case UnsignedIntType   => buffer.getInt(start + i * 4)
-          case other             => throw IllegalStateException(s"$label: unsupported index type $other")
+          case UnsignedIntType => buffer.getInt(start + i * 4)
+          case other => throw IllegalStateException(s"$label: unsupported index type $other")
         indices += vertexCount + index
         i += 1
     end readIndices

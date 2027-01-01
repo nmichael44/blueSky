@@ -329,7 +329,7 @@ object BattlefieldPacker:
   private def builtShare(construction: Option[ConstructionState]): Float =
     construction match
       case Some(c) if c.totalTicks > 0 => 1.0f - c.ticksRemaining.toFloat / c.totalTicks.toFloat
-      case _                           => FullyBuilt
+      case _ => FullyBuilt
   end builtShare
 
   private def packPlacementPreview(
@@ -491,7 +491,7 @@ object BattlefieldPacker:
         val ordersToDraw: Vector[UnitOrder] =
           state.producers.get(id.value) match
             case Some(prodQueue) => prodQueue.rallyOrders
-            case None            => state.orders.get(id.value).map(_.orders).getOrElse(Vector.empty)
+            case None => state.orders.get(id.value).map(_.orders).getOrElse(Vector.empty)
         if ordersToDraw.nonEmpty then
           val (startWx, startWy) = Interpolation.interpolatedPosition(id.value, base, frame, alpha)
           var prevX: Float = startWx.toFloat

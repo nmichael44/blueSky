@@ -133,10 +133,10 @@ object MovementPhase:
         if (base ne null) && base.spec.moveSpeed.isPositive && base.spec.layer == MovementLayer.Ground then
           val order: UnitOrder = queue.orders.head
           val target: Vec2 | Null = (order.tag: @switch) match
-            case UnitOrder.MoveToTag     => order.asInstanceOf[UnitOrder.MoveTo].target
+            case UnitOrder.MoveToTag => order.asInstanceOf[UnitOrder.MoveTo].target
             case UnitOrder.AttackMoveTag => order.asInstanceOf[UnitOrder.AttackMove].target
-            case UnitOrder.PatrolTag     => order.asInstanceOf[UnitOrder.Patrol].target
-            case UnitOrder.AttackTag     =>
+            case UnitOrder.PatrolTag => order.asInstanceOf[UnitOrder.Patrol].target
+            case UnitOrder.AttackTag =>
               val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
               val targetBase: EntityBase | Null = state.entities.getOrNull(targetId.value)
               if targetBase eq null then null
@@ -149,7 +149,7 @@ object MovementPhase:
               // A worker that has arrived walks along the walls without a flow field.
               ConstructionPhase.siteOf(order, state, rules) match
                 case Some(site) if !ConstructionPhase.isInReach(base, site) => site.center
-                case _                                                      => null
+                case _ => null
             case _ => null
           if target ne null then
             val tile: TileCoord = map.worldToTile(target)
@@ -352,7 +352,7 @@ object MovementPhase:
                 val target: Vec2 = order.asInstanceOf[UnitOrder.AttackMove].target
                 scanEnemyForMove(rawId, base) match
                   case Some((_, enemyBase)) => engageOrChase(rawId, base, enemyBase)
-                  case None                 => stepToWaypoint(rawId, base, target, queue)
+                  case None => stepToWaypoint(rawId, base, target, queue)
 
               case UnitOrder.PatrolTag =>
                 stepPatrol(rawId, base, order.asInstanceOf[UnitOrder.Patrol], queue)
@@ -458,7 +458,7 @@ object MovementPhase:
             CombatPhase.findNearestEnemy(base, weapon.acquisitionRange, state)
           val enemyRawId: Int = found match
             case Some((enemyId, _)) => enemyId.value
-            case None               => AcquiredTargets.NoTarget
+            case None => AcquiredTargets.NoTarget
           acquiredAttackers += rawId
           acquiredEnemyIds += enemyRawId
           found
@@ -595,10 +595,10 @@ object MovementPhase:
       else
         val order: UnitOrder = queue.orders.head
         (order.tag: @switch) match
-          case UnitOrder.MoveToTag     => order.asInstanceOf[UnitOrder.MoveTo].target == target
+          case UnitOrder.MoveToTag => order.asInstanceOf[UnitOrder.MoveTo].target == target
           case UnitOrder.AttackMoveTag => order.asInstanceOf[UnitOrder.AttackMove].target == target
-          case UnitOrder.PatrolTag     => order.asInstanceOf[UnitOrder.Patrol].target == target
-          case _                       => false
+          case UnitOrder.PatrolTag => order.asInstanceOf[UnitOrder.Patrol].target == target
+          case _ => false
     end isSentTo
 
     /** Whether a unit has room at `target`, as far as its player knows. */

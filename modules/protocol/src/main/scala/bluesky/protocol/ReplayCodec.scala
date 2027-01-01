@@ -163,7 +163,7 @@ object ReplayCodec:
           i += 1
         error match
           case Some(err) => Left(err)
-          case None      => Right(builder.result())
+          case None => Right(builder.result())
   end readTurns
 
 end ReplayCodec

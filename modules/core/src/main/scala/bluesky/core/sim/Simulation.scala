@@ -225,7 +225,7 @@ object CommandPhase:
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
               case Some(base) if base.owner == cmd.playerId && isLocked(entityId) => ()
-              case Some(base) if base.owner == cmd.playerId                       =>
+              case Some(base) if base.owner == cmd.playerId =>
                 if state.producers.contains(entityId.value) then
                   deltas += WorldDelta.SetRallyPoint(entityId, None, Vector.empty, queued = false)
                 if currentHarvester(entityId).isDefined then setHarvester(entityId, None)
@@ -238,7 +238,7 @@ object CommandPhase:
           val p: CommandPayload.ReturnCargo = cmd.payload.asInstanceOf[CommandPayload.ReturnCargo]
           p.entityIds.foreach: entityId =>
             state.entityOf(entityId) match
-              case Some(base) if base.owner == cmd.playerId && isLocked(entityId)                          => ()
+              case Some(base) if base.owner == cmd.playerId && isLocked(entityId) => ()
               case Some(base) if base.owner == cmd.playerId && state.dropoffs.contains(cmd.playerId.value) =>
                 state.cargo.get(entityId.value).foreach: cargo =>
                   if !currentOrders(entityId).isEmpty then setOrders(entityId, base.owner, OrderQueue.Empty)
@@ -386,10 +386,10 @@ object CommandPhase:
 
   private def rallyTargetPosition(order: UnitOrder, state: GameState): Option[Vec2] =
     (order.tag: @switch) match
-      case UnitOrder.MoveToTag     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
+      case UnitOrder.MoveToTag => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
       case UnitOrder.AttackMoveTag => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
-      case UnitOrder.PatrolTag     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
-      case UnitOrder.AttackTag     =>
+      case UnitOrder.PatrolTag => Some(order.asInstanceOf[UnitOrder.Patrol].target)
+      case UnitOrder.AttackTag =>
         state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
       case UnitOrder.GatherTag =>
         state.entityOf(order.asInstanceOf[UnitOrder.Gather].resourceId).map(_.transform.position)
@@ -574,9 +574,9 @@ object CommandPhase:
       else
         orders.orders.lastOption.flatMap: order =>
           (order.tag: @switch) match
-            case UnitOrder.BuildTag     => ConstructionPhase.siteOf(order, state, rules).map(_.center)
+            case UnitOrder.BuildTag => ConstructionPhase.siteOf(order, state, rules).map(_.center)
             case UnitOrder.ConstructTag => None
-            case _                      => rallyTargetPosition(order, state)
+            case _ => rallyTargetPosition(order, state)
     val from: Vec2 = lastStop.getOrElse(worker.transform.position)
     PlayerKnowledge.canReach(state, rules.map, worker.owner, from, site)
   end canReachSite

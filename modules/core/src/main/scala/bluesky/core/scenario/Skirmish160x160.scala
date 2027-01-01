@@ -246,17 +246,17 @@ object Skirmish160x160 extends Scenario:
 
   private def mineralTilesFor(site: BaseSite): Vector[TileCoord] =
     val offsets: Vector[(Int, Int)] = (site.side.tag: @switch) match
-      case ResourceSide.WestTag  => WestMineralOffsets
+      case ResourceSide.WestTag => WestMineralOffsets
       case ResourceSide.SouthTag => SouthMineralOffsets
-      case other                 => throw IllegalStateException(s"Unhandled ResourceSide tag: $other")
+      case other => throw IllegalStateException(s"Unhandled ResourceSide tag: $other")
     offsets.map((dx, dy) => TileCoord(site.anchor.x + dx, site.anchor.y + dy))
   end mineralTilesFor
 
   private def geyserTilesFor(site: BaseSite): Vector[TileCoord] =
     val offsets: Vector[(Int, Int)] = (site.side.tag: @switch) match
-      case ResourceSide.WestTag  => WestGeyserOffsets
+      case ResourceSide.WestTag => WestGeyserOffsets
       case ResourceSide.SouthTag => SouthGeyserOffsets
-      case other                 => throw IllegalStateException(s"Unhandled ResourceSide tag: $other")
+      case other => throw IllegalStateException(s"Unhandled ResourceSide tag: $other")
     offsets.map((dx, dy) => TileCoord(site.anchor.x + dx, site.anchor.y + dy))
   end geyserTilesFor
 

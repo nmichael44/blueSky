@@ -171,7 +171,7 @@ object ConstructionPhase:
   private def isAssigned(workerId: EntityId, buildingId: EntityId, state: GameState): Boolean =
     state.orders.get(workerId.value).flatMap(_.current) match
       case Some(UnitOrder.Construct(id)) => id == buildingId
-      case _                             => false
+      case _ => false
   end isAssigned
 
   private def advance(

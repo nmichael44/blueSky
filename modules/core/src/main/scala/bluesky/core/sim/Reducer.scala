@@ -448,7 +448,7 @@ object Reducer:
                   harvesters = harvesters.updated(key, harvester)
                   entities.get(gather.resourceId.value) match
                     case Some(resBase) => OrderQueue(Vector(UnitOrder.MoveTo(resBase.transform.position)))
-                    case None          => OrderQueue.Empty
+                    case None => OrderQueue.Empty
                 case _ =>
                   var prevPos: Vec2 = spawnPosition
                   val resolved: Vector[UnitOrder] = initialOrders.orders.flatMap: order =>

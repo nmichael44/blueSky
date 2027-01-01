@@ -106,7 +106,7 @@ object GlClient:
         val waitTick: Long = st.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
         val sinceNanos: Long = waitingSinceTick match
           case Some((prevTick, ts)) if prevTick == waitTick => ts
-          case _                                            => nowNanos
+          case _ => nowNanos
         (Some((waitTick, sinceNanos)), (nowNanos - sinceNanos) >= WaitOverlayGraceNanos)
       case _ =>
         (None, false)
@@ -1101,7 +1101,7 @@ object GlClient:
               case Some(mode) =>
                 (mode.tag: @switch) match
                   case ArmedTargetOrder.AttackMoveTag => " [A-MOVE]"
-                  case ArmedTargetOrder.PatrolTag     => " [PATROL]"
+                  case ArmedTargetOrder.PatrolTag => " [PATROL]"
                   case other => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
               case None => ""
 
@@ -1312,7 +1312,7 @@ object GlClient:
   ): String =
     val econ: String = state.playerOf(controlledPlayer) match
       case Some(p) => s"MIN:${p.minerals} GAS:${p.gas} SUP:${p.supplyUsed}/${p.supplyCap}"
-      case None    => ""
+      case None => ""
     val modeTag: String =
       if placingBuilding then " [BUILD]"
       else
@@ -1320,7 +1320,7 @@ object GlClient:
           case Some(mode) =>
             (mode.tag: @switch) match
               case ArmedTargetOrder.AttackMoveTag => " [A-MOVE]"
-              case ArmedTargetOrder.PatrolTag     => " [PATROL]"
+              case ArmedTargetOrder.PatrolTag => " [PATROL]"
               case other => throw IllegalStateException(s"Unhandled ArmedTargetOrder tag: $other")
           case None => ""
     val fogStr: String = if fogEnabled then "ON" else "OFF"

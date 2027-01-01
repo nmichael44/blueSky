@@ -319,7 +319,7 @@ object CommandCard:
       case UiKey.HTag => Some(CardAction.HoldPositionSelected)
       case UiKey.STag => Some(CardAction.StopSelected)
       case UiKey.CTag => Some(CardAction.ReturnCargoSelected)
-      case _          => None
+      case _ => None
   end actionWithoutButton
 
   /** The selected workers that `controlledPlayer` owns, in ascending `EntityId` order. */
@@ -395,8 +395,8 @@ object CommandCard:
           case Some(p) if p.minerals < spec.mineralCost =>
             Some(Unavailable("Need Min", VoiceLine.NotEnoughMinerals))
           case Some(p) if p.gas < spec.gasCost => Some(Unavailable("Need Gas", VoiceLine.NotEnoughGas))
-          case Some(_)                         => None
-          case None                            => Some(Unavailable("No Player", VoiceLine.NotEnoughMinerals))
+          case Some(_) => None
+          case None => Some(Unavailable("No Player", VoiceLine.NotEnoughMinerals))
   end buildingProblem
 
   private def trainingProblem(
@@ -421,9 +421,9 @@ object CommandCard:
   private def shortName(name: String): String =
     name match
       case "Artillery Tank" => "Tank"
-      case "Command Base"   => "Cmd Base"
-      case "Supply Depot"   => "Depot"
-      case other            => other
+      case "Command Base" => "Cmd Base"
+      case "Supply Depot" => "Depot"
+      case other => other
   end shortName
 
 end CommandCard

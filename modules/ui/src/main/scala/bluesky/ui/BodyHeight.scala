@@ -39,11 +39,11 @@ object BodyHeight:
   /** Height just above the body, where its health bar goes. */
   def top(entity: EntityBase, kind: SpriteKind): Double =
     (kind.tag: @switch) match
-      case SpriteKind.WorkerTag        => WorkerTop
-      case SpriteKind.MarineTag        => MarineTop
-      case SpriteKind.ScoutTag         => FlightAltitude + AirTopOffset
+      case SpriteKind.WorkerTag => WorkerTop
+      case SpriteKind.MarineTag => MarineTop
+      case SpriteKind.ScoutTag => FlightAltitude + AirTopOffset
       case SpriteKind.ArtilleryTankTag => TankTop
-      case _                           => buildingTop(entity)
+      case _ => buildingTop(entity)
   end top
 
   private def buildingTop(entity: EntityBase): Double =

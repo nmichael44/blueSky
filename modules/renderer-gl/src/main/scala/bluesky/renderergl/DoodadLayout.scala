@@ -157,11 +157,11 @@ object DoodadLayout:
 
   private def floraOf(theme: MapTheme): Flora =
     (theme.tag: @switch) match
-      case MapTheme.FrontierCanyonTag     => FrontierFlora
+      case MapTheme.FrontierCanyonTag => FrontierFlora
       case MapTheme.EmeraldArchipelagoTag => EmeraldFlora
-      case MapTheme.VolcanicCalderaTag    => VolcanicFlora
-      case MapTheme.AlpineFjordTag        => AlpineFlora
-      case other                          => throw IllegalStateException(s"Unhandled MapTheme tag: $other")
+      case MapTheme.VolcanicCalderaTag => VolcanicFlora
+      case MapTheme.AlpineFjordTag => AlpineFlora
+      case other => throw IllegalStateException(s"Unhandled MapTheme tag: $other")
   end floraOf
 
   def build(
@@ -394,7 +394,7 @@ object DoodadLayout:
         case BroadleafA | BroadleafB | PalmA | PalmB | PineA | PineB | DeadTree | Bush | Fern | GrassGreen =>
           flora.leafTint
         case GrassDry | FlowersGold | FlowersPale => (1.0, 1.0, 1.0)
-        case _                                    => flora.stoneTint
+        case _ => flora.stoneTint
     end tintOf
 
     private def tileAt(tx: Int, ty: Int): Tile = map.tiles(map.indexOf(tx, ty))

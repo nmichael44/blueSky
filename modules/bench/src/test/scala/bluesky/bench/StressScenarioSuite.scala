@@ -44,29 +44,29 @@ final class StressScenarioSuite extends CatsEffectSuite:
 
     val mineralsDeposited: Int = events.count:
       case GameEvent.ResourcesDeposited(_, ResourceKind.Minerals, _) => true
-      case _                                                         => false
+      case _ => false
     val gasDeposited: Int = events.count:
       case GameEvent.ResourcesDeposited(_, ResourceKind.Gas, _) => true
-      case _                                                    => false
+      case _ => false
     val buildingsStarted: Int = events.count:
       case _: GameEvent.BuildingStarted => true
-      case _                            => false
+      case _ => false
     val buildingsCompleted: Int = events.count:
       case _: GameEvent.BuildingCompleted => true
-      case _                              => false
+      case _ => false
     val unitsSpawned: Int = events.count:
       case _: GameEvent.EntitySpawned => true
-      case _                          => false
+      case _ => false
     val weaponsFired: Int = events.count:
       case _: GameEvent.WeaponFired => true
-      case _                        => false
+      case _ => false
     val entitiesDestroyed: Int = events.count:
       case _: GameEvent.EntityDestroyed => true
-      case _                            => false
+      case _ => false
     val rejectedOrBlocked: Int = events.count:
-      case _: GameEvent.CommandRejected  => true
+      case _: GameEvent.CommandRejected => true
       case _: GameEvent.PlacementBlocked => true
-      case _                             => false
+      case _ => false
 
     assert(mineralsDeposited > Zero, s"Expected mineral deposits, got $mineralsDeposited")
     assert(gasDeposited > Zero, s"Expected gas deposits, got $gasDeposited")

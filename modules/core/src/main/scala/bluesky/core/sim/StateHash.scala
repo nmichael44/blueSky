@@ -111,10 +111,10 @@ object StateHash:
       h.int(hs.stage.tag)
       (hs.stage.tag: @switch) match
         case HarvestStage.MovingToResourceTag => ()
-        case HarvestStage.GatheringTag        =>
+        case HarvestStage.GatheringTag =>
           h.int(hs.stage.asInstanceOf[HarvestStage.Gathering].ticksRemaining)
         case HarvestStage.ReturningToDropoffTag => ()
-        case HarvestStage.WaitingTag            =>
+        case HarvestStage.WaitingTag =>
           h.long(hs.stage.asInstanceOf[HarvestStage.Waiting].since.value)
         case other => throw IllegalStateException(s"Unhandled HarvestStage tag: $other")
 
@@ -133,7 +133,7 @@ object StateHash:
         h.int(item.ticksRemaining)
         h.int(item.totalTicks)
       pq.rallyPoint match
-        case None      => h.int(NoneTag)
+        case None => h.int(NoneTag)
         case Some(pos) =>
           h.int(SomeTag)
           h.vec2(pos)
@@ -156,7 +156,7 @@ object StateHash:
         h.entityBase(remembered.base)
         h.vitals(remembered.vitals)
         remembered.construction match
-          case None     => h.int(NoneTag)
+          case None => h.int(NoneTag)
           case Some(cs) =>
             h.int(SomeTag)
             h.construction(cs)
@@ -191,7 +191,7 @@ object StateHash:
       h.int(spec.trainableKinds.size)
       spec.trainableKinds.foreach(k => h.int(k.value))
       spec.weapon match
-        case None    => h.int(NoneTag)
+        case None => h.int(NoneTag)
         case Some(w) =>
           h.int(SomeTag)
           h.fixed(w.damage)
@@ -263,7 +263,7 @@ object StateHash:
 
     def optionInt(opt: Option[Int]): Unit =
       opt match
-        case None    => int(NoneTag)
+        case None => int(NoneTag)
         case Some(v) =>
           int(SomeTag)
           int(v)
@@ -276,15 +276,15 @@ object StateHash:
       int(outcome.tag)
       (outcome.tag: @switch) match
         case MatchOutcome.OngoingTag => ()
-        case MatchOutcome.WonTag     => int(outcome.asInstanceOf[MatchOutcome.Won].winner.value)
-        case MatchOutcome.DrawTag    => ()
-        case other                   => throw IllegalStateException(s"Unhandled MatchOutcome tag: $other")
+        case MatchOutcome.WonTag => int(outcome.asInstanceOf[MatchOutcome.Won].winner.value)
+        case MatchOutcome.DrawTag => ()
+        case other => throw IllegalStateException(s"Unhandled MatchOutcome tag: $other")
     end matchOutcome
 
     def unitOrder(order: UnitOrder): Unit =
       int(order.tag)
       (order.tag: @switch) match
-        case UnitOrder.StopTag   => ()
+        case UnitOrder.StopTag => ()
         case UnitOrder.MoveToTag =>
           vec2(order.asInstanceOf[UnitOrder.MoveTo].target)
         case UnitOrder.AttackTag =>
@@ -298,11 +298,11 @@ object StateHash:
           int(b.buildingKind.value)
           tileCoord(b.anchor)
         case UnitOrder.HoldPositionTag => ()
-        case UnitOrder.PatrolTag       =>
+        case UnitOrder.PatrolTag =>
           val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
           vec2(p.target)
           p.returnPoint match
-            case None         => int(NoneTag)
+            case None => int(NoneTag)
             case Some(origin) =>
               int(SomeTag)
               vec2(origin)

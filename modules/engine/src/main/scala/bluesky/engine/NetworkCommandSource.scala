@@ -58,7 +58,7 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
       (localCmds, stateHashOpt, alreadyTerminated) = drained
       _ <- alreadyTerminated match
         case Some(termStatus) => async.raiseError[Unit](NetworkMatchTerminated(termStatus))
-        case None             => outbound.offer(Some(ClientMessage.SubmitTurn(outgoingTick, localCmds, stateHashOpt)))
+        case None => outbound.offer(Some(ClientMessage.SubmitTurn(outgoingTick, localCmds, stateHashOpt)))
       commands <- awaitTurnBundle(tick)
     yield commands
   end commandsForTick
@@ -91,7 +91,7 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
                 _ <- setNonTerminalStatus(NetworkStatus.WaitingForTurn(tick))
                 res <- d.get
                 cmds <- res match
-                  case Right(c)   => setNonTerminalStatus(NetworkStatus.Running).as(c)
+                  case Right(c) => setNonTerminalStatus(NetworkStatus.Running).as(c)
                   case Left(term) => async.raiseError[Vector[PlayerCommand]](NetworkMatchTerminated(term))
               yield cmds
             case other =>
@@ -151,7 +151,7 @@ final class NetworkCommandSource[F[_]: { Async as async }] private (
             (st.copy(receivedBundles = st.receivedBundles.updated(tick, commands)), None)
       .flatMap:
         case Some(waiter) => waiter.complete(Right(commands)).void
-        case None         => async.unit
+        case None => async.unit
   end deliverTurnBundle
 
 end NetworkCommandSource
@@ -210,8 +210,8 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
   private val readExpectedServerMessage: F[ServerMessage] =
     FramedSocket.readServerMessage(socket).flatMap:
       case Some(Right(msg)) => async.pure(msg)
-      case Some(Left(err))  => async.raiseError(IllegalStateException(s"Codec error: ${err.message}"))
-      case None             =>
+      case Some(Left(err)) => async.raiseError(IllegalStateException(s"Codec error: ${err.message}"))
+      case None =>
         async.raiseError(NetworkMatchTerminated(NetworkStatus.Disconnected("Server closed connection")))
   end readExpectedServerMessage
 
@@ -300,7 +300,7 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
   private def runWriter(outbound: Queue[F, Option[ClientMessage]]): F[Unit] =
     def loop: F[Unit] =
       outbound.take.flatMap:
-        case None      => async.unit
+        case None => async.unit
         case Some(msg) =>
           FramedSocket.writeClientMessage(socket, msg) >> loop
     end loop

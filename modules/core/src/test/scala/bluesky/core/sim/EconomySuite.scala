@@ -180,7 +180,7 @@ final class EconomySuite extends FunSuite:
     assert(depositedMinerals >= 10, s"Expected at least 2 harvest trips (>=10 minerals), got $depositedMinerals")
     assert(events.exists:
       case GameEvent.ResourcesDeposited(p, ResourceKind.Minerals, amt) => p == player1 && amt == 5
-      case _                                                           => false)
+      case _ => false)
     assert(finalState.resources(mineralId.value).remaining < MineralPatchAmount)
     assert(finalState.entityOf(baseId).isDefined)
 
@@ -252,7 +252,7 @@ final class EconomySuite extends FunSuite:
       Simulation.runScript(initialMatch(minerals = 500, gas = 200), rules, script, BuildTicks.toLong * 2L + 8L)
     val prereqFailures: Int = events.count:
       case GameEvent.TechPrerequisiteMissing(p, req) => p == player1 && req == barracksKind
-      case _                                         => false
+      case _ => false
     assertEquals(prereqFailures, 2)
     assert(finalState.hasCompletedBuilding(player1, barracksKind))
     assert(finalState.hasCompletedBuilding(player1, factoryKind))

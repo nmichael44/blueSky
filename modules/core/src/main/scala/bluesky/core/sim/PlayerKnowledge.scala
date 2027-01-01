@@ -68,7 +68,7 @@ object PlayerKnowledge:
   /** The enemy buildings that `player` saw before but does not see now, by entity id. */
   def buildingsInFog(state: GameState, player: PlayerId): IntMap[RememberedBuilding] =
     state.fogOfWar.get(player.value) match
-      case None         => IntMap.empty
+      case None => IntMap.empty
       case Some(vision) =>
         state.rememberedBuildings
           .getOrElse(player.value, IntMap.empty)
