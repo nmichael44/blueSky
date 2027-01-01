@@ -7,11 +7,12 @@ import bluesky.protocol.*
 import bluesky.transport.FramedSocket
 import cats.effect.{ IO, Resource }
 import cats.syntax.apply.*
+import cats.syntax.traverse.*
 import com.comcast.ip4s.{ Host, SocketAddress, host, port }
 import fs2.io.net.{ Network, Socket, SocketOption }
 import java.nio.file.{ Files, Path }
 import munit.CatsEffectSuite
-import scala.concurrent.duration.DurationLong
+import scala.concurrent.duration.{ DurationLong, FiniteDuration }
 import scala.jdk.CollectionConverters.*
 
 final class RelayServerSuite extends CatsEffectSuite:
@@ -27,6 +28,16 @@ final class RelayServerSuite extends CatsEffectSuite:
   private inline val PingNonce = 7777L
   private inline val FastTurnTimeoutMillis = 150L
   private inline val FastSweepMillis = 30L
+  private inline val NeverSweepDays = 1L
+  private inline val ReplayPollMillis = 25L
+  private inline val ReplaySaveTimeoutSeconds = 20L
+
+  private val FastTurnTimeout: FiniteDuration = FastTurnTimeoutMillis.millis
+  private val FastSweep: FiniteDuration = FastSweepMillis.millis
+  private val NeverSweep: FiniteDuration = NeverSweepDays.days
+  private val ReplayPollInterval: FiniteDuration = ReplayPollMillis.millis
+  // Only reached when no valid replay is ever saved. A slow computer just waits longer.
+  private val ReplaySaveTimeout: FiniteDuration = ReplaySaveTimeoutSeconds.seconds
 
   private val loopbackConfig: RelayServerConfig = RelayServerConfig(
     host = host"127.0.0.1",
@@ -55,6 +66,42 @@ final class RelayServerSuite extends CatsEffectSuite:
       welcome <- expectServer(socket)
     yield assertEquals(welcome, ServerMessage.Welcome(ProtocolVersion.Current))
   end handshake
+
+  private def watchdogConfig(sweepInterval: FiniteDuration): RelayServerConfig =
+    RelayServerConfig(
+      host = host"127.0.0.1",
+      port = port"0",
+      settings = RelaySettings(
+        inputDelayTicks = InputDelay,
+        hashIntervalTicks = HashInterval,
+        turnTimeout = FastTurnTimeout,
+        timeoutSweepInterval = sweepInterval,
+      ),
+    )
+  end watchdogConfig
+
+  /** Brings both clients into a room and reads everything up to and including their `MatchStart`. */
+  private def startMatch(c1: Socket[IO], c2: Socket[IO]): IO[Unit] =
+    for
+      _ <- handshake(c1, "ActivePlayer")
+      _ <- handshake(c2, "FrozenPlayer")
+      _ <- send(c1, ClientMessage.CreateRoom(ScenarioId, TwoPlayers))
+      created <- expectServer(c1)
+      roomCode = created.asInstanceOf[ServerMessage.RoomCreated].roomCode
+      _ <- expectServer(c1)
+      _ <- send(c2, ClientMessage.JoinRoom(roomCode))
+      _ <- expectServer(c1)
+      _ <- expectServer(c2)
+      _ <- send(c1, ClientMessage.SetReady(true))
+      _ <- expectServer(c1)
+      _ <- expectServer(c2)
+      _ <- send(c2, ClientMessage.SetReady(true))
+      _ <- expectServer(c1)
+      _ <- expectServer(c2)
+      _ <- expectServer(c1) // MatchStart
+      _ <- expectServer(c2) // MatchStart
+    yield ()
+  end startMatch
 
   test("full 1v1 room lobby, MatchStart, lookahead turns, anti-spoofing, and server-side RecordedMatch"):
     val resources =
@@ -255,52 +302,50 @@ final class RelayServerSuite extends CatsEffectSuite:
             yield ()
 
   test("watchdog disconnects a silently stalled TCP peer with TurnTimeout and closes its socket"):
-    val fastTimeoutConfig: RelayServerConfig = RelayServerConfig(
-      host = host"127.0.0.1",
-      port = port"0",
-      settings = RelaySettings(
-        inputDelayTicks = InputDelay,
-        hashIntervalTicks = HashInterval,
-        turnTimeout = FastTurnTimeoutMillis.millis,
-        timeoutSweepInterval = FastSweepMillis.millis,
-      ),
-    )
-
+    // The test sweeps by itself, so the server cannot time out P1 before its turn has arrived, however slow that is.
     val resources =
       for
-        bound <- RelayServer.resource[IO](fastTimeoutConfig)
+        bound <- RelayServer.resource[IO](watchdogConfig(sweepInterval = NeverSweep))
         c1 <- connect(bound.address)
         c2 <- connect(bound.address)
-      yield (c1, c2)
+      yield (bound, c1, c2)
 
-    resources.use: (c1, c2) =>
+    resources.use: (bound, c1, c2) =>
       val tick3: Tick = Tick(InputDelay.toLong)
       for
-        _ <- handshake(c1, "ActivePlayer")
-        _ <- handshake(c2, "FrozenPlayer")
-        _ <- send(c1, ClientMessage.CreateRoom(ScenarioId, TwoPlayers))
-        created <- expectServer(c1)
-        roomCode = created.asInstanceOf[ServerMessage.RoomCreated].roomCode
-        _ <- expectServer(c1)
-        _ <- send(c2, ClientMessage.JoinRoom(roomCode))
-        _ <- expectServer(c1)
-        _ <- expectServer(c2)
-        _ <- send(c1, ClientMessage.SetReady(true))
-        _ <- expectServer(c1)
-        _ <- expectServer(c2)
-        _ <- send(c2, ClientMessage.SetReady(true))
-        _ <- expectServer(c1)
-        _ <- expectServer(c2)
-        _ <- expectServer(c1) // MatchStart
-        _ <- expectServer(c2) // MatchStart
+        _ <- startMatch(c1, c2)
 
         // P1 submits tick 3; P2 keeps socket open silently without sending anything
         _ <- send(c1, ClientMessage.SubmitTurn(tick3, Vector.empty, None))
+        // Messages of a client are handled in order, so the server has the turn once it answers the ping
+        _ <- send(c1, ClientMessage.Ping(PingNonce))
+        pong <- expectServer(c1)
+        _ = assertEquals(pong, ServerMessage.Pong(PingNonce))
+
+        _ <- IO.sleep(FastTurnTimeout)
+        _ <- bound.manager.sweepTimedOutTurns
         disc <- expectServer(c1)
         frozenRead <- FramedSocket.readServerMessage(c2)
       yield
         assertEquals(disc, ServerMessage.PlayerDisconnected(PlayerId(2), DisconnectReason.TurnTimeout))
         assertEquals(frozenRead, None)
+
+  test("server sweeps in the background and closes the sockets of players that never submit a turn"):
+    val resources =
+      for
+        bound <- RelayServer.resource[IO](watchdogConfig(sweepInterval = FastSweep))
+        c1 <- connect(bound.address)
+        c2 <- connect(bound.address)
+      yield (c1, c2)
+
+    resources.use: (c1, c2) =>
+      for
+        _ <- startMatch(c1, c2)
+        read1 <- FramedSocket.readServerMessage(c1)
+        read2 <- FramedSocket.readServerMessage(c2)
+      yield
+        assertEquals(read1, None)
+        assertEquals(read2, None)
 
   test("server disables replay saving by default and writes .bsrep only when replayDir is configured"):
     assertEquals(RelayServerConfig().replayDir, None)
@@ -317,6 +362,16 @@ final class RelayServerSuite extends CatsEffectSuite:
           IO.blocking(Files.deleteIfExists(dir)).void
 
     tempDirRes.use: dir =>
+      // The server saves the replay after the clients have left, and the file can be seen before all of it is written.
+      def awaitReplay: IO[ReplayFile] =
+        listDir(dir)
+          .flatMap(_.headOption.traverse(file => IO.blocking(Files.readAllBytes(file).nn)))
+          .map(_.flatMap(bytes => ReplayCodec.decode(bytes).toOption))
+          .flatMap:
+            case Some(replay) => IO.pure(replay)
+            case None => IO.sleep(ReplayPollInterval) >> awaitReplay
+      end awaitReplay
+
       val cfg: RelayServerConfig = RelayServerConfig(
         host = host"127.0.0.1",
         port = port"0",
@@ -355,20 +410,13 @@ final class RelayServerSuite extends CatsEffectSuite:
               _ <- expectServer(c1) // TurnBundle
               _ <- expectServer(c2) // TurnBundle
             yield code
-          files <-
-            def waitForFiles(attemptsLeft: Int): IO[List[Path]] =
-              listDir(dir).flatMap: found =>
-                if found.nonEmpty || attemptsLeft <= 0 then IO.pure(found)
-                else IO.sleep(25.millis) >> waitForFiles(attemptsLeft - 1)
-            end waitForFiles
-            waitForFiles(40)
+          replay <- awaitReplay.timeout(ReplaySaveTimeout)
+          files <- listDir(dir)
           _ = assertEquals(files.size, 1)
           _ = assert(files.head.getFileName.toString.endsWith(ReplayCodec.FileExtension))
-          rawBytes <- IO.blocking(Files.readAllBytes(files.head).nn)
-          decoded = ReplayCodec.decode(rawBytes)
           recordedOpt <- bound.manager.recordedMatch(roomCode)
         yield
           assert(recordedOpt.isDefined)
-          assertEquals(decoded, Right(recordedOpt.get.toReplayFile))
+          assertEquals(replay, recordedOpt.get.toReplayFile)
 
 end RelayServerSuite
