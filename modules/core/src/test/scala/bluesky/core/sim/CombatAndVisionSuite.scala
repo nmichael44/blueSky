@@ -107,7 +107,7 @@ final class CombatAndVisionSuite extends FunSuite:
     assertEquals(finalState.entityCount, 0)
     val firedCount: Int = events.count:
       case GameEvent.WeaponFired(_, _, _, _) => true
-      case _                                 => false
+      case _ => false
     assertEquals(firedCount, 2)
 
   test("artillery projectile deals AoE splash damage to clustered enemies and triggers victory"):
@@ -129,8 +129,7 @@ final class CombatAndVisionSuite extends FunSuite:
     assert(events.contains(GameEvent.MatchEnded(MatchOutcome.Won(player1))))
     assert(events.exists:
       case GameEvent.ProjectileImpacted(_, splash) => splash == Fixed.fromInt(TankSplashRadius)
-      case _                                       => false
-    )
+      case _ => false)
 
   test("AttackMove engages enemies along the path and resumes moving once cleared"):
     val destination: Vec2 = Vec2.fromInts(18, 10)
@@ -232,8 +231,7 @@ final class CombatAndVisionSuite extends FunSuite:
     val (_, eventsWithHit) = CombatPhase.run(afterMove, rules, acquired)
     assert(eventsWithHit.exists:
       case GameEvent.WeaponFired(a, t, _, _) => a == duelistId && t == dummyId
-      case _                                 => false
-    )
+      case _ => false)
 
     // Pre-acquired NoTarget suppresses rescanning in CombatPhase
     val noTargetTable: AcquiredTargets =
@@ -241,15 +239,13 @@ final class CombatAndVisionSuite extends FunSuite:
     val (_, eventsWithNoTarget) = CombatPhase.run(afterMove, rules, noTargetTable)
     assert(!eventsWithNoTarget.exists:
       case _: GameEvent.WeaponFired => true
-      case _                        => false
-    )
+      case _ => false)
 
     // Empty table (NotScanned) falls back cleanly to findNearestEnemy
     val (_, eventsFallback) = CombatPhase.run(afterMove, rules, AcquiredTargets.Empty)
     assert(eventsFallback.exists:
       case GameEvent.WeaponFired(a, t, _, _) => a == duelistId && t == dummyId
-      case _                                 => false
-    )
+      case _ => false)
 
   test("CombatPhase skips target acquisition while weapon is on cooldown and acquires once ready"):
     val setupScript: Map[Tick, Vector[PlayerCommand]] = Map(
@@ -279,8 +275,7 @@ final class CombatAndVisionSuite extends FunSuite:
     val (_, fireEvents) = CombatPhase.run(readyState, rules)
     assert(fireEvents.exists:
       case GameEvent.WeaponFired(a, t, _, _) => a == duelistId && t == dummy2Id
-      case _                                 => false
-    )
+      case _ => false)
 
   test("HoldPosition fires at in-range enemies without chasing out-of-range enemies"):
     val holdPos: Vec2 = Vec2.fromInts(10, 10)
@@ -304,8 +299,7 @@ final class CombatAndVisionSuite extends FunSuite:
     assertEquals(afterNoChase.entityOf(duelistId).get.transform.position, holdPos)
     assert(!noChaseEvents.exists:
       case _: GameEvent.WeaponFired => true
-      case _                        => false
-    )
+      case _ => false)
 
     // When a larger enemy is in weapon range while a smaller enemy is closer center-to-center but out of range,
     // HoldPosition skips the out-of-range enemy and shoots the in-range Tank without moving.
@@ -330,8 +324,7 @@ final class CombatAndVisionSuite extends FunSuite:
     assertEquals(afterRangeSelect.entityOf(duelistId).get.transform.position, holdPos)
     assert(rangeEvents.exists:
       case GameEvent.WeaponFired(a, t, _, _) => a == duelistId && t == tankId
-      case _                                 => false
-    )
+      case _ => false)
 
   test("Patrol engages enemies via AcquiredTargets handoff, resumes route, and is bit-identical across runs"):
     val startPos: Vec2 = Vec2.fromInts(4, 10)
@@ -422,12 +415,10 @@ final class CombatAndVisionSuite extends FunSuite:
     val (afterUnspotted, unspottedEvents) = Simulation.runScript(freshMatch, cliffRules, unspottedScript, 4L)
     assert(unspottedEvents.exists:
       case GameEvent.WeaponFired(a, t, _, _) => a == p2Id && t == p1Id
-      case _                                 => false
-    )
+      case _ => false)
     assert(!unspottedEvents.exists:
       case GameEvent.WeaponFired(a, _, _, _) => a == p1Id
-      case _                                 => false
-    )
+      case _ => false)
     assertEquals(afterUnspotted.orders.get(p1Id.value), Some(OrderQueue.Empty))
 
     // Once Player 1 spawns an Air Scout spotting the plateau, Player 1's low-ground Duelist fires up the cliff
@@ -444,8 +435,7 @@ final class CombatAndVisionSuite extends FunSuite:
     val (spottedB, spottedEventsB) = Simulation.runScript(freshMatch, cliffRules, spottedScript, 3L)
     assert(spottedEventsA.exists:
       case GameEvent.WeaponFired(a, t, _, _) => a == p1Id && t == spottedP2Id
-      case _                                 => false
-    )
+      case _ => false)
     assertEquals(StateHash.compute(spottedA), StateHash.compute(spottedB))
     assertEquals(spottedEventsA, spottedEventsB)
 

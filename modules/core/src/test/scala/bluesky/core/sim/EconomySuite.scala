@@ -180,8 +180,7 @@ final class EconomySuite extends FunSuite:
     assert(depositedMinerals >= 10, s"Expected at least 2 harvest trips (>=10 minerals), got $depositedMinerals")
     assert(events.exists:
       case GameEvent.ResourcesDeposited(p, ResourceKind.Minerals, amt) => p == player1 && amt == 5
-      case _                                                           => false
-    )
+      case _ => false)
     assert(finalState.resources(mineralId.value).remaining < MineralPatchAmount)
     assert(finalState.entityOf(baseId).isDefined)
 
@@ -253,7 +252,7 @@ final class EconomySuite extends FunSuite:
       Simulation.runScript(initialMatch(minerals = 500, gas = 200), rules, script, BuildTicks.toLong * 2L + 8L)
     val prereqFailures: Int = events.count:
       case GameEvent.TechPrerequisiteMissing(p, req) => p == player1 && req == barracksKind
-      case _                                         => false
+      case _ => false
     assertEquals(prereqFailures, 2)
     assert(finalState.hasCompletedBuilding(player1, barracksKind))
     assert(finalState.hasCompletedBuilding(player1, factoryKind))
@@ -373,9 +372,9 @@ final class EconomySuite extends FunSuite:
     val marineId: EntityId = EntityId(2)
     val diagonals: Vector[Vec2] = Vector(
       Vec2.fromInts(16, 18), // south-east (exact diagonal from bug report)
-      Vec2.fromInts(3, 18),  // south-west
-      Vec2.fromInts(16, 3),  // north-east
-      Vec2.fromInts(3, 3),   // north-west
+      Vec2.fromInts(3, 18), // south-west
+      Vec2.fromInts(16, 3), // north-east
+      Vec2.fromInts(3, 3), // north-west
     )
     diagonals.foreach: rallyTarget =>
       val script: Map[Tick, Vector[PlayerCommand]] = Map(
@@ -951,8 +950,9 @@ final class EconomySuite extends FunSuite:
 
   test("a loaded worker ordered to a patch walks there, delivers its cargo, then mines from that patch"):
     val ordered: GameState = orderCarrier(carrier(ResourceKind.Minerals), UnitOrder.Gather(EntityId(2)))
-    val states: Vector[(HarvesterState, Option[Cargo])] =
-      (ordered +: statesAfter(ordered, 150)).map(state => (state.harvesters(5), state.cargo.get(5)))
+    val states: Vector[(HarvesterState, Option[Cargo])] = (ordered +: statesAfter(ordered, 150)).map(state =>
+      (state.harvesters(5), state.cargo.get(5))
+    )
     def isAt(stageTag: Int)(entry: (HarvesterState, Option[Cargo])): Boolean = entry._1.stage.tag == stageTag
     val (walkingThere, rest) = states.span(isAt(HarvestStage.MovingToResourceTag))
     val (delivering, afterDelivery) = rest.span(isAt(HarvestStage.ReturningToDropoffTag))

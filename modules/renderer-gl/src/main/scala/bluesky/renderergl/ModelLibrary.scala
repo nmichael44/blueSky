@@ -39,24 +39,24 @@ object ModelLibrary:
 
   def modelFor(kind: SpriteKind): Int =
     (kind.tag: @switch) match
-      case SpriteKind.WorkerTag        => Worker
-      case SpriteKind.MarineTag        => Marine
-      case SpriteKind.ScoutTag         => Scout
+      case SpriteKind.WorkerTag => Worker
+      case SpriteKind.MarineTag => Marine
+      case SpriteKind.ScoutTag => Scout
       case SpriteKind.ArtilleryTankTag => ArtilleryTank
-      case SpriteKind.CommandBaseTag   => CommandBase
-      case SpriteKind.BarracksTag      => Barracks
-      case SpriteKind.SupplyDepotTag   => SupplyDepot
-      case SpriteKind.FactoryTag       => Factory
-      case SpriteKind.RefineryTag      => Refinery
-      case other                       => throw IllegalStateException(s"Unhandled SpriteKind tag: $other")
+      case SpriteKind.CommandBaseTag => CommandBase
+      case SpriteKind.BarracksTag => Barracks
+      case SpriteKind.SupplyDepotTag => SupplyDepot
+      case SpriteKind.FactoryTag => Factory
+      case SpriteKind.RefineryTag => Refinery
+      case other => throw IllegalStateException(s"Unhandled SpriteKind tag: $other")
   end modelFor
 
   /** Neighboring mineral patches have consecutive ids, so they get different variants. */
   def modelForResource(kind: ResourceKind, rawId: Int): Int =
     (kind.tag: @switch) match
       case ResourceKind.MineralsTag => FirstMinerals + Math.floorMod(rawId, MineralVariants)
-      case ResourceKind.GasTag      => GasGeyser
-      case other                    => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
+      case ResourceKind.GasTag => GasGeyser
+      case other => throw IllegalStateException(s"Unhandled ResourceKind tag: $other")
   end modelForResource
 
   def loadAll(): Vector[ModelMesh] = FileNames.toVector.map(load)

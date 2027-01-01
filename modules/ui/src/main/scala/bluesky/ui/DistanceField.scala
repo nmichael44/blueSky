@@ -133,8 +133,7 @@ object DistanceField:
     end run
 
     /** Where the parabola standing at `q` takes over from the one at `p`. */
-    private def crossing(q: Int, p: Int): Double =
-      ((f(q) + q.toDouble * q) - (f(p) + p.toDouble * p)) / (2.0 * (q - p))
+    private def crossing(q: Int, p: Int): Double = ((f(q) + q.toDouble * q) - (f(p) + p.toDouble * p)) / (2.0 * (q - p))
     end crossing
   end EnvelopeLine
 

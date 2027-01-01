@@ -174,19 +174,22 @@ final class ParallelStepperSuite extends CatsEffectSuite:
     def remembered(state: GameState): Set[Int] = state.rememberedBuildings(player1.value).keySet
 
     val stepper: ParallelStepper[IO] = ParallelStepper[IO](shardSize = 1)
-    val run: IO[(GameState, GameState, Vector[Set[Int]])] =
-      (0L until 180L).foldLeft(IO.pure((initialMatch, initialMatch, Vector.empty[Set[Int]]))): (acc, tick) =>
-        for
-          previous <- acc
-          (sequential, parallel, memories) = previous
-          commands: Vector[PlayerCommand] = script.getOrElse(Tick(tick), Vector.empty)
-          (expected, expectedEvents) = Simulation.step(sequential, commands, scoutRules)
-          result <- stepper.step(parallel, commands, scoutRules)
-          (actual, events) = result
-        yield
-          assertEquals(actual, expected)
-          assertEquals(events, expectedEvents)
-          (expected, actual, memories :+ remembered(expected))
+    val run: IO[(GameState, GameState, Vector[Set[Int]])] = (0L until 180L).foldLeft(IO.pure((
+      initialMatch,
+      initialMatch,
+      Vector.empty[Set[Int]]
+    ))): (acc, tick) =>
+      for
+        previous <- acc
+        (sequential, parallel, memories) = previous
+        commands: Vector[PlayerCommand] = script.getOrElse(Tick(tick), Vector.empty)
+        (expected, expectedEvents) = Simulation.step(sequential, commands, scoutRules)
+        result <- stepper.step(parallel, commands, scoutRules)
+        (actual, events) = result
+      yield
+        assertEquals(actual, expected)
+        assertEquals(events, expectedEvents)
+        (expected, actual, memories :+ remembered(expected))
     run.map: (end, _, memories) =>
       assert(end.entityOf(depotId).isEmpty)
       assertEquals(memories.slice(80, 100).distinct, Vector(Set(depotId.value)))
@@ -237,6 +240,7 @@ final class ParallelStepperSuite extends CatsEffectSuite:
     end commandsFor
 
     val stepper: ParallelStepper[IO] = ParallelStepper[IO](shardSize = TestShardSize)
+
     /** How many buildings, apart from the first two, were discovered by an opponent in the course of the battle. */
     def battle(seed: Long): IO[Int] =
       val random: Random = Random(seed)
@@ -288,6 +292,7 @@ final class ParallelStepperSuite extends CatsEffectSuite:
     end commandsFor
 
     val stepper: ParallelStepper[IO] = ParallelStepper[IO](shardSize = TestShardSize)
+
     /** On how many ticks there were routes around holding units, and units that these held up. */
     def battle(seed: Long): IO[(Int, Int)] =
       val random: Random = Random(seed)

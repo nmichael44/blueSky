@@ -97,11 +97,11 @@ object SimulationBenchmark extends IOApp:
         case FlagWarmup :: value :: tail =>
           value.toIntOption.filter(_ >= Zero) match
             case Some(n) => loop(tail, acc.copy(warmupTicks = n))
-            case None    => Left(s"Invalid integer for $FlagWarmup: $value")
+            case None => Left(s"Invalid integer for $FlagWarmup: $value")
         case FlagTicks :: value :: tail =>
           value.toIntOption.filter(_ > Zero) match
             case Some(n) => loop(tail, acc.copy(measuredTicks = n))
-            case None    => Left(s"Invalid positive integer for $FlagTicks: $value")
+            case None => Left(s"Invalid positive integer for $FlagTicks: $value")
         case FlagJson :: value :: tail =>
           val trimmed: String = value.trim.nn
           if trimmed.isEmpty then Left(s"Path for $FlagJson cannot be empty")
@@ -147,7 +147,7 @@ object SimulationBenchmark extends IOApp:
       _ <- printComparison(seqStats, parStats)
       _ <- cfg.jsonOutput match
         case Some(path) => writeJsonReport(path, cfg, initialState.entityCount, cores, phaseTotals, seqStats, parStats)
-        case None       => IO.unit
+        case None => IO.unit
     yield
       if seqStats.finalHash == parStats.finalHash then ExitCode.Success
       else ExitCode.Error

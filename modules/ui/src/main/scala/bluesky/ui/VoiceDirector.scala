@@ -27,9 +27,9 @@ object OrderTone:
   def of(order: UnitOrder): OrderTone =
     (order.tag: @switch) match
       case UnitOrder.AttackTag | UnitOrder.AttackMoveTag => OrderTone.Attack
-      case UnitOrder.GatherTag                           => OrderTone.Work
-      case UnitOrder.BuildTag | UnitOrder.ConstructTag   => OrderTone.Build
-      case _                                             => OrderTone.Move
+      case UnitOrder.GatherTag => OrderTone.Work
+      case UnitOrder.BuildTag | UnitOrder.ConstructTag => OrderTone.Build
+      case _ => OrderTone.Move
   end of
 end OrderTone
 
@@ -128,8 +128,8 @@ final class VoiceDirector(player: PlayerId, say: VoiceLine => Unit):
     val problem: Option[VoiceLine] = status.flatMap: current =>
       (current.tag: @switch) match
         case NetworkStatus.DisconnectedTag => Some(VoiceLine.ConnectionLost)
-        case NetworkStatus.DesyncedTag     => Some(VoiceLine.GamesDiverged)
-        case _                             => None
+        case NetworkStatus.DesyncedTag => Some(VoiceLine.GamesDiverged)
+        case _ => None
     if !isMatchOver then
       if problem != networkProblem then problem.foreach(say)
       if isWaiting && !wasWaiting && saidWaitingAt.forall(nowNanos - _ > WaitingGapNanos) then
@@ -159,7 +159,7 @@ final class VoiceDirector(player: PlayerId, say: VoiceLine => Unit):
       if units.nonEmpty then say(VoiceLine.WorkerBusy)
     else
       (tone.tag: @switch) match
-        case OrderTone.MoveTag   => speaker(free, workersOnly = false).foreach(voice => say(voice.move))
+        case OrderTone.MoveTag => speaker(free, workersOnly = false).foreach(voice => say(voice.move))
         case OrderTone.AttackTag => speaker(free, workersOnly = false).foreach(voice => say(voice.attack))
         case OrderTone.WorkTag =>
           speaker(free, workersOnly = true)
@@ -236,16 +236,16 @@ object VoiceDirector:
   /** @param alarm the most urgent alarm given for this battle so far */
   private final case class Battle(center: Vec2, lastHitNanos: Long, alarm: Int)
 
-  private def isNear(a: Vec2, b: Vec2, tiles: Double): Boolean =
-    (a.x - b.x).abs.toDouble <= tiles && (a.y - b.y).abs.toDouble <= tiles
+  private def isNear(a: Vec2, b: Vec2, tiles: Double): Boolean = (a.x - b.x).abs.toDouble <= tiles &&
+    (a.y - b.y).abs.toDouble <= tiles
   end isNear
 
   private def resultLine(tone: BannerTone): VoiceLine =
     (tone.tag: @switch) match
       case BannerTone.VictoryTag => VoiceLine.Victory
-      case BannerTone.DefeatTag  => VoiceLine.Defeat
-      case BannerTone.DrawTag    => VoiceLine.Draw
-      case other                 => throw IllegalStateException(s"Unhandled BannerTone tag: $other")
+      case BannerTone.DefeatTag => VoiceLine.Defeat
+      case BannerTone.DrawTag => VoiceLine.Draw
+      case other => throw IllegalStateException(s"Unhandled BannerTone tag: $other")
   end resultLine
 
 end VoiceDirector

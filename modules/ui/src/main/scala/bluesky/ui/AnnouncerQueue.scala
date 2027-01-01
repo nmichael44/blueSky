@@ -45,11 +45,11 @@ object AnnouncerQueue:
 
   private def maxWaitNanos(group: VoiceGroup): Long =
     (group.tag: @switch) match
-      case VoiceGroup.MatchTag   => MatchWaitNanos
-      case VoiceGroup.AlarmTag   => AlarmWaitNanos
+      case VoiceGroup.MatchTag => MatchWaitNanos
+      case VoiceGroup.AlarmTag => AlarmWaitNanos
       case VoiceGroup.RefusalTag => RefusalWaitNanos
-      case VoiceGroup.NoticeTag  => NoticeWaitNanos
-      case other                 => throw IllegalStateException(s"The announcer does not speak VoiceGroup tag: $other")
+      case VoiceGroup.NoticeTag => NoticeWaitNanos
+      case other => throw IllegalStateException(s"The announcer does not speak VoiceGroup tag: $other")
   end maxWaitNanos
 
   /** Match results and alarms cut off anything less important, and a refusal replaces the refusal before it. */

@@ -42,7 +42,7 @@ final case class UnitSpec(
   val attackReach: Fixed =
     weapon match
       case Some(w) => w.range + radius
-      case None    => radius
+      case None => radius
 
   override def equals(other: Any): Boolean =
     other match

@@ -28,16 +28,16 @@ enum UiKey(val tag: Int) derives CanEqual:
 
   def label: String =
     (tag: @switch) match
-      case UiKey.QTag      => "Q"
-      case UiKey.WTag      => "W"
-      case UiKey.ETag      => "E"
-      case UiKey.RTag      => "R"
-      case UiKey.ATag      => "A"
-      case UiKey.STag      => "S"
-      case UiKey.HTag      => "H"
-      case UiKey.PTag      => "P"
-      case UiKey.FTag      => "F"
-      case UiKey.TTag      => "T"
+      case UiKey.QTag => "Q"
+      case UiKey.WTag => "W"
+      case UiKey.ETag => "E"
+      case UiKey.RTag => "R"
+      case UiKey.ATag => "A"
+      case UiKey.STag => "S"
+      case UiKey.HTag => "H"
+      case UiKey.PTag => "P"
+      case UiKey.FTag => "F"
+      case UiKey.TTag => "T"
       case UiKey.EscapeTag => "ESC"
       case UiKey.Digit1Tag => "1"
       case UiKey.Digit2Tag => "2"
@@ -48,8 +48,8 @@ enum UiKey(val tag: Int) derives CanEqual:
       case UiKey.Digit7Tag => "7"
       case UiKey.Digit8Tag => "8"
       case UiKey.Digit9Tag => "9"
-      case UiKey.CTag      => "C"
-      case other           => throw IllegalStateException(s"Unhandled UiKey tag: $other")
+      case UiKey.CTag => "C"
+      case other => throw IllegalStateException(s"Unhandled UiKey tag: $other")
   end label
 
 end UiKey
@@ -89,7 +89,7 @@ object UiKey:
       case Digit7Tag => Some(7)
       case Digit8Tag => Some(8)
       case Digit9Tag => Some(9)
-      case _         => None
+      case _ => None
   end controlGroupSlot
 
 end UiKey

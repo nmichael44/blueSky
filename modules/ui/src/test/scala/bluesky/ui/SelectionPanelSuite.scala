@@ -72,7 +72,7 @@ final class SelectionPanelSuite extends FunSuite:
     def gasShown(state: GameState): Option[(Option[String], Double)] =
       SelectionPanel.viewFor(state, Skirmish80x56.rules, spriteKinds, p1, Set(refineryId), None) match
         case entities: SelectionView.Entities => entities.singleDetail.map(d => (d.progressLabel, d.progressRatio))
-        case _                                => None
+        case _ => None
     end gasShown
 
     val halfEmpty: ResourceNode = built.resources(geyserId).copy(remaining = geyser.remaining / 2)

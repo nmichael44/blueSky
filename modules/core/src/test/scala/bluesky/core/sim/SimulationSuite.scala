@@ -72,8 +72,7 @@ final class SimulationSuite extends ScalaCheckSuite:
     assert(events2.contains(GameEvent.OrderIssued(EntityId.First, order1, queued = false)))
     assert(events2.exists:
       case GameEvent.CommandRejected(p, _) => p == player2
-      case _                               => false
-    )
+      case _ => false)
 
     val queue2: PlayerCommand =
       PlayerCommand(s2.tick, player1, CommandPayload.IssueOrder(Vector(EntityId.First), order2, queued = true))

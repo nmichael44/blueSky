@@ -186,7 +186,7 @@ object StressScenario:
     val mid1: Int = LaneCentersY(One)
     val mid2: Int = LaneCentersY(Two)
     (y >= mid1 - GapHalfSpan && y < mid1 + GapHalfSpan) ||
-      (y >= mid2 - GapHalfSpan && y < mid2 + GapHalfSpan)
+    (y >= mid2 - GapHalfSpan && y < mid2 + GapHalfSpan)
   end isInMidLaneGap
 
   private def buildSpawnCommands: Vector[PlayerCommand] =

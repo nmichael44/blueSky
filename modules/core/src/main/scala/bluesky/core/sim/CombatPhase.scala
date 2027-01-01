@@ -101,7 +101,7 @@ object CombatPhase:
   private def hasTarget(targetOpt: Option[EntityId], targetId: EntityId): Boolean =
     targetOpt match
       case Some(existing) => existing == targetId
-      case None           => false
+      case None => false
   end hasTarget
 
   /** Advances all in-flight projectiles, resolving direct hits and AoE splash impacts. */
@@ -229,14 +229,14 @@ object CombatPhase:
     state: GameState,
   ): Boolean =
     !targetBase.owner.isNeutral &&
-    targetBase.owner != attackerOwner &&
-    state.vitals.get(targetId.value).exists(_.isAlive) &&
-    isPositionVisibleTo(targetBase.transform.position, state.fogOfWar.get(attackerOwner.value))
+      targetBase.owner != attackerOwner &&
+      state.vitals.get(targetId.value).exists(_.isAlive) &&
+      isPositionVisibleTo(targetBase.transform.position, state.fogOfWar.get(attackerOwner.value))
   end isHostileLivingTarget
 
   private def isPositionVisibleTo(pos: Vec2, visionOpt: Option[VisionGrid]): Boolean =
     visionOpt match
-      case None         => true
+      case None => true
       case Some(vision) => vision.isPositionVisible(pos)
   end isPositionVisibleTo
 

@@ -45,8 +45,8 @@ final class RelayServerSuite extends CatsEffectSuite:
   private def expectServer(socket: Socket[IO]): IO[ServerMessage] =
     FramedSocket.readServerMessage(socket).flatMap:
       case Some(Right(msg)) => IO.pure(msg)
-      case Some(Left(err))  => IO.raiseError(AssertionError(s"Unexpected codec error: ${err.message}"))
-      case None             => IO.raiseError(AssertionError("Unexpected EOF from server"))
+      case Some(Left(err)) => IO.raiseError(AssertionError(s"Unexpected codec error: ${err.message}"))
+      case None => IO.raiseError(AssertionError("Unexpected EOF from server"))
   end expectServer
 
   private def handshake(socket: Socket[IO], name: String, rulesHash: Long = RulesHash): IO[Unit] =

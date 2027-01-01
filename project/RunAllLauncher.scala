@@ -134,7 +134,8 @@ object RunAllLauncher:
         while line != null do
           log.info(s"$prefix $line")
           onLine(line)
-          line = reader.readLine()
+          line =
+            reader.readLine()
       ,
       s"runAll-pipe-$prefix",
     )

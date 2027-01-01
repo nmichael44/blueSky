@@ -94,21 +94,21 @@ private[scenario] object OrganicMapHelper:
 
   def mineralTilesFor(site: BaseSite): Vector[TileCoord] =
     val offsets: Vector[(Int, Int)] = (site.side.tag: @switch) match
-      case ResourceSide.WestTag  => WestMineralOffsets
-      case ResourceSide.EastTag  => EastMineralOffsets
+      case ResourceSide.WestTag => WestMineralOffsets
+      case ResourceSide.EastTag => EastMineralOffsets
       case ResourceSide.NorthTag => NorthMineralOffsets
       case ResourceSide.SouthTag => SouthMineralOffsets
-      case other                 => throw IllegalStateException(s"Unhandled ResourceSide tag: $other")
+      case other => throw IllegalStateException(s"Unhandled ResourceSide tag: $other")
     offsets.map((dx, dy) => TileCoord(site.anchor.x + dx, site.anchor.y + dy))
   end mineralTilesFor
 
   def geyserTilesFor(site: BaseSite): Vector[TileCoord] =
     val offsets: Vector[(Int, Int)] = (site.side.tag: @switch) match
-      case ResourceSide.WestTag  => WestGeyserOffsets
-      case ResourceSide.EastTag  => EastGeyserOffsets
+      case ResourceSide.WestTag => WestGeyserOffsets
+      case ResourceSide.EastTag => EastGeyserOffsets
       case ResourceSide.NorthTag => NorthGeyserOffsets
       case ResourceSide.SouthTag => SouthGeyserOffsets
-      case other                 => throw IllegalStateException(s"Unhandled ResourceSide tag: $other")
+      case other => throw IllegalStateException(s"Unhandled ResourceSide tag: $other")
     offsets.map((dx, dy) => TileCoord(site.anchor.x + dx, site.anchor.y + dy))
   end geyserTilesFor
 
@@ -130,9 +130,9 @@ private[scenario] object OrganicMapHelper:
         val b: Option[Tile] = halfFeature(ArenaSize - 1 - x, ArenaSize - 1 - y)
         tiles(rowOff + x) = (a, b) match
           case (Some(ta), Some(tb)) => if tilePriority(ta) >= tilePriority(tb) then ta else tb
-          case (Some(ta), None)     => ta
-          case (None, Some(tb))     => tb
-          case (None, None)         => Tile.Open
+          case (Some(ta), None) => ta
+          case (None, Some(tb)) => tb
+          case (None, None) => Tile.Open
         x += 1
       y += 1
 

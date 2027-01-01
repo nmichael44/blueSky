@@ -386,9 +386,9 @@ object CommandPhase:
 
   private def rallyTargetPosition(order: UnitOrder, state: GameState): Option[Vec2] =
     (order.tag: @switch) match
-      case UnitOrder.MoveToTag     => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
+      case UnitOrder.MoveToTag => Some(order.asInstanceOf[UnitOrder.MoveTo].target)
       case UnitOrder.AttackMoveTag => Some(order.asInstanceOf[UnitOrder.AttackMove].target)
-      case UnitOrder.PatrolTag     => Some(order.asInstanceOf[UnitOrder.Patrol].target)
+      case UnitOrder.PatrolTag => Some(order.asInstanceOf[UnitOrder.Patrol].target)
       case UnitOrder.AttackTag =>
         state.entityOf(order.asInstanceOf[UnitOrder.Attack].targetId).map(_.transform.position)
       case UnitOrder.GatherTag =>
@@ -574,9 +574,9 @@ object CommandPhase:
       else
         orders.orders.lastOption.flatMap: order =>
           (order.tag: @switch) match
-            case UnitOrder.BuildTag     => ConstructionPhase.siteOf(order, state, rules).map(_.center)
+            case UnitOrder.BuildTag => ConstructionPhase.siteOf(order, state, rules).map(_.center)
             case UnitOrder.ConstructTag => None
-            case _                      => rallyTargetPosition(order, state)
+            case _ => rallyTargetPosition(order, state)
     val from: Vec2 = lastStop.getOrElse(worker.transform.position)
     PlayerKnowledge.canReach(state, rules.map, worker.owner, from, site)
   end canReachSite
