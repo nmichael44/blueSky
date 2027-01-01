@@ -55,6 +55,9 @@ project/metals.sbt
 .idea/
 .run/
 
+### LWJGL (extracted native libraries) ###
+.lwjgl/
+
 ### Local Replays ###
 replays/
 *.bsrep
