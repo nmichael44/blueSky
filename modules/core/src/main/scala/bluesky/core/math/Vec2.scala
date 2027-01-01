@@ -98,7 +98,8 @@ object Vec2:
   end scaleShift
 
   private def scaledAbs(raw: Long, shift: Int): Long =
-    if shift >= 0 then java.lang.Math.abs(raw) << shift else java.lang.Math.abs(raw) >>> -shift
+    val rawAbs = java.lang.Math.abs(raw)
+    if shift >= 0 then rawAbs << shift else rawAbs >>> -shift
   end scaledAbs
 
   /** `scaled * maxLength / len` */
