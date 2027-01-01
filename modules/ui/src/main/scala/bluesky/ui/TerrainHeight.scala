@@ -235,6 +235,7 @@ object TerrainHeight:
       i += 1
     IArray.unsafeFromArray(tiles)
   end smoothDistance
+
   /** Builds a continuous 3D heightfield from `map`. */
   def fromMap(map: StaticMap): TerrainHeight =
     val gw: Int = map.width * Subdivisions + 1
@@ -349,8 +350,7 @@ object TerrainHeight:
     def topOf(idx: Int): Double =
       if baseElev(idx) > 0 then baseElev(idx) * ElevationStepHeight else WallRidgeHeight
     end topOf
-    val tops: Vector[Double] =
-      (0 until count).iterator.filter(kind(_) == KindBlocked).map(topOf).toSet.toVector.sorted
+    val tops: Vector[Double] = (0 until count).iterator.filter(kind(_) == KindBlocked).map(topOf).toSet.toVector.sorted
 
     tops.foreach: top =>
       def isLower(i: Int): Boolean =

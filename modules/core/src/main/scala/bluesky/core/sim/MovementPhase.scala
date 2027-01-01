@@ -136,7 +136,7 @@ object MovementPhase:
             case UnitOrder.MoveToTag     => order.asInstanceOf[UnitOrder.MoveTo].target
             case UnitOrder.AttackMoveTag => order.asInstanceOf[UnitOrder.AttackMove].target
             case UnitOrder.PatrolTag     => order.asInstanceOf[UnitOrder.Patrol].target
-            case UnitOrder.AttackTag =>
+            case UnitOrder.AttackTag     =>
               val targetId: EntityId = order.asInstanceOf[UnitOrder.Attack].targetId
               val targetBase: EntityBase | Null = state.entities.getOrNull(targetId.value)
               if targetBase eq null then null

@@ -205,9 +205,8 @@ object Skirmish160x160 extends Scenario:
     val onWatchBorder: Boolean =
       x < WatchMinX + WatchWallThickness || onWatchEastEdge ||
         y < WatchMinY + WatchWallThickness || onWatchSouthEdge
-    val onWatchRamp: Boolean =
-      (onWatchSouthEdge && x >= WatchSouthRampStartX && x <= WatchSouthRampEndX) ||
-        (onWatchEastEdge && y >= WatchEastRampStartY && y <= WatchEastRampEndY)
+    val onWatchRamp: Boolean = (onWatchSouthEdge && x >= WatchSouthRampStartX && x <= WatchSouthRampEndX) ||
+      (onWatchEastEdge && y >= WatchEastRampStartY && y <= WatchEastRampEndY)
 
     val onSouthDivider: Boolean =
       x >= SouthDividerStartX && x <= SouthDividerEndX && y >= SouthDividerStartY && y <= SouthDividerEndY

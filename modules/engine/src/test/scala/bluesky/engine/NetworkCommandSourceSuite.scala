@@ -142,33 +142,39 @@ final class NetworkCommandSourceSuite extends CatsEffectSuite:
         _ <- net1.submit(PlayerCommand(Tick.Zero, player1, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(3, 8))))
         _ <- net2.submit(PlayerCommand(Tick.Zero, player2, CommandPayload.SpawnUnit(marineKind, Vec2.fromInts(11, 8))))
 
-        runP1 = for
-          _ <- eng1.runTicks(10L)
-          _ <- net1.submit(
-            PlayerCommand(
-              Tick.Zero,
-              player1,
-              CommandPayload.IssueOrder(
-                Vector(EntityId(1)),
-                UnitOrder.AttackMove(Vec2.fromInts(11, 8)),
-                queued = false,
+        runP1 =
+          for
+            _ <- eng1.runTicks(10L)
+            _ <- net1.submit(
+              PlayerCommand(
+                Tick.Zero,
+                player1,
+                CommandPayload.IssueOrder(
+                  Vector(EntityId(1)),
+                  UnitOrder.AttackMove(Vec2.fromInts(11, 8)),
+                  queued = false,
+                ),
               ),
-            ),
-          )
-          final1 <- eng1.runTicks(MatchTicks - 10L)
-        yield final1
+            )
+            final1 <- eng1.runTicks(MatchTicks - 10L)
+          yield final1
 
-        runP2 = for
-          _ <- eng2.runTicks(10L)
-          _ <- net2.submit(
-            PlayerCommand(
-              Tick.Zero,
-              player2,
-              CommandPayload.IssueOrder(Vector(EntityId(2)), UnitOrder.AttackMove(Vec2.fromInts(3, 8)), queued = false),
-            ),
-          )
-          final2 <- eng2.runTicks(MatchTicks - 10L)
-        yield final2
+        runP2 =
+          for
+            _ <- eng2.runTicks(10L)
+            _ <- net2.submit(
+              PlayerCommand(
+                Tick.Zero,
+                player2,
+                CommandPayload.IssueOrder(
+                  Vector(EntityId(2)),
+                  UnitOrder.AttackMove(Vec2.fromInts(3, 8)),
+                  queued = false
+                ),
+              ),
+            )
+            final2 <- eng2.runTicks(MatchTicks - 10L)
+          yield final2
 
         (final1, final2) <- (runP1, runP2).parTupled
         status1 <- net1.status.get
@@ -348,33 +354,35 @@ final class NetworkCommandSourceSuite extends CatsEffectSuite:
                 ),
               )
 
-              runP1 = for
-                _ <- eng1.runTicks(MidMatchSplitTicks)
-                _ <- net1.submit(
-                  PlayerCommand(
-                    Tick.Zero,
-                    player1,
-                    CommandPayload.IssueOrder(
-                      Vector(p1ArmyId),
-                      UnitOrder.AttackMove(Vec2.fromInts(40, 28)),
-                      queued = false,
+              runP1 =
+                for
+                  _ <- eng1.runTicks(MidMatchSplitTicks)
+                  _ <- net1.submit(
+                    PlayerCommand(
+                      Tick.Zero,
+                      player1,
+                      CommandPayload.IssueOrder(
+                        Vector(p1ArmyId),
+                        UnitOrder.AttackMove(Vec2.fromInts(40, 28)),
+                        queued = false,
+                      ),
                     ),
-                  ),
-                )
-                endState <- eng1.runTicks(SkirmishMatchTicks - MidMatchSplitTicks)
-              yield endState
+                  )
+                  endState <- eng1.runTicks(SkirmishMatchTicks - MidMatchSplitTicks)
+                yield endState
 
-              runP2 = for
-                _ <- eng2.runTicks(MidMatchSplitTicks)
-                _ <- net2.submit(
-                  PlayerCommand(
-                    Tick.Zero,
-                    player2,
-                    CommandPayload.IssueOrder(Vector(p2WorkerId), UnitOrder.HoldPosition, queued = false),
-                  ),
-                )
-                endState <- eng2.runTicks(SkirmishMatchTicks - MidMatchSplitTicks)
-              yield endState
+              runP2 =
+                for
+                  _ <- eng2.runTicks(MidMatchSplitTicks)
+                  _ <- net2.submit(
+                    PlayerCommand(
+                      Tick.Zero,
+                      player2,
+                      CommandPayload.IssueOrder(Vector(p2WorkerId), UnitOrder.HoldPosition, queued = false),
+                    ),
+                  )
+                  endState <- eng2.runTicks(SkirmishMatchTicks - MidMatchSplitTicks)
+                yield endState
 
               (st1, st2) <- (runP1, runP2).parTupled
               log1 <- rec1.snapshotLog

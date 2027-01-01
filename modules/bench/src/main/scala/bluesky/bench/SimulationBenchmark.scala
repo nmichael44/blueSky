@@ -93,7 +93,7 @@ object SimulationBenchmark extends IOApp:
   private def parseArgs(args: List[String]): Either[String, BenchConfig] =
     def loop(rem: List[String], acc: BenchConfig): Either[String, BenchConfig] =
       rem match
-        case Nil => Right(acc)
+        case Nil                         => Right(acc)
         case FlagWarmup :: value :: tail =>
           value.toIntOption.filter(_ >= Zero) match
             case Some(n) => loop(tail, acc.copy(warmupTicks = n))

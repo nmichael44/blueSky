@@ -148,7 +148,7 @@ final class GlHudRenderer private (
               case SaturationLevel.UnderTag   => (0.38f, 0.48f, 0.62f, 0.95f, 0.97f, 1.0f)
               case SaturationLevel.OptimalTag => (0.31f, 0.92f, 0.50f, 0.38f, 0.98f, 0.56f)
               case SaturationLevel.OverTag    => (1.0f, 0.38f, 0.34f, 1.0f, 0.44f, 0.38f)
-              case other => throw IllegalStateException(s"Unhandled SaturationLevel tag: $other")
+              case other                      => throw IllegalStateException(s"Unhandled SaturationLevel tag: $other")
 
             setStroke(br, bg, bb, 0.92f, 1.2f)
             strokeRoundRect(x, y, pw, ph, BadgeCornerRadiusPx)
@@ -201,10 +201,10 @@ final class GlHudRenderer private (
         if st.tag == NetworkStatus.WaitingForTurnTag && !data.showWaitOverlay then NetworkStatus.Running
         else st
       val (nr, ng, nb) = (effective.tag: @switch) match
-        case NetworkStatus.RunningTag        => (0.31f, 1.0f, 0.47f)
-        case NetworkStatus.WaitingForTurnTag => (1.0f, 0.78f, 0.27f)
+        case NetworkStatus.RunningTag                                  => (0.31f, 1.0f, 0.47f)
+        case NetworkStatus.WaitingForTurnTag                           => (1.0f, 0.78f, 0.27f)
         case NetworkStatus.DesyncedTag | NetworkStatus.DisconnectedTag => (1.0f, 0.36f, 0.36f)
-        case _                               => (0.76f, 0.82f, 0.91f)
+        case _                                                         => (0.76f, 0.82f, 0.91f)
       (WorldPicking.formatNetBadge(effective), nr, ng, nb)
 
     nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE)
@@ -535,7 +535,7 @@ final class GlHudRenderer private (
       case BannerTone.VictoryTag => GlHudRenderer.VictoryBannerRgb
       case BannerTone.DefeatTag  => GlHudRenderer.DefeatBannerRgb
       case BannerTone.DrawTag    => GlHudRenderer.DrawBannerRgb
-      case other => throw IllegalStateException(s"Unhandled BannerTone tag: $other")
+      case other                 => throw IllegalStateException(s"Unhandled BannerTone tag: $other")
     val (r, g, b) = toneRgb
     val cy: Float = height * 0.5f
     nvgBeginPath(vg)

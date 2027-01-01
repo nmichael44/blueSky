@@ -229,9 +229,9 @@ object CombatPhase:
     state: GameState,
   ): Boolean =
     !targetBase.owner.isNeutral &&
-    targetBase.owner != attackerOwner &&
-    state.vitals.get(targetId.value).exists(_.isAlive) &&
-    isPositionVisibleTo(targetBase.transform.position, state.fogOfWar.get(attackerOwner.value))
+      targetBase.owner != attackerOwner &&
+      state.vitals.get(targetId.value).exists(_.isAlive) &&
+      isPositionVisibleTo(targetBase.transform.position, state.fogOfWar.get(attackerOwner.value))
   end isHostileLivingTarget
 
   private def isPositionVisibleTo(pos: Vec2, visionOpt: Option[VisionGrid]): Boolean =

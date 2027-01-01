@@ -295,10 +295,11 @@ object DoodadLayout:
     end tryTree
 
     private def hasRoom(tx: Int, ty: Int, x: Double, y: Double): Boolean =
-      val neighbors = for
-        ny <- math.max(0, ty - 1) to math.min(map.height - 1, ty + 1)
-        nx <- math.max(0, tx - 1) to math.min(map.width - 1, tx + 1)
-      yield treeAt(map.indexOf(nx, ny))
+      val neighbors =
+        for
+          ny <- math.max(0, ty - 1) to math.min(map.height - 1, ty + 1)
+          nx <- math.max(0, tx - 1) to math.min(map.width - 1, tx + 1)
+        yield treeAt(map.indexOf(nx, ny))
       neighbors.flatten.forall((ox, oy) => math.hypot(x - ox, y - oy) >= TreeSpacing)
     end hasRoom
 
@@ -355,11 +356,12 @@ object DoodadLayout:
 
     /** Direction from a cliff's edge toward the lower ground around it. */
     private def outlook(tx: Int, ty: Int): (Double, Double) =
-      val offsets = for
-        dy <- -OutlookRadius to OutlookRadius
-        dx <- -OutlookRadius to OutlookRadius
-        if map.inBounds(tx + dx, ty + dy) && toLow.distances(map.indexOf(tx + dx, ty + dy)) == 0.0f
-      yield (dx, dy)
+      val offsets =
+        for
+          dy <- -OutlookRadius to OutlookRadius
+          dx <- -OutlookRadius to OutlookRadius
+          if map.inBounds(tx + dx, ty + dy) && toLow.distances(map.indexOf(tx + dx, ty + dy)) == 0.0f
+        yield (dx, dy)
       val sumX: Double = offsets.map(_(0)).sum.toDouble
       val sumY: Double = offsets.map(_(1)).sum.toDouble
       val length: Double = math.hypot(sumX, sumY)

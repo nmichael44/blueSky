@@ -31,7 +31,7 @@ object Main extends IOApp:
   private def resolveScenario(scenarioId: String): IO[Scenario] =
     ScenarioRegistry.find(scenarioId) match
       case Some(scenario) => IO.pure(scenario)
-      case None =>
+      case None           =>
         val available: String = ScenarioRegistry.availableIds.mkString(", ")
         IO.raiseError(IllegalArgumentException(s"Unknown scenario '$scenarioId'. Available: $available"))
   end resolveScenario

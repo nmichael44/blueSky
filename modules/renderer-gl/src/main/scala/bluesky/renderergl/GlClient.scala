@@ -464,8 +464,9 @@ object GlClient:
                 state
                   .entityOf(id)
                   .exists: b =>
-                    b.owner == controlledPlayer && b.kind == act.buildingKind && !state.underConstruction
-                      .contains(id.value)
+                    b.owner == controlledPlayer && b.kind == act.buildingKind &&
+                      !state.underConstruction
+                        .contains(id.value)
               .foreach: producerId =>
                 submitCommand(
                   PlayerCommand(state.tick, controlledPlayer, CommandPayload.TrainUnit(producerId, act.unitKind)),

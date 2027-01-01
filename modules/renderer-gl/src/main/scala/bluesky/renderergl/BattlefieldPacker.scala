@@ -163,7 +163,7 @@ object BattlefieldPacker:
   private def isVisibleTo(base: EntityBase, controlledPlayer: PlayerId, visionOpt: Option[VisionGrid]): Boolean =
     val isHostile: Boolean = !base.owner.isNeutral && base.owner != controlledPlayer
     !isHostile ||
-      visionOpt.forall(v => v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
+    visionOpt.forall(v => v.isVisible(base.transform.position.x.floorInt, base.transform.position.y.floorInt))
   end isVisibleTo
 
   private def teamColor(owner: PlayerId): TeamColor =

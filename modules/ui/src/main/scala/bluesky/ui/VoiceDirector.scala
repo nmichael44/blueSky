@@ -161,7 +161,7 @@ final class VoiceDirector(player: PlayerId, say: VoiceLine => Unit):
       (tone.tag: @switch) match
         case OrderTone.MoveTag   => speaker(free, workersOnly = false).foreach(voice => say(voice.move))
         case OrderTone.AttackTag => speaker(free, workersOnly = false).foreach(voice => say(voice.attack))
-        case OrderTone.WorkTag =>
+        case OrderTone.WorkTag   =>
           speaker(free, workersOnly = true)
             .orElse(speaker(free, workersOnly = false))
             .foreach(voice => say(voice.move))
@@ -236,8 +236,8 @@ object VoiceDirector:
   /** @param alarm the most urgent alarm given for this battle so far */
   private final case class Battle(center: Vec2, lastHitNanos: Long, alarm: Int)
 
-  private def isNear(a: Vec2, b: Vec2, tiles: Double): Boolean =
-    (a.x - b.x).abs.toDouble <= tiles && (a.y - b.y).abs.toDouble <= tiles
+  private def isNear(a: Vec2, b: Vec2, tiles: Double): Boolean = (a.x - b.x).abs.toDouble <= tiles &&
+    (a.y - b.y).abs.toDouble <= tiles
   end isNear
 
   private def resultLine(tone: BannerTone): VoiceLine =

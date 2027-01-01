@@ -374,9 +374,9 @@ final class MovementSuite extends FunSuite:
 
     // Worst-case horizontal goals: flow field points strictly due east along the wall-adjacent edge rows (y=12 & y=7)
     val bottomStart: Vec2 = Vec2(Fixed.fromRatio(18L, 2L), Fixed.fromRatio(25L, 2L)) // (9.0, 12.5)
-    val topStart: Vec2 = Vec2(Fixed.fromRatio(18L, 2L), Fixed.fromRatio(15L, 2L))    // (9.0, 7.5)
-    val bottomGoal: Vec2 = Vec2(Fixed.fromRatio(37L, 2L), Fixed.fromRatio(25L, 2L))  // (18.5, 12.5)
-    val topGoal: Vec2 = Vec2(Fixed.fromRatio(37L, 2L), Fixed.fromRatio(15L, 2L))     // (18.5, 7.5)
+    val topStart: Vec2 = Vec2(Fixed.fromRatio(18L, 2L), Fixed.fromRatio(15L, 2L)) // (9.0, 7.5)
+    val bottomGoal: Vec2 = Vec2(Fixed.fromRatio(37L, 2L), Fixed.fromRatio(25L, 2L)) // (18.5, 12.5)
+    val topGoal: Vec2 = Vec2(Fixed.fromRatio(37L, 2L), Fixed.fromRatio(15L, 2L)) // (18.5, 7.5)
     val script: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, bottomStart)),
@@ -408,10 +408,10 @@ final class MovementSuite extends FunSuite:
       if y == 10 && (x < 7 || x > 12) then Tile.Wall
       else Tile.Open
     val horizRules: GameRules = GameRules(tankRules.unitSpecs, horizRampMap)
-    val leftStart: Vec2 = Vec2(Fixed.fromRatio(15L, 2L), Fixed.fromRatio(18L, 2L))  // (7.5, 9.0)
-    val leftGoal: Vec2 = Vec2(Fixed.fromRatio(15L, 2L), Fixed.fromRatio(37L, 2L))   // (7.5, 18.5)
+    val leftStart: Vec2 = Vec2(Fixed.fromRatio(15L, 2L), Fixed.fromRatio(18L, 2L)) // (7.5, 9.0)
+    val leftGoal: Vec2 = Vec2(Fixed.fromRatio(15L, 2L), Fixed.fromRatio(37L, 2L)) // (7.5, 18.5)
     val rightStart: Vec2 = Vec2(Fixed.fromRatio(25L, 2L), Fixed.fromRatio(18L, 2L)) // (12.5, 9.0)
-    val rightGoal: Vec2 = Vec2(Fixed.fromRatio(25L, 2L), Fixed.fromRatio(37L, 2L))  // (12.5, 18.5)
+    val rightGoal: Vec2 = Vec2(Fixed.fromRatio(25L, 2L), Fixed.fromRatio(37L, 2L)) // (12.5, 18.5)
     val horizScript: Map[Tick, Vector[PlayerCommand]] = Map(
       Tick(0L) -> Vector(
         PlayerCommand(Tick(0L), player1, CommandPayload.SpawnUnit(tankKind, leftStart)),

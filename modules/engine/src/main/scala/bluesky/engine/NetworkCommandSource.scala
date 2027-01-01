@@ -186,8 +186,9 @@ object NetworkCommandSource:
     status: SignallingRef[F, NetworkStatus],
     outbound: Queue[F, Option[ClientMessage]],
   ): F[NetworkCommandSource[F]] =
-    val preSeeded: Map[Tick, Vector[PlayerCommand]] =
-      (ZeroInt until session.inputDelayTicks).iterator.map(i => Tick(i.toLong) -> Vector.empty[PlayerCommand]).toMap
+    val preSeeded: Map[Tick, Vector[PlayerCommand]] = (ZeroInt until session.inputDelayTicks).iterator.map(i =>
+      Tick(i.toLong) -> Vector.empty[PlayerCommand]
+    ).toMap
     val initial: LockstepState[F] = LockstepState(
       receivedBundles = preSeeded,
       waiters = Map.empty,
@@ -210,7 +211,7 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
     FramedSocket.readServerMessage(socket).flatMap:
       case Some(Right(msg)) => async.pure(msg)
       case Some(Left(err))  => async.raiseError(IllegalStateException(s"Codec error: ${err.message}"))
-      case None =>
+      case None             =>
         async.raiseError(NetworkMatchTerminated(NetworkStatus.Disconnected("Server closed connection")))
   end readExpectedServerMessage
 
@@ -299,7 +300,7 @@ final class RelayLobbyConnection[F[_]: { Async as async }] private[engine] (
   private def runWriter(outbound: Queue[F, Option[ClientMessage]]): F[Unit] =
     def loop: F[Unit] =
       outbound.take.flatMap:
-        case None => async.unit
+        case None      => async.unit
         case Some(msg) =>
           FramedSocket.writeClientMessage(socket, msg) >> loop
     end loop

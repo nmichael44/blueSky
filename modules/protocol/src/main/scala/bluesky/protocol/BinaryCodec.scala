@@ -176,11 +176,10 @@ object BinaryCodec:
     bytes
   end writeFrame
 
-  private def readBigEndianInt(bytes: Array[Byte], offset: Int): Int =
-    ((bytes(offset + Idx0) & ByteMask) << Shift24) |
-      ((bytes(offset + Idx1) & ByteMask) << Shift16) |
-      ((bytes(offset + Idx2) & ByteMask) << Shift8) |
-      (bytes(offset + Idx3) & ByteMask)
+  private def readBigEndianInt(bytes: Array[Byte], offset: Int): Int = ((bytes(offset + Idx0) & ByteMask) << Shift24) |
+    ((bytes(offset + Idx1) & ByteMask) << Shift16) |
+    ((bytes(offset + Idx2) & ByteMask) << Shift8) |
+    (bytes(offset + Idx3) & ByteMask)
   end readBigEndianInt
 
   private def writeBigEndianInt(bytes: Array[Byte], offset: Int, value: Int): Unit =
@@ -348,7 +347,7 @@ object BinaryCodec:
         out.writeLong(m.tick.value)
         writeVector(out, m.commands)(writePlayerCommand)
         m.stateHash match
-          case None => out.writeByte(NoneTag)
+          case None       => out.writeByte(NoneTag)
           case Some(hash) =>
             out.writeByte(SomeTag)
             out.writeLong(hash)
@@ -744,7 +743,7 @@ object BinaryCodec:
   private def writeUnitOrder(out: DataOutputStream, order: UnitOrder): Unit =
     out.writeByte(order.tag)
     (order.tag: @switch) match
-      case UnitOrder.StopTag => ()
+      case UnitOrder.StopTag   => ()
       case UnitOrder.MoveToTag =>
         writeVec2(out, order.asInstanceOf[UnitOrder.MoveTo].target)
       case UnitOrder.AttackTag =>
@@ -758,11 +757,11 @@ object BinaryCodec:
         out.writeInt(b.buildingKind.value)
         writeTileCoord(out, b.anchor)
       case UnitOrder.HoldPositionTag => ()
-      case UnitOrder.PatrolTag =>
+      case UnitOrder.PatrolTag       =>
         val p: UnitOrder.Patrol = order.asInstanceOf[UnitOrder.Patrol]
         writeVec2(out, p.target)
         p.returnPoint match
-          case None => out.writeByte(NoneTag)
+          case None         => out.writeByte(NoneTag)
           case Some(origin) =>
             out.writeByte(SomeTag)
             writeVec2(out, origin)

@@ -251,6 +251,7 @@ object WorldPicking:
       else Interpolation.interpolatedPosition(id, base, frame, alpha)
     camera.project(wx, wy, BodyHeight.surfaceZ(base, wx, wy, terrain) + BodyHeight.center(base))
   end projectBody
+
   /** Converts a continuous world coordinate `Double` to 48.16 `Fixed`. */
   def doubleToFixed(value: Double): Fixed =
     Fixed.fromRaw(math.round(value * FixedScaleDouble))
@@ -259,9 +260,9 @@ object WorldPicking:
   /** Formats a compact top-bar network status badge string for any renderer HUD. */
   def formatNetBadge(status: NetworkStatus): String =
     (status.tag: @switch) match
-      case NetworkStatus.ConnectingTag => "[NET: CONNECTING]"
-      case NetworkStatus.InLobbyTag    => "[NET: LOBBY]"
-      case NetworkStatus.RunningTag    => "[NET: SYNC]"
+      case NetworkStatus.ConnectingTag     => "[NET: CONNECTING]"
+      case NetworkStatus.InLobbyTag        => "[NET: LOBBY]"
+      case NetworkStatus.RunningTag        => "[NET: SYNC]"
       case NetworkStatus.WaitingForTurnTag =>
         val waitTick: Long = status.asInstanceOf[NetworkStatus.WaitingForTurn].tick.value
         s"[NET: WAIT T$waitTick]"

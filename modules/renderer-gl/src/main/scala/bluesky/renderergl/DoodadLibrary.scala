@@ -70,7 +70,7 @@ object DoodadLibrary:
   def isGroundClutter(model: Int): Boolean =
     (model: @switch) match
       case Fern | GrassGreen | GrassDry | FlowersGold | FlowersPale | Pebbles => true
-      case _                                                                => false
+      case _                                                                  => false
   end isGroundClutter
 
   def modelFor(kind: LandmarkKind): Int =

@@ -32,7 +32,7 @@ object MatchBanner:
   def forOutcome(outcome: MatchOutcome, viewer: PlayerId): Option[MatchBanner] =
     (outcome.tag: @switch) match
       case MatchOutcome.OngoingTag => None
-      case MatchOutcome.WonTag =>
+      case MatchOutcome.WonTag     =>
         val winner: PlayerId = outcome.asInstanceOf[MatchOutcome.Won].winner
         if winner == viewer then Some(VictoryBanner)
         else
@@ -44,6 +44,6 @@ object MatchBanner:
             ),
           )
       case MatchOutcome.DrawTag => Some(DrawBanner)
-      case other => throw IllegalStateException(s"Unhandled MatchOutcome tag: $other")
+      case other                => throw IllegalStateException(s"Unhandled MatchOutcome tag: $other")
   end forOutcome
 end MatchBanner

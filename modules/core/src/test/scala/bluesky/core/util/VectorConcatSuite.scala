@@ -17,10 +17,11 @@ final class VectorConcatSuite extends ScalaCheckSuite:
   private val genSmallVector: Gen[Vector[Int]] =
     Gen.frequency(
       3 -> Gen.const(Vector.empty[Int]),
-      7 -> (for
-        size <- Gen.choose(1, MaxPropVectorSize)
-        elems <- Gen.containerOfN[Vector, Int](size, Gen.choose(MinPropElement, MaxPropElement))
-      yield elems),
+      7 ->
+        (for
+          size <- Gen.choose(1, MaxPropVectorSize)
+          elems <- Gen.containerOfN[Vector, Int](size, Gen.choose(MinPropElement, MaxPropElement))
+        yield elems),
     )
 
   private def slotVector(slotIndex: Int, mask: Int): Vector[Int] =
